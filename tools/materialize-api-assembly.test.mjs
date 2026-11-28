@@ -10,6 +10,71 @@ function writeText(filePath, value) {
   fs.writeFileSync(filePath, value, 'utf8');
 }
 
+test('API assembly materializer emits canonical bootstrap exports for zero route crates', () => {
+  const root = path.join(
+    fs.mkdtempSync(path.join(os.tmpdir(), 'sdkwork-api-assembly-')),
+    'sdkwork-empty',
+  );
+  writeText(path.join(root, 'agent.app.config.json'), '{}\n');
+  writeText(
+    path.join(root, 'Cargo.toml'),
+    '[workspace]\nmembers = []\nresolver = "2"\n\n[workspace.package]\nedition = "2021"\nversion = "0.1.0"\n',
+  );
+
+  const result = materializeApiAssembly(root);
+
+  assert.equal(result.ok, true);
+  assert.equal(result.routeCrates, 0);
+  const crateRoot = path.join(root, 'crates', 'sdkwork-api-empty-assembly');
+  const manifest = JSON.parse(
+    fs.readFileSync(path.join(crateRoot, 'assembly-manifest.json'), 'utf8'),
+  );
+  assert.equal(manifest.apiMode, 'none');
+  assert.deepEqual(manifest.routeCrates, []);
+
+  const libRs = fs.readFileSync(path.join(crateRoot, 'src', 'lib.rs'), 'utf8');
+  const exportsMatch = libRs.match(/pub use bootstrap::\{([^}]+)\};/u);
+  assert.ok(exportsMatch);
+  assert.deepEqual(exportsMatch[1].split(',').map((name) => name.trim()), [
+    'assemble_api_router',
+    'ApiAssembly',
+    'ApiAssemblyContext',
+    'assemble_app_api_contribution',
+    'assemble_backend_api_contribution',
+    'assemble_open_api_contribution',
+    'assemble_internal_api_contribution',
+    'web_module',
+  ]);
+
+  const bootstrap = fs.readFileSync(path.join(crateRoot, 'src', 'bootstrap.rs'), 'utf8');
+  assert.match(bootstrap, /^pub type ApiAssembly = ApiAssemblyContribution;$/mu);
+  const contributionFactories = [
+    'assemble_api_router',
+    'assemble_app_api_contribution',
+    'assemble_backend_api_contribution',
+    'assemble_open_api_contribution',
+    'assemble_internal_api_contribution',
+  ];
+  for (const factoryName of contributionFactories) {
+    const factoryMatch = bootstrap.match(
+      new RegExp(
+        `pub async fn ${factoryName}\\(context: ApiAssemblyContext\\) -> Result<ApiAssembly, String> \\{([\\s\\S]*?)\\n\\}`,
+        'u',
+      ),
+    );
+    assert.ok(factoryMatch, `${factoryName} must preserve the context signature`);
+    assert.match(factoryMatch[1], /ApiAssemblyContribution::from_manifest\(/u);
+    assert.match(factoryMatch[1], /Router::new\(\)/u);
+    assert.match(factoryMatch[1], /HttpRouteManifest::from_owned_routes\(Vec::new\(\)\)/u);
+    assert.match(factoryMatch[1], /context\.domain_context_injectors/u);
+    assert.match(factoryMatch[1], /context\.readiness_check/u);
+  }
+  assert.match(
+    bootstrap,
+    /pub async fn web_module\(\) -> Result<WebModule, String> \{[\s\S]*?readiness_check: Arc::new\(AlwaysReady\),[\s\S]*?Ok\(WebModule::from_contribution\(assemble_api_router\(context\)\.await\?\)\)\n\}/u,
+  );
+});
+
 test('API assembly materializer preserves custom library modules and exports byte-for-byte', () => {
   const root = path.join(
     fs.mkdtempSync(path.join(os.tmpdir(), 'sdkwork-api-assembly-')),

@@ -243,6 +243,9 @@ function renderLibRs(applicationCode, routeCrates, bootstrapExists, bootstrapSou
       /pub\s+(?:async\s+)?fn\s+assemble_internal_api_contribution\b/u.test(bootstrapSource)
         ? 'assemble_internal_api_contribution'
         : null,
+      /pub\s+(?:async\s+)?fn\s+web_module\b/u.test(bootstrapSource)
+        ? 'web_module'
+        : null,
       /pub\s+(?:async\s+)?fn\s+assemble_business_routes\b/u.test(bootstrapSource)
         ? 'assemble_business_routes'
         : null,
@@ -672,7 +675,7 @@ function renderBootstrapEmpty(applicationCode) {
 
 use axum::Router;
 use std::sync::Arc;
-use sdkwork_web_bootstrap::{ApiAssemblyContribution, ReadinessCheck};
+use sdkwork_web_bootstrap::{AlwaysReady, ApiAssemblyContribution, ReadinessCheck, WebModule};
 use sdkwork_web_core::{DomainContextInjector, HttpRouteManifest};
 
 pub type ApiAssembly = ApiAssemblyContribution;
@@ -691,6 +694,58 @@ pub async fn assemble_api_router(context: ApiAssemblyContext) -> Result<ApiAssem
         context.domain_context_injectors,
         context.readiness_check,
     )
+}
+
+pub async fn assemble_app_api_contribution(context: ApiAssemblyContext) -> Result<ApiAssembly, String> {
+    ApiAssemblyContribution::from_manifest(
+        "sdkwork-${applicationCode}",
+        "SDKWork ${applicationCode} App API",
+        Router::new(),
+        HttpRouteManifest::from_owned_routes(Vec::new()),
+        context.domain_context_injectors,
+        context.readiness_check,
+    )
+}
+
+pub async fn assemble_backend_api_contribution(context: ApiAssemblyContext) -> Result<ApiAssembly, String> {
+    ApiAssemblyContribution::from_manifest(
+        "sdkwork-${applicationCode}",
+        "SDKWork ${applicationCode} Backend API",
+        Router::new(),
+        HttpRouteManifest::from_owned_routes(Vec::new()),
+        context.domain_context_injectors,
+        context.readiness_check,
+    )
+}
+
+pub async fn assemble_open_api_contribution(context: ApiAssemblyContext) -> Result<ApiAssembly, String> {
+    ApiAssemblyContribution::from_manifest(
+        "sdkwork-${applicationCode}",
+        "SDKWork ${applicationCode} Open API",
+        Router::new(),
+        HttpRouteManifest::from_owned_routes(Vec::new()),
+        context.domain_context_injectors,
+        context.readiness_check,
+    )
+}
+
+pub async fn assemble_internal_api_contribution(context: ApiAssemblyContext) -> Result<ApiAssembly, String> {
+    ApiAssemblyContribution::from_manifest(
+        "sdkwork-${applicationCode}",
+        "SDKWork ${applicationCode} Internal API",
+        Router::new(),
+        HttpRouteManifest::from_owned_routes(Vec::new()),
+        context.domain_context_injectors,
+        context.readiness_check,
+    )
+}
+
+pub async fn web_module() -> Result<WebModule, String> {
+    let context = ApiAssemblyContext {
+        domain_context_injectors: Vec::new(),
+        readiness_check: Arc::new(AlwaysReady),
+    };
+    Ok(WebModule::from_contribution(assemble_api_router(context).await?))
 }
 `;
 }
