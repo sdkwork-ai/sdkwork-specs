@@ -120,6 +120,17 @@
     ]
   },
   {
+    "repo": "sdkwork-compute",
+    "moduleId": "compute",
+    "serviceCode": "COMPUTE",
+    "tablePrefix": "compute_",
+    "ownerTeam": "sdkwork-runtime-platform",
+    "engines": ["postgres"],
+    "legacySqlGlobs": [
+      "database/ddl/baseline/postgres/0001_compute_baseline.sql"
+    ]
+  },
+  {
     "repo": "sdkwork-deployments",
     "moduleId": "deploy",
     "serviceCode": "DEPLOY",
@@ -333,6 +344,17 @@
     "engines": ["postgres"],
     "legacySqlGlobs": [
       "database/ddl/baseline/postgres/0001_mcp_baseline.sql"
+    ]
+  },
+  {
+    "repo": "sdkwork-vm",
+    "moduleId": "vm",
+    "serviceCode": "VM",
+    "tablePrefix": "vm_",
+    "ownerTeam": "sdkwork-runtime-platform",
+    "engines": ["postgres"],
+    "legacySqlGlobs": [
+      "database/ddl/baseline/postgres/0001_vm_baseline.sql"
     ]
   }
 ]
