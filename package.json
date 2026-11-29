@@ -25,6 +25,7 @@
     "check:api-assembly-integration-closure": "node tools/check-api-assembly-integration-closure.mjs --workspace ..",
     "check:embedded-self-loop": "node tools/check-embedded-self-loop.mjs --workspace ..",
     "check:cors-standard": "node tools/check-cors-standard.mjs --workspace ..",
+    "check:asset-standard": "node tools/check-asset-standard.mjs --workspace ..",
     "align:cors-standard": "node tools/align-cors-standard.mjs --workspace .. --fix",
     "test:cors": "node --test tools/cors/registry.test.mjs",
     "check:web-module-adoption": "node tools/check-web-module-adoption.mjs --workspace .. --strict",

@@ -1245,6 +1245,21 @@ Rules:
 - Appstore projection tests `MUST` prove the cover, screenshot gallery ordering, locale fallback, alt text, and empty state come from `media` only, with no fabricated gradient or stock artwork.
 - Verification commands: `node tools/check-app-assets-standard.mjs --root .`, `node --test tools/check-app-assets-standard.test.mjs`, `node --test tools/bootstrap-app-assets.test.mjs`, and `node --test tools/check-app-manifest-standard.test.mjs`.
 
+## 2.4.15 Unified Asset Tests
+
+Unified asset tests make `ASSET_SPEC.md` executable for every asset type and asset library.
+
+Rules:
+
+- Vocabulary tests `MUST` prove the closed asset-type set (`media`, `voice`, `character`, `prop`, `scene`) and the closed slot-role set are identical in the Rust contract, the assets OpenAPI authority, and the generated SDK, and `MUST` fail when either side gains or loses a value.
+- Type-scoping tests `MUST` fail when an asset declares a slot role its type does not allow, more than 32 slot references, a slot label beyond 64 characters, one drive node filling two slots, an empty slot node id, a non-object profile, a profile beyond 16 KiB, or a `voice` profile without `voiceProfileId`.
+- Projection tests `MUST` prove `assetType` is stored in `global.asset.type`, that `media` assets carry no type property, that `assetKind` stays derived from the drive content type, and that a list response carries type, profile, and slots for the whole page in a bounded number of queries.
+- Write tests `MUST` prove invalid type, profile, or slot input fails the request before any node is created, that a slot naming a missing node or a non-file node fails, and that a type change stranding stored slots fails with a validation error instead of dropping references.
+- Ownership tests `MUST` prove catalog reads require `reader` on the asset and on every slot node, catalog mutations require `writer`, and the Drive standalone embedding of the catalog surface stays contract-identical to the `sdkwork-assets` authority.
+- Speaker tests `MUST` prove the clone request carries Drive-backed `samples` and an accepted `consent`, that the profile is created in `training` state, that failure exposes `lastError` instead of hiding the speaker, and that the asset profile mirrors the voice profile `status` and `providerVoiceId`.
+- Library UI tests `MUST` prove the tab order (generation history, speakers, characters, props, scenes), that each library filters by its own asset type, that loading, error, and empty states are distinct, that image and audio fields upload through the Drive uploader without blob or data URLs, and that the three-view editor exposes front, side, and back slots.
+- Verification commands: `node tools/check-asset-standard.mjs --workspace ..`, `cargo test -p sdkwork-assets-contract`, `cargo test -p sdkwork-routes-assets-app-api`, and the consuming application's `typecheck` script.
+
 ## 2.5 Drive Uploader Tests
 
 Drive Uploader tests make `DRIVE_SPEC.md` executable for all client and server upload paths.

@@ -309,6 +309,18 @@
       "tier": "contract",
       "baseline": 0,
       "note": "OEM_DEPLOYMENT_SPEC.md section 9: validates the etc/oem catalog set (unique anchors, lifecycle API origins, surface domains, database profile references, non-secret references, complete lifecycles) and proves the resolved profile matrix records the selected binding key and digest. A repository without etc/oem/ exits 0 as skipped, so the gate is safe across the workspace."
+    },
+    {
+      "id": "check:asset-standard",
+      "tool": "check-asset-standard.mjs",
+      "scope": "workspace",
+      "argv": [
+        "--workspace",
+        "{workspace}"
+      ],
+      "tier": "contract",
+      "baseline": 0,
+      "note": "ASSET_SPEC.md had no machine gate even though the unified asset model spans three repositories. The gate asserts that the closed asset-type and slot-role vocabularies agree between the Rust contract and the OpenAPI authority, that catalog metadata stays inside global.asset.type/profile/slots with no per-type property families, that the assets surface still retires byte uploads and declares assetType/profile/slots on create, update, and list, that the voice clone contract carries samples and consent, and that the consuming asset library declares the documented tab order without fabricating blob or data URLs. A workspace missing any of sdkwork-assets, sdkwork-voice, or sdkwork-agents fails closed instead of reporting a green scan that read nothing."
     }
   ]
 }
