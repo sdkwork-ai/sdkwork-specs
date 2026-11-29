@@ -384,6 +384,22 @@ Rules:
 
 ## 10. Onboarding A New OEM Customer
 
+### 10.1 Migrating An Existing Single-Binding Repository
+
+1. Create `etc/oem/oem.catalog.json` with one key (the existing deployment) and copy the existing
+   anchors, brand, origins, tenant, and cluster reference into `etc/oem/<key>/oem.json`.
+2. Remove every OEM-owned key from `etc/topology/overrides/` (`SDKWORK_OEM*`,
+   `SDKWORK_DEPLOY_APPLICATION_*`, brand/cluster keys). The materializer now refuses those keys in a
+   shared layer, so a leftover fails before it can diverge from the binding.
+3. Materialize with `--oem <key>` for every profile. The token's `app_id`/`aud` and claims are
+   unchanged when the binding records the same anchor and tenant; the diff adds the OEM keys and
+   moves the anchors out of the shared overrides.
+4. Run `check-oem-binding-standard.mjs` and both token gates with `--oem <key>`, then review the
+   normalized profile diff. A changed token value means the binding recorded a different anchor or
+   tenant; stop and reconcile it before committing.
+
+### 10.2 Adding A New Customer
+
 1. **Create the binding.** Copy the closest `etc/oem/<key>/oem.json`, set a new key, brand,
    domains, cluster id/database profile reference, and that customer's five environment origins,
    tenant, and organization. Do not copy another customer's anchors.
