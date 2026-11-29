@@ -1,13 +1,14 @@
 # OEM Deployment Binding Standard
 
-- Version: 1.0
+- Version: 1.1
 - Scope: OEM and white-label deployment bindings for one source tree — binding declaration,
   selection, environment composition, per-OEM deploy applications and public application access
-  tokens, per-OEM registration/token servers and databases, release isolation, gates, and the new
-  customer runbook
+  tokens, per-OEM registration/token servers and databases, domain formulas, staged onboarding,
+  release isolation, gates, and the new customer runbook
 - Related: `ENVIRONMENT_SPEC.md` §5.1, `SOURCE_CONFIG_SPEC.md` §5, `APP_ACCESS_TOKEN_SPEC.md` §2-§6
   and §8.9, `APPLICATION_FACTORY_DEPLOYMENT_SPEC.md` §14.3, `APPLICATION_IDENTITY_SPEC.md` §4.1,
-  `APP_RUNTIME_TOPOLOGY_SPEC.md`, `OEM_BRANDING_SPEC.md`, `SECURITY_SPEC.md`, `DEPLOYMENT_SPEC.md`
+  `APP_RUNTIME_TOPOLOGY_SPEC.md`, `OEM_BRANDING_SPEC.md`, `BROWSER_RUNTIME_ENV_SPEC.md`,
+  `SECURITY_SPEC.md`, `DEPLOYMENT_SPEC.md`
 
 This standard defines how one application repository serves several OEM customers without sharing a
 brand, a public API origin, a deploy application, a public application access token, a token-issuing
@@ -25,6 +26,9 @@ release-brand half (installed identity, update feed, artifact prefix, installer 
 | What differs per OEM? | Brand copy, public domains, API/Deploy/IAM origins, tenant/organization, cluster/database profile, per-surface deploy-application anchors, and the public token |
 | What is shared? | The source tree, profile ids, file names, surface ids, runtime targets, and the token claim shape |
 | How is the selected OEM proved? | The resolved profile carries `SDKWORK_OEM` and the binding digest; the materializers and gates refuse a foreign binding |
+| What is the OEM host formula? | Role label + `{envSuffix}` over the registrable base domain: `api[-dev|-test|-staging|-demo].<base>`, `admin{envSuffix}.<base>`, `h5{envSuffix}.<base>`, `mp{envSuffix}.<base>`, `app{envSuffix}.<base>` |
+| Can a binding exist before registration? | Yes, as a staged binding (`release: { "enabled": false }`); it may omit anchors and domains, and it can never be release-selected |
+| Which API origin wins in a cloud browser build? | The selected binding's `environments.<environment>.apiBaseUrl`; the shared `config/browser/runtime-env.<profile>.json` is the default-brand source only |
 
 ## 1. Identity Model
 
@@ -95,9 +99,11 @@ Rules:
   "release": { "enabled": true },
   "brand": {
     "displayName": "Acme Workspace",
+    "displayNames": { "en-US": "Acme Workspace", "zh-CN": "Acme 工作台" },
     "vendorName": "Acme",
-    "primaryDomain": "acme.example.com",
-    "domainSuffix": "acme.example.com",
+    "vendorNames": { "en-US": "Acme", "zh-CN": "Acme" },
+    "primaryDomain": "acme.dev",
+    "domainSuffix": "acme.dev",
     "domainPattern": "{slug}.{env}.{suffix}"
   },
   "cluster": {
@@ -111,23 +117,23 @@ Rules:
   },
   "environments": {
     "development": {
-      "apiBaseUrl": "https://api-dev.acme.example.com",
-      "deployBaseUrl": "https://api-dev.acme.example.com",
-      "iamBaseUrl": "https://api-dev.acme.example.com",
+      "apiBaseUrl": "https://api-dev.acme.dev",
+      "deployBaseUrl": "https://deploy-dev.acme.dev",
+      "iamBaseUrl": "https://iam-dev.acme.dev",
       "tenantId": "200001",
       "organizationId": "0",
-      "publicHosts": ["acme.example.com"]
+      "publicHosts": ["acme.dev"]
     },
     "test": { "...": "..." },
     "staging": { "...": "..." },
     "demo": { "...": "..." },
     "production": {
-      "apiBaseUrl": "https://api.acme.example.com",
-      "deployBaseUrl": "https://api.acme.example.com",
-      "iamBaseUrl": "https://api.acme.example.com",
+      "apiBaseUrl": "https://api.acme.dev",
+      "deployBaseUrl": "https://deploy.acme.dev",
+      "iamBaseUrl": "https://iam.acme.dev",
       "tenantId": "200001",
       "organizationId": "0",
-      "publicHosts": ["acme.example.com"]
+      "publicHosts": ["acme.dev"]
     }
   },
   "repository": {
@@ -138,11 +144,12 @@ Rules:
     "acme-console-pc": {
       "deployApplicationId": "391000000000000001",
       "deployApplicationUuid": "00000000-0000-7000-8000-000000000001",
-      "primaryDomain": "console.production.acme.example.com"
+      "primaryDomain": "admin{envSuffix}.{suffix}"
     },
     "acme-console-h5": {
       "deployApplicationId": "391000000000000002",
-      "deployApplicationUuid": "00000000-0000-7000-8000-000000000002"
+      "deployApplicationUuid": "00000000-0000-7000-8000-000000000002",
+      "primaryDomain": "h5{envSuffix}.{suffix}"
     }
   },
   "tokens": {
@@ -159,9 +166,25 @@ Rules:
   `MUST NOT` carry images, icon paths, executable names, installer copy, an artifact prefix, a home
   directory, a release repository, or an installed application id; those belong to
   `OEM_BRANDING_SPEC.md` §1/§7.
+- `brand.displayNames` and `brand.vendorNames` are optional per-locale maps (`<locale>` →
+  non-empty localized name) that let one brand present a localized name per console locale. A locale
+  key is `ll` or `ll-CC` (for example `en-US`, `zh-CN`); an empty value or malformed locale key is
+  refused. When present they extend the base `displayName`/`vendorName`, which stay the default and
+  fallback name; when absent the brand is single-language and only the base name is emitted.
+- `brand.primaryDomain` is the OEM's registrable base domain and `MUST` be exactly two labels
+  (`<name>.<tld>`, for example `birdcoder.com`). Role and lifecycle labels are prefixed to it; the
+  platform host registry derives the base domain from the last two labels, so a three-label
+  "base" domain would make `api.<base>` disagree with the gateway role host.
 - `brand.domainSuffix` and `brand.domainPattern` produce installation domains. The pattern supports
-  `{env}`, `{slug}`, `{app}`, `{brand}`, and `{suffix}`. A missing pattern defaults to
-  `{slug}.{env}.{suffix}`; a missing suffix defaults to the primary domain.
+  `{env}` (full lifecycle name), `{envSuffix}` (`-dev`/`-test`/`-staging`/`-demo`/empty), `{slug}`,
+  `{app}`, `{brand}`, and `{suffix}`. A missing pattern defaults to `{slug}.{env}.{suffix}`; a
+  missing suffix defaults to the primary domain. `{envSuffix}` is the only lifecycle token that
+  yields the canonical `admin`/`admin-dev` host pair; `{env}` yields `admin.production` style hosts
+  and is intended for namespaced installation domains, not public entry hosts.
+- The recommended public entry formula is a role label plus `{envSuffix}`:
+  `admin{envSuffix}.{suffix}` for the admin console, `h5{envSuffix}.{suffix}` for the H5 surface,
+  `mp{envSuffix}.{suffix}` for the mini program, `app{envSuffix}.{suffix}` for an operator app.
+  A surface's `primaryDomain` states its own formula; the expanded values are emitted per profile.
 - `cluster.id` is a non-empty technical cluster id. `cluster.databaseProfileRef` is a reference
   name (an environment variable, secret-manager key, or deployment profile id), never a URL or a
   credential. Two OEMs `MUST NOT` share a `databaseProfileRef` unless both declare
@@ -175,24 +198,43 @@ Rules:
   development only. `standalone` profiles keep the canonical same-origin `/`; the binding's
   `apiBaseUrl` is the cloud API origin, not a standalone host. `tenantId` and `organizationId` are
   decimal strings; `organizationId` is `0` for a tenant-level binding.
+- Every non-development `apiBaseUrl` `MUST` use the platform gateway role host
+  `api[-dev|-test|-staging|-demo].<base-domain>`, and its lifecycle suffix `MUST` match the
+  environment: `api-dev` for development, `api-test` for test, `api-staging` for staging,
+  `api-demo` for demo, and bare `api` for production. A production profile that points at an
+  `api-dev` host, or a test profile that points at the bare production host, fails the binding
+  loader, so a profile can never leak across lifecycles.
+- `deployBaseUrl` and `iamBaseUrl` name the OEM's own Deploy and IAM servers. They `MUST` be
+  reachable by the customer's operators and `MUST NOT` point at another OEM's installation. The
+  binding does not duplicate the platform API origin into them; an OEM that colocates all three
+  may use the same host only when that host actually serves all three roles.
 - `publicHosts` enumerates the complete base-domain family the OEM serves. Every host is a DNS
   hostname; wildcards, ports, paths, and userinfo are refused.
 - `repository` records the repository-level deploy application (the anchor the PC surface uses when
   the repository-root manifest is that surface). It is optional only when no surface consumes the
   base anchor.
 - `surfaces` is keyed by the surface id declared in `etc/client-env.materialization.json`. Every
-  surface that declares an `accessToken` `MUST` have an anchor. A binding may not declare a surface
-  the materialization does not declare, because that would create a credential no build consumes.
+  surface that declares an `accessToken` `MUST` have an anchor once the binding is release-enabled.
+  A binding `MUST NOT` declare a surface the materialization does not declare, because that would
+  create a credential no build consumes.
 - `deployApplicationId` is the decimal deploy-application id (`deploy_app.id`), the anchor.
   `deployApplicationUuid` is the addressable uuid, recorded for operator bookkeeping. An anchor is
   never synthesized from the slug and never substitutes the uuid.
 - `primaryDomain` is optional per surface; it defaults to the expanded `brand.domainPattern`.
-  Installation domains are tenant-unique, so two OEMs, or two surfaces, `MUST NOT` resolve to one
-  domain in the same lifecycle.
+  It may use `{envSuffix}` so one formula yields the canonical `admin`/`admin-dev` pair.
+  Installation and entry domains are tenant-unique: two OEMs, or two surfaces of one OEM, `MUST NOT`
+  resolve to one domain in the same lifecycle. The loader expands every surface domain for every
+  lifecycle and refuses a duplicate.
 - `tokens.permissionScope` and `tokens.ownershipScope` are declarations checked against
   `etc/client-env.materialization.json` and the manifest; they are not a second permission authority.
-- `release.enabled` is `true` for an OEM that has release profiles. `false` marks a binding that is
-  staged but not yet shippable; a release gate fails a disabled OEM selected for a release build.
+- `release.enabled` distinguishes a shippable binding from a staged draft. `true` (or an absent
+  `release` block) means the binding is release-enabled: it `MUST` declare at least one surface,
+  every token-bearing surface `MUST` have an anchor, and `repository.deployApplicationId` is
+  required when a surface consumes the base anchor. `false` marks a **staged binding**: it may be
+  authored before the customer's deploy applications, domains, or operator credentials exist, it
+  may omit `surfaces` and `repository`, and any anchor it does declare is still validated — a
+  synthesized or borrowed anchor is refused. A staged binding can never be selected for a release
+  build or a release gate, and materializing it must not be presented as a shippable profile.
 
 ## 4. Selection
 
@@ -206,6 +248,9 @@ Rules:
 
 - An unknown, empty, malformed, or disabled-for-release key fails. The command `MUST NOT` fall back
   to the default when a caller named an OEM.
+- A staged binding (`release.enabled=false`) is resolvable for authoring and validation, but every
+  build and release gate `MUST` refuse it with the binding key and the reason. Staging is a
+  pre-registration state, not a quieter release.
 - Materialization, registration, checking, and packaging `MUST` use the same resolution function
   (`tools/oem-binding.mjs`). A second spelling in a script, a dotenv layer, or a workflow `env`
   `MUST NOT` select the binding.
@@ -237,6 +282,9 @@ For `profileId = <deployment-profile>.<environment>` the binding contributes:
 | `SDKWORK_OEM` | the binding key |
 | `SDKWORK_OEM_BRAND_NAME` | `brand.displayName` |
 | `SDKWORK_OEM_VENDOR_NAME` | `brand.vendorName` |
+| `SDKWORK_OEM_BRAND_NAME_<LOCALE>` | each `brand.displayNames` entry, locale upper-cased with `-`→`_` (`zh-CN`→`ZH_CN`) |
+| `SDKWORK_OEM_VENDOR_NAME_<LOCALE>` | each `brand.vendorNames` entry, same locale tokenization |
+| `SDKWORK_OEM_LOCALES` | the sorted, `;`-joined union of localized name locales when declared |
 | `SDKWORK_OEM_PRIMARY_DOMAIN` | `brand.primaryDomain` |
 | `SDKWORK_OEM_CLUSTER_ID` | `cluster.id` |
 | `SDKWORK_OEM_DATABASE_PROFILE_REF` | `cluster.databaseProfileRef` |
@@ -253,6 +301,8 @@ For `profileId = <deployment-profile>.<environment>` the binding contributes:
 | `SDKWORK_DEPLOY_APPLICATION_UUID` | `repository.deployApplicationUuid` |
 | `SDKWORK_DEPLOY_APPLICATION_ID_<SURFACE>` | `surfaces.<surface>.deployApplicationId` |
 | `SDKWORK_DEPLOY_APPLICATION_UUID_<SURFACE>` | `surfaces.<surface>.deployApplicationUuid` |
+| `SDKWORK_OEM_SURFACE_<SURFACE>_PRIMARY_DOMAIN` | the surface's installation/entry domain expanded for `<environment>` |
+| `SDKWORK_OEM_PUBLIC_HOSTS` | `environments.<environment>.publicHosts` joined with `;` when declared |
 
 Rules:
 
@@ -266,9 +316,25 @@ Rules:
 - The resolved file records `SDKWORK_OEM` and `SDKWORK_OEM_BINDING_SHA256` (lowercase hex SHA-256 of
   the canonical binding JSON). The digest is provenance, not a credential.
 - The client materializer emits the runtime OEM identity as `VITE_SDKWORK_OEM` /
-  `VITE_SDKWORK_BRAND_NAME` for Vite surfaces and `SDKWORK_OEM` / `SDKWORK_BRAND_NAME` for JSON
-  runtime surfaces. These keys expose the selected brand and binding to the application shell; they
-  are not a second binding authority.
+  `VITE_SDKWORK_BRAND_NAME` / `VITE_SDKWORK_VENDOR_NAME` / `VITE_SDKWORK_PRIMARY_DOMAIN` for Vite
+  surfaces and `SDKWORK_OEM` / `SDKWORK_BRAND_NAME` / `SDKWORK_VENDOR_NAME` /
+  `SDKWORK_PRIMARY_DOMAIN` for JSON runtime surfaces. When the binding declares localized names it
+  additionally emits `VITE_SDKWORK_BRAND_NAME_<TOKEN>` / `VITE_SDKWORK_VENDOR_NAME_<TOKEN>` (and the
+  `SDKWORK_*` equivalents) plus `VITE_SDKWORK_OEM_LOCALES` / `SDKWORK_OEM_LOCALES`, where `<TOKEN>`
+  is the upper-cased, `_`-joined locale. These keys expose the selected brand and binding to the
+  application shell; they are not a second binding authority.
+- An application-level env overlay (`apps/<app>/etc/env*.env` and any surface-local overlay the
+  materializer reads) `MUST NOT` define an OEM-owned key: `*OEM*`, `*BRAND_NAME*`, `*VENDOR_NAME*`,
+  `*PRIMARY_DOMAIN*`, or `SDKWORK_DEPLOY_APPLICATION_ID*`/`*_UUID*`. The client materializer refuses
+  such a key; OEM identity reaches an application only through the selected binding. An overlay that
+  needs a brand value is a signal that the value belongs in the binding, not the overlay.
+- The browser build (`tools/build-browser-client.mjs --oem <key>`) treats the selected binding as the
+  authority for cloud API origins. It rewrites every authored `*ApiBaseUrl` and
+  `*_API_BASE_URL` in `config/browser/runtime-env.<profile>.json` to the binding's
+  `apiBaseUrl`, records `SDKWORK_OEM`, `SDKWORK_OEM_BINDING_SHA256`, and `SDKWORK_BRAND_NAME` in the
+  materialized runtime document, and refuses a source that records another OEM. The shared
+  `config/browser/runtime-env.<profile>.json` stays the default-brand source and `MUST NOT` be
+  shipped verbatim for a white-label build. A staged binding is refused by the build.
 - `--check` resolves the OEM from `--oem`/`SDKWORK_OEM`, or, when neither is supplied, from the
   resolved file's `SDKWORK_OEM`. It fails when the file is stale, missing, or was produced for
   another binding. It never rewrites during a check.
@@ -372,18 +438,29 @@ Rules:
     empty;
   - a missing lifecycle, a non-HTTPS origin outside development, a non-decimal tenant, a missing
     anchor for a token-bearing surface, or an anchor that is not decimal;
+  - a non-development `apiBaseUrl` whose host is not `api[-dev|-test|-staging|-demo].<base>` or whose
+    lifecycle suffix does not match its environment;
   - a secret-shaped key or value in a binding, or a database value that is not a reference;
   - two OEMs sharing an anchor, a surface domain, an API origin for one lifecycle, or a
     `databaseProfileRef` without `cluster.shared: true`;
+  - a staged binding that carries a synthesized surface anchor, or an enabled binding that omits a
+    required surface or repository anchor;
   - a token whose `app_id` is not the selected OEM's anchor, or a resolved profile whose
     `SDKWORK_OEM`/digest does not match the selected binding.
+- `--all` reports release readiness for every binding instead of only the selected one. Each row
+  states whether the binding is release-enabled and whether a resolved profile has been materialized
+  for it. `--require-materialized` additionally fails every release-enabled binding that has no
+  materialized resolved profile, so a release pipeline cannot claim completeness while a shippable
+  OEM was never built.
 - `tools/check-app-access-token-env.mjs` and `tools/check-release-access-token-env.mjs` accept
   `--oem <key>` and verify the resolved profile's binding before checking tokens. Without `--oem`
   they use the profile's recorded OEM; a profile that records no OEM is the legacy single-binding
   case and is checked as before.
 - A release pipeline `MUST` run the OEM gate once per `release.enabled` binding, materialize that
   binding, and run the token gates for every release profile. A single pass over only the default
-  OEM is not a release gate for a multi-OEM repository.
+  OEM is not a release gate for a multi-OEM repository. The release closure check runs the gate with
+  `--all --require-materialized`, which fails when any release-enabled binding has no materialized
+  resolved profile; a staged (`release.enabled=false`) binding is reported but is not required.
 - The gate `MUST` name the binding key, the file, and the offending key or value. A count-only
   failure is not acceptable.
 
@@ -427,19 +504,83 @@ Rules:
    complete until its binding, anchors, tokens, allow-list, artifact metadata, and documentation
    all agree.
 
+### 10.3 Staged Onboarding (Before Registration)
+
+A brand can be authored before its servers, deploy applications, or operator credentials exist. The
+staged binding keeps the work reviewable without inventing identities.
+
+1. **Declare the staged binding.** Set `release: { "enabled": false }`, the brand, the registrable
+   base domain, the five environment origins, the tenant, and the cluster/database profile
+   reference. Omit `surfaces` and `repository`; never copy another OEM's anchors or synthesize one.
+2. **State the domain plan.** Give each surface a `primaryDomain` formula
+   (`admin{envSuffix}.{suffix}`, `h5{envSuffix}.{suffix}`, ...) so the intended public entry hosts
+   are reviewable before DNS exists.
+3. **Validate, do not ship.** `check-oem-binding-standard.mjs` validates the staged binding's brand,
+   domains, origins, and secret-shape rules; `--all` reports it as staged and not materialized. A
+   staged binding cannot be built and `MUST NOT` be materialized as a shippable profile.
+4. **Promote in place.** When the OEM's Deploy/IAM servers, deploy applications, and operator
+   credential exist, run the registration lanes, record the returned anchors, add the surface
+   anchors, set `release.enabled: true`, and continue with §10.2 steps 3-6. Promotion adds anchors
+   and flips one boolean; it does not rename the binding or change the profile matrix.
+5. `release.enabled: false` is not an unvalidated draft. A staged binding still fails on a malformed
+   brand, a non-registrable base domain, a wrong-lifecycle API host, a shared API origin, a
+   secret-shaped value, or a synthesized anchor.
+
+### 10.4 Scaffolding A Staged Binding
+
+`tools/oem-scaffold.mjs` (exposed in a host repository as `pnpm workflow:oem:new`) writes a staged binding
+from one command, so the schema, the catalog entry, and the set-level validation stay consistent:
+
+```bash
+pnpm workflow:oem:new \
+  --key acme \
+  --label "Acme Workspace" \
+  --brand-en "Acme Workspace" --brand-zh "Acme 工作台" \
+  --vendor-en Acme --vendor-zh Acme \
+  --primary-domain acme.dev \
+  --tenant 200001 --org 0
+```
+
+1. It builds `etc/oem/acme/oem.json` as a staged binding (`release.enabled=false`): localized and
+   base brand names, the two-label primary domain and suffix, a `<key>-cloud-production` cluster
+   with a `<key>_prod` database profile reference, the four surface domain formulas, `iam:self`
+   permission scope, `TENANT` ownership scope, and all five environments with lifecycle-suffixed
+   `api`/`deploy`/`iam` hosts. It does not synthesize deploy-application anchors.
+2. It adds the key to `etc/oem/oem.catalog.json` (refusing a duplicate unless forced) and preserves
+   the existing catalog default.
+3. It validates the binding through the same loader the gates use before writing anything, then runs
+   `check-oem-binding-standard.mjs --all`. `--print` reproduces the binding without writing, and
+   `--no-check` skips the post-write gate. Omitting the `--brand-zh`/`--vendor-zh` flags yields a
+   single-language brand.
+4. The result is reviewed exactly like a hand-authored staged binding: adjust the environment origins
+   and cluster reference to the customer, then promote per §10.3 step 4 once the customer's servers,
+   anchors, and operator credential exist.
+
 ## 11. Acceptance Checklist
 
 - [ ] Profile ids remain two-segment; no OEM segment or file suffix exists.
 - [ ] The catalog declares a default that exists, and every binding is valid as a set.
-- [ ] Each OEM has its own brand, public domains, API/Deploy/IAM origins, cluster/database profile,
-      tenant, and per-surface anchors.
+- [ ] Each OEM has its own brand, registrable base domain, public domains, API/Deploy/IAM origins,
+      cluster/database profile, tenant, and per-surface anchors.
+- [ ] Every non-development API origin is `api[-dev|-test|-staging|-demo].<base>` with the lifecycle
+      suffix of its environment.
+- [ ] Public entry hosts follow the `{role}{envSuffix}.{suffix}` formula and are emitted as
+      `SDKWORK_OEM_SURFACE_<SURFACE>_PRIMARY_DOMAIN`.
+- [ ] Localized brand/vendor names, when declared, are `ll`/`ll-CC` maps refused on an empty value
+      or malformed locale, and are emitted per locale with `SDKWORK_OEM_LOCALES`.
+- [ ] A staged binding carries no synthesized anchor, cannot build, and is reported as staged and
+      not materialized by `--all`.
 - [ ] No anchor, API origin, surface domain, or database profile is shared across OEMs without a
       documented shared-cluster exception.
 - [ ] The resolved profile records `SDKWORK_OEM` and the binding digest.
 - [ ] Every token-bearing surface has an anchor and its token names that anchor; another OEM's
       token fails materialization and the gates.
+- [ ] The cloud browser build takes its API origin from the selected binding, records the OEM
+      identity, and refuses a runtime source that names another OEM.
+- [ ] No application env overlay defines an OEM-owned key.
 - [ ] Registration uses the selected OEM's servers and tenant and writes only that binding.
 - [ ] A release build selects one OEM, archives its artifact with the OEM key/digest, and refuses a
       release-disabled binding.
-- [ ] The OEM gate and both token gates run once per release-enabled binding.
+- [ ] The OEM gate runs once per release-enabled binding, and `--require-materialized` proves each
+      one has a resolved profile.
 - [ ] A repository without `etc/oem/` is unchanged.

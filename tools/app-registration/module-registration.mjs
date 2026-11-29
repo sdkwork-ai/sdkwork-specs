@@ -191,8 +191,8 @@ export function resolveModuleWorkspace(moduleRoot, explicit = '') {
 /**
  * Expand the OEM placeholders the registration resolver does not own.
  *
- * `{env}` and `{slug}` stay for the registrar; `{app}` is its slug form,
- * `{brand}` and `{suffix}` are literal replacements.
+ * `{env}`, `{envSuffix}`, and `{slug}` stay for the registrar; `{app}` is its
+ * slug form, `{brand}` and `{suffix}` are literal replacements.
  * @param pattern - authored pattern
  * @param values - brand/suffix
  * @returns pattern the registrar understands

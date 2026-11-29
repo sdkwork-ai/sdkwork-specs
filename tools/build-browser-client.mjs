@@ -17,6 +17,7 @@ import {
   cloudSdkBaseUrlMaterializationValue,
   readCloudApiOriginListFromDeployment,
   resolveCloudApiOriginListForRepository,
+  resolveOemCloudApiOriginList,
   SDK_BASE_URL_KEYS,
   validateCloudApiOriginForEnvironment,
 } from './browser-cloud-api-base.mjs';
@@ -25,6 +26,7 @@ import {
   resolveBrowserDistOutDir,
 } from './browser-dist-layout.mjs';
 import { ensureBuildAccessToken } from './ensure-build-access-token.mjs';
+import { resolveSelectedOem } from './oem-binding.mjs';
 
 const SPECS_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ENVIRONMENT_ALIASES = Object.freeze({
@@ -268,7 +270,38 @@ function readJson(filePath, label) {
  * config. Apps with a local scripts/materialize-runtime-env.mjs keep their own
  * materialization (checked before this fallback).
  */
-export function materializeBrowserRuntimeEnv({ appRoot, deploymentProfile, environment, repositoryRoot, check = false }) {
+const RUNTIME_API_URL_KEY_PATTERN = /(?:^VITE_.*_API_BASE_URL$|^SDKWORK_.*_API_BASE_URL$|ApiBaseUrl$)/u;
+
+/**
+ * Record the selected OEM binding in the build runtime document and, for cloud
+ * profiles, replace every authored API origin with the binding's origin.
+ *
+ * The shared `config/browser/runtime-env.<profile>.json` sources describe the
+ * default brand. A white-label build must not ship those origins, so the
+ * binding is the authority for cloud base URLs and the document carries the
+ * OEM key and digest as provenance (`OEM_DEPLOYMENT_SPEC.md` §5).
+ */
+function applyOemRuntimeIdentity(document, selectedOem, cloudOrigins) {
+  document.SDKWORK_OEM = selectedOem.key;
+  document.SDKWORK_OEM_BINDING_SHA256 = selectedOem.digest;
+  document.SDKWORK_BRAND_NAME = selectedOem.binding.brand.displayName;
+  if (!cloudOrigins) {
+    return document;
+  }
+  const materialized = cloudSdkBaseUrlMaterializationValue(cloudOrigins);
+  for (const [key, raw] of Object.entries(document)) {
+    if (!RUNTIME_API_URL_KEY_PATTERN.test(key)) {
+      continue;
+    }
+    if (typeof raw !== 'string' || !/^https?:\/\//u.test(raw.trim())) {
+      continue;
+    }
+    document[key] = materialized;
+  }
+  return document;
+}
+
+export function materializeBrowserRuntimeEnv({ appRoot, deploymentProfile, environment, repositoryRoot, oem = '', check = false }) {
   const profileId = `${deploymentProfile}.${environment}`;
   const deploymentConfigPath = path.join(appRoot, 'etc', 'sdkwork.deployment.config.json');
   if (!existsSync(deploymentConfigPath)) {
@@ -284,6 +317,17 @@ export function materializeBrowserRuntimeEnv({ appRoot, deploymentProfile, envir
     throw new Error(`browser runtime source does not exist for ${profileId}: ${sourcePath}`);
   }
   const value = readJson(sourcePath, sourcePath);
+  const selectedOem = resolveSelectedOem({ rootDir: repositoryRoot, oem });
+
+  if (selectedOem) {
+    const recorded = String(value.SDKWORK_OEM ?? '').trim();
+    if (recorded && recorded !== selectedOem.key) {
+      throw new Error(
+        `${sourcePath} records SDKWORK_OEM=${recorded}, but the build selected ${selectedOem.key}; `
+        + 're-materialize the browser runtime source for the selected binding.',
+      );
+    }
+  }
 
   if (value.deploymentProfile !== deploymentProfile
     || value.environment !== environment
@@ -301,43 +345,52 @@ export function materializeBrowserRuntimeEnv({ appRoot, deploymentProfile, envir
         throw new Error(`${profileId}.${key} must use the canonical same-origin root /`);
       }
     }
+    if (selectedOem) {
+      applyOemRuntimeIdentity(value, selectedOem, null);
+    }
   } else {
     if (value.browserOriginMode !== 'cross-origin') {
       throw new Error(`${profileId}.browserOriginMode must equal cross-origin`);
     }
-    const deployment = readJson(path.join(repositoryRoot, 'etc', 'sdkwork.deployment.config.json'), 'deployment config');
-    const cloudApiOrigins = resolveCloudApiOriginListForRepository({
-      repositoryRoot,
-      environment,
-      deployment,
-      preferTopology: true,
-    });
+    const cloudApiOrigins = selectedOem
+      ? resolveOemCloudApiOriginList({ repositoryRoot, environment, oem: selectedOem.key })
+      : resolveCloudApiOriginListForRepository({
+        repositoryRoot,
+        environment,
+        deployment: readJson(path.join(repositoryRoot, 'etc', 'sdkwork.deployment.config.json'), 'deployment config'),
+        preferTopology: true,
+      });
     const expectedMaterialized = cloudSdkBaseUrlMaterializationValue(cloudApiOrigins);
     for (const key of SDK_BASE_URL_KEYS) {
       const raw = String(value[key] ?? '').trim();
       if (!raw) continue;
-      if (raw.includes(',') || raw.includes(';')) {
-        if (raw !== expectedMaterialized) {
+      const entries = raw.includes(',') || raw.includes(';')
+        ? raw.split(/[,;]+/u).map((entry) => entry.trim()).filter(Boolean)
+        : [raw];
+      if (entries.length > 1 && !selectedOem && raw !== expectedMaterialized) {
+        throw new Error(
+          `${profileId}.${key} must equal the declared cloud API edge set ${expectedMaterialized} (ENVIRONMENT_SPEC §5.1.0.1)`,
+        );
+      }
+      for (const entry of entries) {
+        let origin;
+        try {
+          origin = new URL(entry).origin;
+        } catch {
+          throw new Error(`${profileId}.${key} must be an absolute HTTP(S) URL`);
+        }
+        validateCloudApiOriginForEnvironment(origin, environment);
+        if (!selectedOem && !cloudApiOrigins.includes(origin)) {
           throw new Error(
-            `${profileId}.${key} must equal the declared cloud API edge set ${expectedMaterialized} (ENVIRONMENT_SPEC §5.1.0.1)`,
+            `${profileId}.${key} origin ${origin} must be one of ${cloudApiOrigins.join('; ')} (ENVIRONMENT_SPEC §5.1.0.1)`,
           );
         }
-        continue;
-      }
-      let origin;
-      try {
-        origin = new URL(raw).origin;
-      } catch {
-        throw new Error(`${profileId}.${key} must be an absolute HTTP(S) URL`);
-      }
-      validateCloudApiOriginForEnvironment(origin, environment);
-      if (!cloudApiOrigins.includes(origin)) {
-        throw new Error(
-          `${profileId}.${key} origin ${origin} must be one of ${cloudApiOrigins.join('; ')} (ENVIRONMENT_SPEC §5.1.0.1)`,
-        );
       }
     }
     attachCloudApiBaseUrls(value, cloudApiOrigins);
+    if (selectedOem) {
+      applyOemRuntimeIdentity(value, selectedOem, cloudApiOrigins);
+    }
   }
 
   const output = deployment.materialization?.output;
@@ -369,6 +422,7 @@ export async function buildBrowserClient(options) {
   const architecture = String(options.architecture ?? '').trim();
   const environment = normalizeEnvironmentAlias(options.environment ?? 'prod');
   const deploymentProfile = String(options.deploymentProfile ?? 'standalone').trim();
+  const oem = String(options.oem ?? '').trim();
   const dryRun = options.dryRun === true;
   const skipTypecheck = options.skipTypecheck === true;
 
@@ -380,6 +434,13 @@ export async function buildBrowserClient(options) {
   }
 
   const app = resolveBrowserAppRoot({ repositoryRoot, architecture });
+  const selectedOem = resolveSelectedOem({ rootDir: repositoryRoot, oem });
+  if (selectedOem && selectedOem.binding.release?.enabled === false) {
+    throw new Error(
+      `OEM binding ${selectedOem.key} is staged (release.enabled=false) and cannot build; `
+      + 'complete registration and set release.enabled=true before building.',
+    );
+  }
   const viteMode = `${deploymentProfile}.${environment}`;
   const outDir = resolveBrowserDistOutDir(environment, deploymentProfile);
   const buildEnv = {
@@ -387,6 +448,12 @@ export async function buildBrowserClient(options) {
     SDKWORK_DEPLOYMENT_PROFILE: deploymentProfile,
     SDKWORK_ENVIRONMENT: environment,
     SDKWORK_PROFILE_ID: viteMode,
+    ...(selectedOem
+      ? {
+        SDKWORK_OEM: selectedOem.key,
+        SDKWORK_OEM_BINDING_SHA256: selectedOem.digest,
+      }
+      : {}),
   };
 
   const plan = {
@@ -394,6 +461,7 @@ export async function buildBrowserClient(options) {
     architecture,
     deploymentProfile,
     environment,
+    oem: selectedOem?.key ?? null,
     outDir,
     viteMode,
   };
@@ -438,6 +506,7 @@ export async function buildBrowserClient(options) {
       deploymentProfile,
       '--environment',
       environment,
+      ...(selectedOem ? ['--oem', selectedOem.key] : []),
     ], app.root);
   } else {
     // Canonical materialization: apps without a local runtime-env script still
@@ -449,6 +518,7 @@ export async function buildBrowserClient(options) {
       deploymentProfile,
       environment,
       repositoryRoot,
+      oem: selectedOem?.key ?? '',
     });
   }
 
@@ -508,6 +578,7 @@ export async function buildBrowserClientFromAppSurface(options) {
     deploymentProfile: options.deploymentProfile,
     dryRun: options.dryRun,
     environment: options.environment,
+    oem: options.oem,
     repositoryRoot: path.resolve(options.repositoryRoot ?? path.join(appRoot, '..', '..')),
     skipTypecheck: options.skipTypecheck === true,
   });
@@ -587,13 +658,14 @@ async function main() {
       'skip-typecheck': { type: 'boolean', default: false },
       environment: { type: 'string', default: 'prod' },
       help: { type: 'boolean', short: 'h' },
+      oem: { type: 'string', default: '' },
       root: { type: 'string', default: '.' },
     },
   });
 
   if (values.help) {
-    console.log('Usage: node tools/build-browser-client.mjs --root <repo> --architecture pc|h5 --environment dev|test|staging|demo|prod [--deployment-profile standalone|cloud] [--skip-typecheck]');
-    console.log('       node tools/build-browser-client.mjs --app-root <apps/...> --environment dev|test|staging|demo|prod [--deployment-profile standalone|cloud]');
+    console.log('Usage: node tools/build-browser-client.mjs --root <repo> --architecture pc|h5 --environment dev|test|staging|demo|prod [--deployment-profile standalone|cloud] [--oem <key>] [--skip-typecheck]');
+    console.log('       node tools/build-browser-client.mjs --app-root <apps/...> --environment dev|test|staging|demo|prod [--deployment-profile standalone|cloud] [--oem <key>]');
     return;
   }
 
@@ -603,6 +675,7 @@ async function main() {
       deploymentProfile: values['deployment-profile'],
       dryRun: values['dry-run'],
       environment: values.environment,
+      oem: values.oem,
       skipTypecheck: values['skip-typecheck'],
     });
     return;
@@ -617,6 +690,7 @@ async function main() {
     deploymentProfile: values['deployment-profile'],
     dryRun: values['dry-run'],
     environment: values.environment,
+    oem: values.oem,
     repositoryRoot: values.root,
     skipTypecheck: values['skip-typecheck'],
   });

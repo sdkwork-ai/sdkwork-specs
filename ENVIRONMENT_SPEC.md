@@ -258,6 +258,13 @@ Rules:
   topology layers and records `SDKWORK_OEM` plus its binding digest in the
   resolved profile. A repository without `etc/oem/` keeps the single-binding
   behavior unchanged.
+- An OEM cloud API origin `MUST` be the platform gateway role host
+  `api[-dev|-test|-staging|-demo].<base-domain>` with the lifecycle suffix of its
+  environment, and the base domain `MUST` be the OEM's registrable two-label
+  domain. Public entry hosts are role labels plus `{envSuffix}`
+  (`admin{envSuffix}.<base>`, `h5{envSuffix}.<base>`). A staged binding
+  (`release.enabled=false`) may omit deploy-application anchors but cannot build
+  or be released; see `OEM_DEPLOYMENT_SPEC.md` §3, §9, §10.3.
 - A deployable application that declares both deployment profiles and all five
   lifecycle environments `MUST` provide all ten source profiles. A root that
   intentionally supports a smaller matrix `MUST` declare the supported

@@ -134,7 +134,13 @@ function createRoot() {
       ['development', 'test', 'staging', 'demo', 'production'].map((environment) => [
         environment,
         {
-          apiBaseUrl: `https://api-${environment}.acme.example.com`,
+          apiBaseUrl: `https://${{
+            development: 'api-dev',
+            test: 'api-test',
+            staging: 'api-staging',
+            demo: 'api-demo',
+            production: 'api',
+          }[environment]}.acme.example.com`,
           deployBaseUrl: 'https://deploy.acme.example.com',
           iamBaseUrl: 'https://iam.acme.example.com',
           tenantId: '200001',
@@ -161,7 +167,7 @@ test('client materialization writes the OEM brand, API origin, and token anchor'
     const values = parseClientEnvDotenv(readFileSync(profilePath, 'utf8'));
     assert.equal(values.VITE_SDKWORK_OEM, 'acme');
     assert.equal(values.VITE_SDKWORK_BRAND_NAME, 'Acme');
-    assert.equal(values.VITE_SDKWORK_API_BASE_URL, 'https://api-production.acme.example.com');
+    assert.equal(values.VITE_SDKWORK_API_BASE_URL, 'https://api.acme.example.com');
     const token = decodeApplicationAccessToken(values.SDKWORK_ACCESS_TOKEN);
     assert.equal(token.payload.app_id, '9001');
     assert.equal(token.payload.aud, '9001');
@@ -175,7 +181,7 @@ test('client materialization writes the OEM brand, API origin, and token anchor'
     ));
     assert.equal(miniProgram.SDKWORK_OEM, 'acme');
     assert.equal(miniProgram.SDKWORK_BRAND_NAME, 'Acme');
-    assert.equal(miniProgram.SDKWORK_API_BASE_URL, 'https://api-production.acme.example.com');
+    assert.equal(miniProgram.SDKWORK_API_BASE_URL, 'https://api.acme.example.com');
     assert.equal(decodeApplicationAccessToken(miniProgram.SDKWORK_ACCESS_TOKEN).payload.app_id, '9002');
 
     materializeClientEnv({ rootDir: root, check: true });

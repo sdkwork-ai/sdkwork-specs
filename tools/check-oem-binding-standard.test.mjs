@@ -40,7 +40,13 @@ function binding(key, anchors) {
       ['development', 'test', 'staging', 'demo', 'production'].map((environment) => [
         environment,
         {
-          apiBaseUrl: `https://api-${environment}.${domain}`,
+          apiBaseUrl: `https://${{
+            development: 'api-dev',
+            test: 'api-test',
+            staging: 'api-staging',
+            demo: 'api-demo',
+            production: 'api',
+          }[environment]}.${domain}`,
           deployBaseUrl: `https://deploy.${domain}`,
           iamBaseUrl: `https://iam.${domain}`,
           tenantId: anchors.tenant,

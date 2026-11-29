@@ -61,7 +61,13 @@ function createRoot() {
       ['development', 'test', 'staging', 'demo', 'production'].map((environment) => [
         environment,
         {
-          apiBaseUrl: `https://api-${environment}.acme.example.com`,
+          apiBaseUrl: `https://${{
+            development: 'api-dev',
+            test: 'api-test',
+            staging: 'api-staging',
+            demo: 'api-demo',
+            production: 'api',
+          }[environment]}.acme.example.com`,
           deployBaseUrl: 'https://deploy.acme.example.com',
           iamBaseUrl: 'https://iam.acme.example.com',
           tenantId: '200001',

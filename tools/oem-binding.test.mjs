@@ -7,10 +7,16 @@ import test from 'node:test';
 import {
   OEM_BINDING_KIND,
   OEM_CATALOG_KIND,
+  expandOemDomainPattern,
   loadOemBinding,
   loadOemCatalog,
   oemBindingDigest,
+  oemBindingEnvironmentValues,
+  oemEnvironmentSuffix,
+  oemSurfaceDomainEnvName,
+  readMaterialization,
   resolveSelectedOem,
+  validateOemBinding,
   validateOemCatalogSet,
 } from './oem-binding.mjs';
 import { materializeTopologyEnv } from './materialize-topology-env.mjs';
@@ -24,7 +30,13 @@ function write(root, relativePath, contents) {
 function binding(key, overrides = {}) {
   const isA = key === 'alpha';
   const base = isA ? 'alpha.example.com' : 'beta.example.com';
-  const api = isA ? 'api.alpha.example.com' : 'api.beta.example.com';
+  const apiSuffix = {
+    development: 'api-dev',
+    test: 'api-test',
+    staging: 'api-staging',
+    demo: 'api-demo',
+    production: 'api',
+  };
   const tenant = isA ? '100001' : '200001';
   const anchors = isA
     ? { repository: '1001', pc: '1001', h5: '1002' }
@@ -55,7 +67,7 @@ function binding(key, overrides = {}) {
       ['development', 'test', 'staging', 'demo', 'production'].map((environment) => [
         environment,
         {
-          apiBaseUrl: environment === 'production' ? `https://${api}` : `https://${environment}-${api}`,
+          apiBaseUrl: `https://${apiSuffix[environment]}.${base}`,
           deployBaseUrl: `https://deploy.${base}`,
           iamBaseUrl: `https://iam.${base}`,
           tenantId: tenant,
@@ -317,6 +329,161 @@ test('the binding digest is stable across key order and changes with a value', (
     assert.equal(oemBindingDigest(alpha), oemBindingDigest(reordered));
     reordered.brand.displayName = 'Renamed';
     assert.notEqual(oemBindingDigest(alpha), oemBindingDigest(reordered));
+  } finally {
+    rmSync(root, { force: true, recursive: true });
+  }
+});
+
+test('a staged binding may be authored before its deploy applications exist', () => {
+  const root = createRoot();
+  try {
+    const betaPath = path.join(root, 'etc', 'oem', 'beta', 'oem.json');
+    const beta = JSON.parse(readFileSync(betaPath, 'utf8'));
+    beta.release = { enabled: false };
+    delete beta.surfaces;
+    delete beta.repository;
+    writeFileSync(betaPath, JSON.stringify(beta, null, 2));
+
+    const loaded = loadOemBinding(root, 'beta');
+    const validated = validateOemBinding(loaded, { key: 'beta', rootDir: root });
+    assert.equal(validated.releaseEnabled, false);
+    assert.equal(loaded.surfaces, undefined);
+
+    const catalogSet = validateOemCatalogSet(root);
+    assert.equal(catalogSet.bindings.get('beta').release.enabled, false);
+
+    const values = oemBindingEnvironmentValues(catalogSet.bindings.get('alpha'), 'cloud.production', {
+      materialization: readMaterialization(root),
+    });
+    assert.equal(values.SDKWORK_OEM, 'alpha');
+  } finally {
+    rmSync(root, { force: true, recursive: true });
+  }
+});
+
+test('an enabled binding without a surface anchor is still rejected', () => {
+  const root = createRoot();
+  try {
+    const alphaPath = path.join(root, 'etc', 'oem', 'alpha', 'oem.json');
+    const alpha = JSON.parse(readFileSync(alphaPath, 'utf8'));
+    delete alpha.surfaces;
+    writeFileSync(alphaPath, JSON.stringify(alpha, null, 2));
+    assert.throws(() => loadOemBinding(root, 'alpha'), /must declare at least one surface anchor/u);
+  } finally {
+    rmSync(root, { force: true, recursive: true });
+  }
+});
+
+test('a staged binding still refuses a synthesized surface anchor', () => {
+  const root = createRoot();
+  try {
+    const betaPath = path.join(root, 'etc', 'oem', 'beta', 'oem.json');
+    const beta = JSON.parse(readFileSync(betaPath, 'utf8'));
+    beta.release = { enabled: false };
+    beta.surfaces['app-pc'].deployApplicationId = 'not-a-number';
+    writeFileSync(betaPath, JSON.stringify(beta, null, 2));
+    assert.throws(
+      () => loadOemBinding(root, 'beta'),
+      /surfaces\.app-pc\.deployApplicationId must be a positive decimal/u,
+    );
+  } finally {
+    rmSync(root, { force: true, recursive: true });
+  }
+});
+
+test('the {envSuffix} placeholder carries the lifecycle suffix', () => {
+  assert.equal(oemEnvironmentSuffix('production'), '');
+  assert.equal(oemEnvironmentSuffix('development'), '-dev');
+  assert.equal(oemEnvironmentSuffix('test'), '-test');
+
+  const pattern = 'admin{envSuffix}.{suffix}';
+  assert.equal(
+    expandOemDomainPattern(pattern, { env: 'production', suffix: 'alpha.example.com' }),
+    'admin.alpha.example.com',
+  );
+  assert.equal(
+    expandOemDomainPattern(pattern, { env: 'staging', suffix: 'alpha.example.com' }),
+    'admin-staging.alpha.example.com',
+  );
+  assert.equal(
+    expandOemDomainPattern(pattern, { env: 'production', envSuffix: '', suffix: 'alpha.example.com' }),
+    'admin.alpha.example.com',
+  );
+  assert.throws(() => oemEnvironmentSuffix('preview'), /unsupported OEM lifecycle/u);
+});
+
+test('a per-surface domain formula reaches the profile values', () => {
+  const root = createRoot();
+  try {
+    const alphaPath = path.join(root, 'etc', 'oem', 'alpha', 'oem.json');
+    const alpha = JSON.parse(readFileSync(alphaPath, 'utf8'));
+    alpha.surfaces['app-pc'].primaryDomain = 'admin{envSuffix}.{suffix}';
+    alpha.surfaces['app-h5'].primaryDomain = 'h5{envSuffix}.{suffix}';
+    writeFileSync(alphaPath, JSON.stringify(alpha, null, 2));
+
+    const binding = loadOemBinding(root, 'alpha');
+    const production = oemBindingEnvironmentValues(binding, 'cloud.production');
+    assert.equal(production[oemSurfaceDomainEnvName('app-pc')], 'admin.alpha.example.com');
+    assert.equal(production[oemSurfaceDomainEnvName('app-h5')], 'h5.alpha.example.com');
+
+    const development = oemBindingEnvironmentValues(binding, 'standalone.development');
+    assert.equal(development[oemSurfaceDomainEnvName('app-pc')], 'admin-dev.alpha.example.com');
+    assert.equal(development[oemSurfaceDomainEnvName('app-h5')], 'h5-dev.alpha.example.com');
+  } finally {
+    rmSync(root, { force: true, recursive: true });
+  }
+});
+
+test('a lifecycle host that does not match its environment is rejected', () => {
+  const root = createRoot();
+  try {
+    const alphaPath = path.join(root, 'etc', 'oem', 'alpha', 'oem.json');
+    const alpha = JSON.parse(readFileSync(alphaPath, 'utf8'));
+    alpha.environments.production.apiBaseUrl = 'https://api-dev.alpha.example.com';
+    writeFileSync(alphaPath, JSON.stringify(alpha, null, 2));
+    assert.throws(
+      () => loadOemBinding(root, 'alpha'),
+      /must carry lifecycle suffix <none> for production/u,
+    );
+  } finally {
+    rmSync(root, { force: true, recursive: true });
+  }
+});
+
+test('localized brand names validate and emit per-locale i18n values', () => {
+  const root = createRoot();
+  try {
+    const alpha = binding('alpha');
+    alpha.brand.displayNames = { 'en-US': 'Alpha Workspace', 'zh-CN': '阿尔法工作台' };
+    alpha.brand.vendorNames = { 'en-US': 'Alpha', 'zh-CN': '阿尔法' };
+    const validated = validateOemBinding(alpha, { key: 'alpha', rootDir: root });
+    assert.deepEqual(validated.displayNames, { 'en-US': 'Alpha Workspace', 'zh-CN': '阿尔法工作台' });
+    const values = oemBindingEnvironmentValues(alpha, 'cloud.production');
+    assert.equal(values.SDKWORK_OEM_BRAND_NAME, 'alpha workspace');
+    assert.equal(values.SDKWORK_OEM_BRAND_NAME_EN_US, 'Alpha Workspace');
+    assert.equal(values.SDKWORK_OEM_BRAND_NAME_ZH_CN, '阿尔法工作台');
+    assert.equal(values.SDKWORK_OEM_VENDOR_NAME_EN_US, 'Alpha');
+    assert.equal(values.SDKWORK_OEM_LOCALES, 'en-US;zh-CN');
+  } finally {
+    rmSync(root, { force: true, recursive: true });
+  }
+});
+
+test('an invalid localized brand name is rejected', () => {
+  const root = createRoot();
+  try {
+    const badLocale = binding('alpha');
+    badLocale.brand.displayNames = { english: 'Alpha' };
+    assert.throws(
+      () => validateOemBinding(badLocale, { key: 'alpha', rootDir: root }),
+      /not a locale tag/u,
+    );
+    const emptyName = binding('alpha');
+    emptyName.brand.vendorNames = { 'zh-CN': '   ' };
+    assert.throws(
+      () => validateOemBinding(emptyName, { key: 'alpha', rootDir: root }),
+      /must be a non-empty name/u,
+    );
   } finally {
     rmSync(root, { force: true, recursive: true });
   }

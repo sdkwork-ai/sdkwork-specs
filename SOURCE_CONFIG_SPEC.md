@@ -227,10 +227,14 @@ does not copy configuration values into the manifest.
 Bootstrap resolves configuration in this order, with later explicit sources overriding earlier ones:
 
 1. Source `etc/` profile selected by typed `environment`, `deploymentProfile`, and `runtimeTarget`.
-2. Installed/operator config at the canonical `RUNTIME_DIRECTORY_SPEC.md` path.
-3. Secret manager or referenced secret files.
-4. Process environment overrides.
-5. CLI overrides for local development, diagnostics, or one-shot operator commands.
+2. The selected OEM deployment binding (`etc/oem/<key>/oem.json`, `OEM_DEPLOYMENT_SPEC.md`), when
+   the repository declares `etc/oem/oem.catalog.json`. It is the highest source layer for
+   OEM-owned keys (brand, public origins, anchors, tenant, cluster/database profile) and is proven
+   by the `SDKWORK_OEM`/digest the resolved profile records.
+3. Installed/operator config at the canonical `RUNTIME_DIRECTORY_SPEC.md` path.
+4. Secret manager or referenced secret files.
+5. Process environment overrides.
+6. CLI overrides for local development, diagnostics, or one-shot operator commands.
 
 Rules:
 

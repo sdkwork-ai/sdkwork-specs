@@ -37,13 +37,23 @@ export const OEM_ENVIRONMENTS = Object.freeze([
 export const OEM_KEY_PATTERN = /^[a-z][a-z0-9-]{0,63}$/u;
 export const OEM_BINDING_DIGEST_ENV = 'SDKWORK_OEM_BINDING_SHA256';
 
+export const OEM_LOCALE_PATTERN = /^[a-z]{2}(?:-[A-Z]{2})?$/u;
 const SECRET_KEY_PATTERN = /(?:^|[_-])(?:password|passwd|secret|api[_-]?key|private[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|database[_-]?url|redis[_-]?url)(?:$|[_-])/iu;
 const SECRET_KEY_CAMEL_PATTERN = /(?:password|passwd|secret|privatekey|apikey|accesstoken|authtoken|refreshtoken|databaseurl|redisurl)/iu;
 const ALLOWED_SECRET_SHAPED_KEYS = new Set(['appAccessTokenPath', 'tokenPath', 'tokenIssuer']);
 const REFERENCE_VALUE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/u;
 const HOST_PATTERN = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/u;
 const UNSAFE_URL_HOSTS = new Set(['localhost', '127.0.0.1', '0.0.0.0', '::1']);
-const DOMAIN_PLACEHOLDER_PATTERN = /\{(?:env|slug|app|brand|suffix)\}/u;
+const DOMAIN_PLACEHOLDER_PATTERN = /\{(?:env|envSuffix|slug|app|brand|suffix)\}/u;
+const DOMAIN_PLACEHOLDERS = new Set(['env', 'envSuffix', 'slug', 'app', 'brand', 'suffix']);
+const ENVIRONMENT_DOMAIN_SUFFIX = Object.freeze({
+  development: '-dev',
+  test: '-test',
+  staging: '-staging',
+  demo: '-demo',
+  production: '',
+});
+const LIFECYCLE_API_HOST_PATTERN = /^api(?:-dev|-test|-staging|-demo)?\.(.+)$/u;
 
 export class OemBindingError extends Error {
   constructor(message) {
@@ -54,6 +64,50 @@ export class OemBindingError extends Error {
 
 function trim(value) {
   return String(value ?? '').trim();
+}
+
+/**
+ * The lifecycle label suffix used by public API and installation domains:
+ * production has no suffix, every other lifecycle has `-<short>`.
+ * @param environment - canonical lifecycle environment
+ * @returns the suffix, or an empty string for production
+ */
+export function oemEnvironmentSuffix(environment) {
+  const key = trim(environment);
+  if (!OEM_ENVIRONMENTS.includes(key)) {
+    throw new OemBindingError(`unsupported OEM lifecycle ${JSON.stringify(environment)}.`);
+  }
+  return ENVIRONMENT_DOMAIN_SUFFIX[key];
+}
+
+/**
+ * Environment variable that carries one surface's expanded installation domain
+ * for the current profile. Deployment tooling and release manifests read this
+ * instead of re-parsing the binding.
+ * @param surfaceId - declared client surface id
+ * @returns the canonical `SDKWORK_OEM_SURFACE_<ID>_PRIMARY_DOMAIN` key
+ */
+export function oemSurfaceDomainEnvName(surfaceId) {
+  const token = trim(surfaceId).toUpperCase().replace(/[^A-Z0-9]+/gu, '_').replace(/^_+|_+$/gu, '');
+  if (!token) {
+    throw new OemBindingError('oemSurfaceDomainEnvName requires a non-empty surface id.');
+  }
+  return `SDKWORK_OEM_SURFACE_${token}_PRIMARY_DOMAIN`;
+}
+
+/**
+ * Environment variable that carries one locale's brand display/vendor name so a
+ * white-label build presents the brand in the active locale (i18n).
+ * @param base - `SDKWORK_OEM_BRAND_NAME` or `SDKWORK_OEM_VENDOR_NAME`
+ * @param locale - a locale tag such as `en-US` or `zh-CN`
+ * @returns the canonical `<base>_<LOCALE>` key
+ */
+export function oemLocalizedNameEnvName(base, locale) {
+  const token = trim(locale).toUpperCase().replace(/[^A-Z0-9]+/gu, '_').replace(/^_+|_+$/gu, '');
+  if (!token) {
+    throw new OemBindingError('oemLocalizedNameEnvName requires a non-empty locale.');
+  }
+  return `${base}_${token}`;
 }
 
 function readJson(filePath) {
@@ -299,6 +353,28 @@ function assertHost(value, label) {
   return text;
 }
 
+/**
+ * A cloud API origin must use the platform gateway role and the lifecycle
+ * suffix of its environment, so a production profile can never point at an
+ * `api-dev` host.
+ */
+function assertLifecycleApiHost(origin, environment, label) {
+  const host = new URL(origin).hostname.toLowerCase();
+  const match = LIFECYCLE_API_HOST_PATTERN.exec(host);
+  if (!match) {
+    throw new OemBindingError(
+      `${label} must use the platform gateway role host api[-dev|-test|-staging|-demo].<base-domain>, got ${host}.`,
+    );
+  }
+  const suffix = host.slice('api'.length, host.length - (match[1].length + 1));
+  if (suffix !== oemEnvironmentSuffix(environment)) {
+    throw new OemBindingError(
+      `${label} host ${host} must carry lifecycle suffix ${oemEnvironmentSuffix(environment) || '<none>'} for ${environment}.`,
+    );
+  }
+  return host;
+}
+
 function assertReference(value, label) {
   const text = trim(value);
   if (!text || !REFERENCE_VALUE_PATTERN.test(text) || text.includes('://') || text.includes('@')) {
@@ -333,15 +409,29 @@ function normalizeDomainPattern(value, fallbackSuffix) {
   const pattern = trim(value) || `{slug}.{env}.${trim(fallbackSuffix) || '{suffix}'}`;
   const unknown = [...pattern.matchAll(/\{([^}]+)\}/gu)]
     .map((match) => match[1])
-    .filter((token) => !['env', 'slug', 'app', 'brand', 'suffix'].includes(token));
+    .filter((token) => !DOMAIN_PLACEHOLDERS.has(token));
   if (unknown.length > 0) {
     throw new OemBindingError(`brand.domainPattern declares unsupported placeholders: ${unknown.join(', ')}.`);
   }
   return pattern;
 }
 
-export function expandOemDomainPattern(pattern, { env = 'production', slug = 'app', app = '', brand = '', suffix = '' } = {}) {
+/**
+ * Expand a domain pattern. `{env}` is the full lifecycle name and
+ * `{envSuffix}` is `-dev`/`-test`/`-staging`/`-demo`/empty, which is what a
+ * host formula like `admin-{envSuffix}.{suffix}` needs.
+ */
+export function expandOemDomainPattern(pattern, {
+  env = 'production',
+  envSuffix = undefined,
+  slug = 'app',
+  app = '',
+  brand = '',
+  suffix = '',
+} = {}) {
+  const suffixToken = envSuffix === undefined ? oemEnvironmentSuffix(env) : trim(envSuffix);
   return trim(pattern)
+    .replaceAll('{envSuffix}', suffixToken)
     .replaceAll('{env}', env)
     .replaceAll('{slug}', slug)
     .replaceAll('{app}', app || slug)
@@ -359,6 +449,25 @@ function tokenBearingSurfaces(materialization) {
   return (materialization?.surfaces ?? []).filter(
     (surface) => surface?.accessToken && typeof surface.accessToken === 'object' && !Array.isArray(surface.accessToken),
   );
+}
+
+function normalizeBrandLocaleMap(value, label) {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== 'object' || Array.isArray(value)) {
+    throw new OemBindingError(`${label} must be an object mapping locale tags to names.`);
+  }
+  const normalized = {};
+  for (const [locale, name] of Object.entries(value)) {
+    if (!OEM_LOCALE_PATTERN.test(locale)) {
+      throw new OemBindingError(`${label} key ${JSON.stringify(locale)} is not a locale tag such as en-US or zh-CN.`);
+    }
+    const trimmed = trim(name);
+    if (!trimmed) {
+      throw new OemBindingError(`${label}.${locale} must be a non-empty name.`);
+    }
+    normalized[locale] = trimmed;
+  }
+  return Object.keys(normalized).length > 0 ? normalized : undefined;
 }
 
 export function validateOemBinding(binding, {
@@ -381,10 +490,12 @@ export function validateOemBinding(binding, {
   }
   assertNoSecrets(binding, `$binding(${key})`);
 
+  let releaseEnabled = true;
   if (binding.release !== undefined) {
     if (typeof binding.release !== 'object' || Array.isArray(binding.release) || typeof binding.release.enabled !== 'boolean') {
       throw new OemBindingError(`${bindingPath}.release must be an object with a boolean enabled field.`);
     }
+    releaseEnabled = binding.release.enabled;
   }
 
   const brand = binding.brand;
@@ -405,6 +516,8 @@ export function validateOemBinding(binding, {
     throw new OemBindingError(`${bindingPath}.brand.domainSuffix must be a DNS hostname.`);
   }
   const domainPattern = normalizeDomainPattern(brand.domainPattern, domainSuffix);
+  const displayNames = normalizeBrandLocaleMap(brand.displayNames, `${bindingPath}.brand.displayNames`);
+  const vendorNames = normalizeBrandLocaleMap(brand.vendorNames, `${bindingPath}.brand.vendorNames`);
 
   const cluster = binding.cluster;
   if (!cluster || typeof cluster !== 'object' || Array.isArray(cluster)) {
@@ -457,6 +570,9 @@ export function validateOemBinding(binding, {
       `${bindingPath}.environments.${environment}.apiBaseUrl`,
       { allowLoopback },
     );
+    if (!allowLoopback) {
+      assertLifecycleApiHost(apiBaseUrl, environment, `${bindingPath}.environments.${environment}.apiBaseUrl`);
+    }
     const deployBaseUrl = assertAbsoluteOrigin(
       envBinding.deployBaseUrl,
       `${bindingPath}.environments.${environment}.deployBaseUrl`,
@@ -484,9 +600,14 @@ export function validateOemBinding(binding, {
     apiOrigins.set(environment, apiBaseUrl);
   }
 
-  const surfaces = binding.surfaces;
-  if (!surfaces || typeof surfaces !== 'object' || Array.isArray(surfaces)) {
+  const surfaces = binding.surfaces ?? {};
+  if (typeof surfaces !== 'object' || Array.isArray(surfaces)) {
     throw new OemBindingError(`${bindingPath} must declare a surfaces object.`);
+  }
+  if (releaseEnabled && Object.keys(surfaces).length === 0) {
+    throw new OemBindingError(
+      `${bindingPath} is release-enabled and must declare at least one surface anchor.`,
+    );
   }
   const declaredSurfaceIds = surfaceIdsOf(materialization);
   const surfaceAnchors = new Map();
@@ -499,10 +620,15 @@ export function validateOemBinding(binding, {
         `${bindingPath}.surfaces.${surfaceId} is not declared in etc/client-env.materialization.json.`,
       );
     }
-    const anchor = assertPositiveDecimal(
-      surfaceBinding.deployApplicationId,
-      `${bindingPath}.surfaces.${surfaceId}.deployApplicationId`,
-    );
+    // A staged binding (release.enabled=false) may be authored before the
+    // customer's deploy applications exist. It may plan surfaces and domains,
+    // but it must not carry a synthesized anchor.
+    const anchor = releaseEnabled || trim(surfaceBinding.deployApplicationId)
+      ? assertPositiveDecimal(
+        surfaceBinding.deployApplicationId,
+        `${bindingPath}.surfaces.${surfaceId}.deployApplicationId`,
+      )
+      : '';
     if (surfaceBinding.deployApplicationUuid !== undefined) {
       assertUuid(surfaceBinding.deployApplicationUuid, `${bindingPath}.surfaces.${surfaceId}.deployApplicationUuid`);
     }
@@ -512,16 +638,26 @@ export function validateOemBinding(binding, {
         `${bindingPath}.surfaces.${surfaceId}.primaryDomain`,
       );
     }
-    surfaceAnchors.set(surfaceId, anchor);
+    if (anchor) {
+      surfaceAnchors.set(surfaceId, anchor);
+    }
   }
 
   if (materialization && declaredSurfaceIds.length > 0) {
     for (const surface of tokenBearingSurfaces(materialization)) {
       const surfaceId = trim(surface.id);
       if (!Object.hasOwn(surfaces, surfaceId)) {
+        if (releaseEnabled) {
+          throw new OemBindingError(
+            `${bindingPath} has no anchor for token-bearing surface ${surfaceId}; every surface that mints a `
+            + 'public application token must declare its deploy application in the OEM binding.',
+          );
+        }
+        continue;
+      }
+      if (releaseEnabled && !surfaceAnchors.has(surfaceId)) {
         throw new OemBindingError(
-          `${bindingPath} has no anchor for token-bearing surface ${surfaceId}; every surface that mints a `
-          + 'public application token must declare its deploy application in the OEM binding.',
+          `${bindingPath}.surfaces.${surfaceId} is release-enabled but has no deployApplicationId.`,
         );
       }
     }
@@ -543,7 +679,7 @@ export function validateOemBinding(binding, {
   const baseAnchorConsumers = tokenBearingSurfaces(materialization).filter(
     (surface) => resolveApplicationAccessTokenEnvName(surface.accessToken) === 'SDKWORK_DEPLOY_APPLICATION_ID',
   );
-  if (baseAnchorConsumers.length > 0 && !repositoryAnchor) {
+  if (releaseEnabled && baseAnchorConsumers.length > 0 && !repositoryAnchor) {
     throw new OemBindingError(
       `${bindingPath} must declare repository.deployApplicationId because ${baseAnchorConsumers
         .map((surface) => trim(surface.id))
@@ -607,8 +743,11 @@ export function validateOemBinding(binding, {
 
   return {
     key,
+    releaseEnabled,
     displayName,
     vendorName,
+    displayNames,
+    vendorNames,
     primaryDomain,
     domainSuffix,
     domainPattern,
@@ -645,7 +784,7 @@ export function validateOemCatalogSet(rootDir) {
     validateOemBinding(binding, { key, rootDir, materialization });
     bindings.set(key, binding);
     const allAnchors = [...new Set(
-      [binding.repository?.deployApplicationId, ...Object.values(binding.surfaces).map((s) => s.deployApplicationId)]
+      [binding.repository?.deployApplicationId, ...Object.values(binding.surfaces ?? {}).map((s) => s.deployApplicationId)]
         .map((value) => trim(value))
         .filter(Boolean),
     )];
@@ -667,7 +806,7 @@ export function validateOemCatalogSet(rootDir) {
       }
       origins.set(originKey, key);
     }
-    for (const [surfaceId, surface] of Object.entries(binding.surfaces)) {
+    for (const [surfaceId, surface] of Object.entries(binding.surfaces ?? {})) {
       const pattern = trim(surface.primaryDomain) || binding.brand.domainPattern;
       for (const environment of OEM_ENVIRONMENTS) {
         const domain = expandOemDomainPattern(pattern, {
@@ -676,6 +815,10 @@ export function validateOemCatalogSet(rootDir) {
           brand: binding.key,
           suffix: binding.brand.domainSuffix || binding.brand.primaryDomain,
         }).toLowerCase();
+        assertHost(
+          domain,
+          `OEM installation domain for ${key}/${surfaceId} in ${environment} (${JSON.stringify(pattern)})`,
+        );
         const domainKey = `${environment}:${domain}`;
         if (domains.has(domainKey)) {
           throw new OemBindingError(
@@ -746,6 +889,18 @@ export function oemBindingEnvironmentValues(binding, profileId, {
     SDKWORK_OEM_ORGANIZATION_ID: trim(envBinding.organizationId),
     [OEM_BINDING_DIGEST_ENV]: oemBindingDigest(binding),
   };
+  const localizedLocales = new Set();
+  for (const [locale, name] of Object.entries(binding.brand.displayNames ?? {})) {
+    values[oemLocalizedNameEnvName('SDKWORK_OEM_BRAND_NAME', locale)] = name;
+    localizedLocales.add(locale);
+  }
+  for (const [locale, name] of Object.entries(binding.brand.vendorNames ?? {})) {
+    values[oemLocalizedNameEnvName('SDKWORK_OEM_VENDOR_NAME', locale)] = name;
+    localizedLocales.add(locale);
+  }
+  if (localizedLocales.size > 0) {
+    values.SDKWORK_OEM_LOCALES = [...localizedLocales].sort().join(';');
+  }
   if (binding.tokens?.ownershipScope) {
     values.SDKWORK_OEM_OWNERSHIP_SCOPE = binding.tokens.ownershipScope;
   }
@@ -755,11 +910,22 @@ export function oemBindingEnvironmentValues(binding, profileId, {
       values.SDKWORK_DEPLOY_APPLICATION_UUID = trim(binding.repository.deployApplicationUuid);
     }
   }
+  const domainSuffix = trim(binding.brand.domainSuffix) || trim(binding.brand.primaryDomain);
   for (const [surfaceId, surface] of Object.entries(binding.surfaces ?? {})) {
     const id = surfaceApplicationTokenEnvName('SDKWORK_DEPLOY_APPLICATION_ID', surfaceId);
     const uuidKey = surfaceApplicationTokenEnvName('SDKWORK_DEPLOY_APPLICATION_UUID', surfaceId);
-    if (id) values[id] = trim(surface.deployApplicationId);
+    if (id && trim(surface.deployApplicationId)) values[id] = trim(surface.deployApplicationId);
     if (uuidKey && surface.deployApplicationUuid) values[uuidKey] = trim(surface.deployApplicationUuid);
+    const pattern = trim(surface.primaryDomain) || binding.brand.domainPattern;
+    values[oemSurfaceDomainEnvName(surfaceId)] = expandOemDomainPattern(pattern, {
+      env: environment,
+      slug: surfaceId,
+      brand: binding.key,
+      suffix: domainSuffix,
+    });
+  }
+  if (Array.isArray(envBinding.publicHosts) && envBinding.publicHosts.length > 0) {
+    values.SDKWORK_OEM_PUBLIC_HOSTS = envBinding.publicHosts.map((host) => trim(host)).join(';');
   }
   const topologyEnvKeys = topologySpec?.envKeys ?? {};
   if (deploymentProfile === 'cloud') {

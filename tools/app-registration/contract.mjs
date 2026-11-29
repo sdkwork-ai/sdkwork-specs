@@ -798,15 +798,26 @@ export function tenantApplicationInstanceKey(anchor, environment) {
 }
 
 /**
- * Expand `{env}` / `{slug}` placeholders in a `--primary-domain` pattern.
+ * Expand `{env}` / `{envSuffix}` / `{slug}` placeholders in a `--primary-domain` pattern.
+ *
+ * `{envSuffix}` is the lifecycle suffix (`-dev`/`-test`/`-staging`/`-demo`/empty)
+ * that produces the canonical `admin`/`admin-dev` host pair.
  *
  * The placeholder set is closed on purpose: an unknown token is a typo that
  * would otherwise reach IAM as a literal domain label.
- * @param pattern - authored pattern, e.g. `im.{env}.sdkwork.com`
+ * @param pattern - authored pattern, e.g. `admin{envSuffix}.{suffix}.example.com`
  * @param values - canonical environment and the deploy slug
  * @returns the expanded value
  * @throws {RegistrationConfigurationError} on an unknown placeholder or empty slug use
  */
+const PRIMARY_DOMAIN_ENVIRONMENT_SUFFIX = Object.freeze({
+  development: '-dev',
+  test: '-test',
+  staging: '-staging',
+  demo: '-demo',
+  production: '',
+});
+
 export function expandPrimaryDomainPattern(pattern, values = {}) {
   const raw = trimToValue(pattern);
   if (!raw) {
@@ -815,6 +826,9 @@ export function expandPrimaryDomainPattern(pattern, values = {}) {
   return raw.replace(/\{([a-zA-Z0-9_-]+)\}/gu, (match, token) => {
     if (token === 'env') {
       return normalizeEnvironment(values.environment);
+    }
+    if (token === 'envSuffix') {
+      return PRIMARY_DOMAIN_ENVIRONMENT_SUFFIX[normalizeEnvironment(values.environment)] ?? '';
     }
     if (token === 'slug') {
       const slug = trimToValue(values.slug);
@@ -828,7 +842,7 @@ export function expandPrimaryDomainPattern(pattern, values = {}) {
     }
     throw new RegistrationConfigurationError(
       `--primary-domain pattern ${JSON.stringify(raw)} uses unsupported placeholder ${match}; only `
-      + '{env} and {slug} are substituted',
+      + '{env}, {envSuffix}, and {slug} are substituted',
     );
   });
 }

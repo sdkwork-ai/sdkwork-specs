@@ -49,14 +49,37 @@ Rules:
   profiles, so one environment's deploy anchor never overwrites another's
   committed profile files. `--oem <key>` (or `SDKWORK_OEM`) selects one
   `etc/oem/<key>/oem.json` binding; the selected binding's brand, API origin,
-  tenant scope, and per-surface anchors drive the token and OEM identity keys,
-  and a profile recorded for another binding fails closed
+  tenant scope, and per-surface anchors drive the token and OEM identity keys.
+  When the binding declares localized brand/vendor names it also projects the
+  per-locale `*_BRAND_NAME_<TOKEN>` / `*_VENDOR_NAME_<TOKEN>` keys and
+  `*_OEM_LOCALES`. A profile recorded for another binding fails closed
   (`OEM_DEPLOYMENT_SPEC.md`).
 - `check-oem-binding-standard.mjs` validates the `etc/oem` catalog and every
   binding as a set (unique keys, anchors, lifecycle API origins, surface domains,
   database profile references, non-secret references), then proves the resolved
   profile matrix belongs to the selected binding by `SDKWORK_OEM` and binding
   digest. It exits non-zero with the binding, profile, and offending key named.
+  `--all` reports release readiness (release-enabled, materialized) for every
+  binding; `--require-materialized` additionally fails each release-enabled
+  binding that has no materialized resolved profile, so a release pipeline can
+  prove multi-OEM completeness. A staged binding (`release.enabled=false`) is
+  reported as staged and never required.
+- `oem-scaffold.mjs` (host command `pnpm workflow:oem:new`) writes a staged OEM binding and
+  its catalog entry from one command: `--key`, `--label`, `--primary-domain`,
+  `--tenant`, `--org`, and optional localized names (`--brand-en`/`--brand-zh`,
+  `--vendor-en`/`--vendor-zh`) plus cluster and surface overrides. It builds a
+  `release.enabled=false` binding with lifecycle-suffixed Deploy/IAM/API hosts,
+  the four surface domain formulas, `iam:self` permission scope, and `TENANT`
+  ownership scope, but never synthesizes deploy-application anchors. It validates
+  through the binding loader before writing, refuses a duplicate catalog key
+  unless `--force`, preserves the catalog default, and runs
+  `check-oem-binding-standard.mjs --all` unless `--no-check` (`--print` writes
+  nothing). `OEM_DEPLOYMENT_SPEC.md` §10.4.
+- `build-browser-client.mjs --oem <key>` builds one white-label browser artifact:
+  the selected binding supplies the cloud API origin, the materialized
+  `public/runtime-env.json` records `SDKWORK_OEM`/`SDKWORK_OEM_BINDING_SHA256`/
+  `SDKWORK_BRAND_NAME`, a runtime source recorded for another OEM fails, and a
+  staged binding cannot be built (`OEM_DEPLOYMENT_SPEC.md` §5, §8).
 - `register-module.mjs` (implementation in `app-registration/module-registration.mjs`)
   is the universal one-command module initializer. It discovers the module root
   manifest and every `apps/*` manifest, registers all of them, and is the same
@@ -370,6 +393,13 @@ node ../sdkwork-specs/tools/register-module.mjs \
 # Verify one OEM binding and its resolved profiles
 node ../sdkwork-specs/tools/check-oem-binding-standard.mjs --root . --oem acme
 node ../sdkwork-specs/tools/check-release-access-token-env.mjs --root . --oem acme
+
+# Release closure across every binding: readiness plus a materialized profile per release-enabled OEM
+node ../sdkwork-specs/tools/check-oem-binding-standard.mjs --root . --all --require-materialized
+
+# Build one white-label browser artifact with the OEM binding as the cloud API authority
+node ../sdkwork-specs/tools/build-browser-client.mjs --root . --architecture pc \
+  --deployment-profile cloud --environment production --oem acme
 
 # Organization isolation: non-zero organization id, ORGANIZATION ownership
 node ../sdkwork-specs/tools/register-module.mjs \

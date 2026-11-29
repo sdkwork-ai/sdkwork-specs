@@ -581,6 +581,32 @@ function identityValues(surface, profile, sourceValues = {}) {
     if (brandName) {
       values[`${basePrefix}_BRAND_NAME`] = brandName;
     }
+    const vendorName = String(sourceValues.SDKWORK_OEM_VENDOR_NAME ?? '').trim();
+    if (vendorName) {
+      values[`${basePrefix}_VENDOR_NAME`] = vendorName;
+    }
+    const primaryDomain = String(sourceValues.SDKWORK_OEM_PRIMARY_DOMAIN ?? '').trim();
+    if (primaryDomain) {
+      values[`${basePrefix}_PRIMARY_DOMAIN`] = primaryDomain;
+    }
+    const locales = String(sourceValues.SDKWORK_OEM_LOCALES ?? '')
+      .split(';')
+      .map((entry) => entry.trim())
+      .filter(Boolean);
+    for (const locale of locales) {
+      const token = locale.toUpperCase().replace(/[^A-Z0-9]+/gu, '_').replace(/^_+|_+$/gu, '');
+      const localizedBrand = String(sourceValues[`SDKWORK_OEM_BRAND_NAME_${token}`] ?? '').trim();
+      if (localizedBrand) {
+        values[`${basePrefix}_BRAND_NAME_${token}`] = localizedBrand;
+      }
+      const localizedVendor = String(sourceValues[`SDKWORK_OEM_VENDOR_NAME_${token}`] ?? '').trim();
+      if (localizedVendor) {
+        values[`${basePrefix}_VENDOR_NAME_${token}`] = localizedVendor;
+      }
+    }
+    if (locales.length > 0) {
+      values[`${basePrefix}_OEM_LOCALES`] = locales.join(';');
+    }
   }
   const suffixes = Array.isArray(surface.identitySuffixes)
     ? new Set(surface.identitySuffixes.map((suffix) => String(suffix).trim().toUpperCase()))
@@ -828,6 +854,8 @@ function readOptionalDotenvLayer(filePath, label) {
  * Later file wins. Values are merged after the repository topology and surface
  * bindings, so an application can override a shared default for its own surface.
  */
+const OEM_OWNED_OVERLAY_KEY_PATTERN = /^(?:VITE_|SDKWORK_)?(?:SDKWORK_)?(?:OEM(?:_|$)|BRAND_NAME$|VENDOR_NAME$|PRIMARY_DOMAIN$|DEPLOY_APPLICATION_(?:ID|UUID)(?:_|$))/u;
+
 function readApplicationEnvOverlay(rootDir, surface, profileId) {
   const etcDir = path.join(rootDir, surface.root, 'etc');
   const base = readOptionalDotenvLayer(
@@ -849,6 +877,12 @@ function readApplicationEnvOverlay(rootDir, surface, profileId) {
       );
     }
     assertSafeClientKey(key);
+    if (OEM_OWNED_OVERLAY_KEY_PATTERN.test(key)) {
+      throw new Error(
+        `${surface.id} etc env overlay must not define OEM-owned key ${key}; brand, domain, API origins, and `
+        + 'deploy-application anchors belong to etc/oem/<key>/oem.json (OEM_DEPLOYMENT_SPEC.md §5).',
+      );
+    }
     const expectedPrefix = surface.format === 'vite' ? 'VITE_' : 'SDKWORK_';
     if (!key.startsWith(expectedPrefix)) {
       throw new Error(`${surface.id} etc env overlay key ${key} must use ${expectedPrefix}.`);

@@ -35,11 +35,19 @@ import {
 const PROFILE_PATTERN = /^(?:standalone|cloud)\.(?:development|test|staging|demo|production)$/u;
 
 function parseArgs(argv) {
-  const options = { root: process.cwd(), oem: '', json: false };
+  const options = { root: process.cwd(), oem: '', json: false, all: false, requireMaterialized: false };
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index];
     if (token === '--json') {
       options.json = true;
+      continue;
+    }
+    if (token === '--all') {
+      options.all = true;
+      continue;
+    }
+    if (token === '--require-materialized') {
+      options.requireMaterialized = true;
       continue;
     }
     if (token === '--root' || token === '--oem') {
@@ -155,7 +163,13 @@ function readResolvedValues(rootDir, deployment, profileId) {  const relative = 
   return { filePath, values };
 }
 
-export function checkOemBindingStandard({ rootDir = process.cwd(), oem = '', env = process.env } = {}) {
+export function checkOemBindingStandard({
+  rootDir = process.cwd(),
+  oem = '',
+  env = process.env,
+  all = false,
+  requireMaterialized = false,
+} = {}) {
   const root = path.resolve(rootDir);
   const catalog = loadOemCatalog(root);
   const failures = [];
@@ -168,6 +182,7 @@ export function checkOemBindingStandard({ rootDir = process.cwd(), oem = '', env
       selectedOem: null,
       bindings: [],
       profiles: [],
+      releaseReadiness: [],
       failures,
     };
   }
@@ -177,7 +192,15 @@ export function checkOemBindingStandard({ rootDir = process.cwd(), oem = '', env
     set = validateOemCatalogSet(root);
   } catch (error) {
     failures.push({ scope: 'catalog', reason: error instanceof Error ? error.message : String(error) });
-    return { root, skipped: false, selectedOem: null, bindings: [], profiles: [], failures };
+    return {
+      root,
+      skipped: false,
+      selectedOem: null,
+      bindings: [],
+      profiles: [],
+      releaseReadiness: [],
+      failures,
+    };
   }
 
   const selectedKey = String(oem ?? '').trim() || String(env?.SDKWORK_OEM ?? '').trim() || catalog.default;
@@ -186,7 +209,15 @@ export function checkOemBindingStandard({ rootDir = process.cwd(), oem = '', env
     selected = resolveSelectedOem({ rootDir: root, oem: selectedKey });
   } catch (error) {
     failures.push({ scope: 'selection', reason: error instanceof Error ? error.message : String(error) });
-    return { root, skipped: false, selectedOem: selectedKey, bindings: [...set.bindings.keys()], profiles: [], failures };
+    return {
+      root,
+      skipped: false,
+      selectedOem: selectedKey,
+      bindings: [...set.bindings.keys()],
+      profiles: [],
+      releaseReadiness: [],
+      failures,
+    };
   }
   const selectedAnchors = bindingAnchorSet(selected.binding);
   const foreignAnchors = allBindingAnchors(set.bindings);
@@ -200,6 +231,7 @@ export function checkOemBindingStandard({ rootDir = process.cwd(), oem = '', env
       selectedOem: selected.key,
       bindings: [...set.bindings.keys()],
       profiles: [],
+      releaseReadiness: [],
       failures,
     };
   }
@@ -339,6 +371,38 @@ export function checkOemBindingStandard({ rootDir = process.cwd(), oem = '', env
     }
   }
 
+  const resolvedOemKeys = new Set();
+  for (const profileId of profiles) {
+    const resolved = readResolvedValues(root, deployment, profileId);
+    const recorded = String(resolved?.values?.SDKWORK_OEM ?? '').trim();
+    if (recorded) {
+      resolvedOemKeys.add(recorded);
+    }
+  }
+  const readinessKeys = all
+    ? [...set.bindings.keys()]
+    : [...set.bindings.keys()].filter((key) => key === selected.key);
+  const releaseReadiness = readinessKeys.map((key) => ({
+    key,
+    enabled: set.bindings.get(key)?.release?.enabled !== false,
+    materialized: resolvedOemKeys.has(key),
+  }));
+  if (requireMaterialized) {
+    for (const [key, binding] of set.bindings) {
+      if (binding.release?.enabled === false) {
+        continue;
+      }
+      if (!resolvedOemKeys.has(key)) {
+        failures.push({
+          scope: 'release',
+          oem: key,
+          reason: 'release-enabled binding has no materialized resolved profile; '
+            + 'materialize the binding before running the release gate',
+        });
+      }
+    }
+  }
+
   for (const [key, binding] of set.bindings) {
     if (binding.release?.enabled === false && key === selected.key) {
       failures.push({ scope: 'binding', oem: key, reason: 'the selected OEM is marked release.enabled=false' });
@@ -356,13 +420,19 @@ export function checkOemBindingStandard({ rootDir = process.cwd(), oem = '', env
     selectedOem: selected.key,
     bindings: [...set.bindings.keys()],
     profiles: checkedProfiles,
+    releaseReadiness,
     failures,
   };
 }
 
 function main() {
   const options = parseArgs(process.argv.slice(2));
-  const result = checkOemBindingStandard({ rootDir: options.root, oem: options.oem });
+  const result = checkOemBindingStandard({
+    rootDir: options.root,
+    oem: options.oem,
+    all: options.all,
+    requireMaterialized: options.requireMaterialized,
+  });
   if (options.json) {
     console.log(JSON.stringify(result, null, 2));
   } else if (result.skipped) {
@@ -372,6 +442,12 @@ function main() {
       `OEM binding standard ok: ${result.bindings.length} binding(s), selected ${result.selectedOem}, `
       + `${result.profiles.length} resolved profile(s) verified.`,
     );
+    for (const entry of result.releaseReadiness ?? []) {
+      console.log(
+        `  - ${entry.key}: ${entry.enabled ? 'release-enabled' : 'staged'}, `
+        + `${entry.materialized ? 'materialized' : 'not materialized'}`,
+      );
+    }
   } else {
     for (const failure of result.failures) {
       const subject = [failure.oem, failure.profileId].filter(Boolean).join(' ');

@@ -4,8 +4,26 @@
   "title": "SDKWork OEM Deployment Binding",
   "description": "One OEM customer deployment binding for one application repository. Authority: OEM_DEPLOYMENT_SPEC.md section 3.",
   "type": "object",
-  "required": ["schemaVersion", "kind", "key", "brand", "cluster", "environments", "surfaces"],
+  "required": ["schemaVersion", "kind", "key", "brand", "cluster", "environments"],
   "additionalProperties": false,
+  "allOf": [
+    {
+      "description": "A release-enabled binding (or one without a release block) must declare at least one surface. A staged binding (release.enabled=false) may be authored before its deploy applications exist.",
+      "if": {
+        "properties": {
+          "release": {
+            "properties": { "enabled": { "const": false } },
+            "required": ["enabled"]
+          }
+        },
+        "required": ["release"]
+      },
+      "else": {
+        "required": ["surfaces"],
+        "properties": { "surfaces": { "minProperties": 1 } }
+      }
+    }
+  ],
   "properties": {
     "schemaVersion": { "const": 1 },
     "kind": { "const": "sdkwork.oem.binding" },
@@ -80,9 +98,9 @@
     },
     "surfaces": {
       "type": "object",
+      "description": "Surface anchors. A staged binding may plan surfaces and domains without anchors; the loader requires an anchor for every token-bearing surface once release.enabled is true.",
       "additionalProperties": {
         "type": "object",
-        "required": ["deployApplicationId"],
         "additionalProperties": false,
         "properties": {
           "deployApplicationId": { "$ref": "#/$defs/anchor" },

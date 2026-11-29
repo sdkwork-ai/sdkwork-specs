@@ -14,6 +14,7 @@ import path from 'node:path';
 
 import { baseDomainFromHost, environmentSuffix, hostsForRoleAcrossBases, PLATFORM_GATEWAY_ROLE } from './webserver/host-registry.mjs';
 import { hostsForSurface } from './webserver/build-from-topology.mjs';
+import { loadOemCatalog, resolveSelectedOem } from './oem-binding.mjs';
 
 export const ENVIRONMENTS = ['development', 'test', 'staging', 'demo', 'production'];
 
@@ -189,6 +190,34 @@ export function resolveCloudApiOriginListForRepository({
     }
   }
   return deploymentOrigins;
+}
+
+/**
+ * Resolve the cloud API origin family for the selected OEM binding.
+ *
+ * When a repository has `etc/oem/oem.catalog.json`, the selected binding's
+ * `environments.<environment>.apiBaseUrl` is the cloud origin authority for
+ * builds. The shared topology spec still describes the default brand; it must
+ * not silently win a white-label build.
+ * @param options - repository root, lifecycle environment, and OEM selection
+ * @returns the validated single-origin list, or null when the repository has no OEM catalog
+ */
+export function resolveOemCloudApiOriginList({
+  repositoryRoot,
+  environment,
+  oem = '',
+  env = process.env,
+} = {}) {
+  const catalog = loadOemCatalog(repositoryRoot);
+  if (!catalog) {
+    return null;
+  }
+  const selected = resolveSelectedOem({ rootDir: repositoryRoot, oem, env });
+  const raw = selected?.binding?.environments?.[environment]?.apiBaseUrl;
+  if (typeof raw !== 'string' || raw.trim().length === 0) {
+    throw new Error(`OEM ${selected?.key ?? '<unselected>'} does not declare environments.${environment}.apiBaseUrl`);
+  }
+  return validateCloudApiOriginListForEnvironment([raw], environment);
 }
 
 export function readCloudApiOriginListFromDeployment(deployment, environment, options = {}) {

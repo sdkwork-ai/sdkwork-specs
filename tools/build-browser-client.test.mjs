@@ -10,6 +10,7 @@ import {
   buildBrowserClient,
   canonicalRootBuildCommand,
   discoverBrowserAppRoots,
+  materializeBrowserRuntimeEnv,
   normalizeEnvironmentAlias,
 } from './build-browser-client.mjs';
 import { checkBrowserBuildScripts } from './check-browser-build-scripts.mjs';
@@ -104,4 +105,143 @@ test('resolveBrowserTypecheckTsconfig prefers build then app then root', async (
   assert.equal(path.basename(resolveBrowserTypecheckTsconfig(pcRoot)), 'tsconfig.app.json');
   fs.writeFileSync(path.join(pcRoot, 'tsconfig.build.json'), '{}\n');
   assert.equal(path.basename(resolveBrowserTypecheckTsconfig(pcRoot)), 'tsconfig.build.json');
+});
+
+function oemBrowserFixture() {
+  const root = fixtureRoot();
+  const apiSuffix = {
+    development: 'api-dev',
+    test: 'api-test',
+    staging: 'api-staging',
+    demo: 'api-demo',
+    production: 'api',
+  };
+  const writeJson = (relativePath, value) => {
+    const filePath = path.join(root, relativePath);
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    fs.writeFileSync(filePath, JSON.stringify(value, null, 2));
+  };
+  writeJson('etc/oem/oem.catalog.json', {
+    schemaVersion: 1,
+    kind: 'sdkwork.oem.catalog',
+    default: 'acme',
+    oems: { acme: { label: 'Acme', binding: 'acme/oem.json' } },
+  });
+  writeJson('etc/oem/acme/oem.json', {
+    schemaVersion: 1,
+    kind: 'sdkwork.oem.binding',
+    key: 'acme',
+    release: { enabled: true },
+    brand: {
+      displayName: 'Acme',
+      vendorName: 'Acme',
+      primaryDomain: 'acme.test',
+      domainSuffix: 'acme.test',
+      domainPattern: '{slug}.{env}.{suffix}',
+    },
+    cluster: {
+      id: 'acme-production',
+      databaseProfileRef: 'SDKWORK_OEM_ACME_DATABASE_PROFILE',
+      tokenIssuer: {
+        kind: 'sdkwork-iam',
+        service: 'sdkwork-iam',
+        appAccessTokenPath: '/app/v3/api/iam/app_access_tokens',
+      },
+    },
+    environments: Object.fromEntries(
+      ['development', 'test', 'staging', 'demo', 'production'].map((environment) => [
+        environment,
+        {
+          apiBaseUrl: `https://${apiSuffix[environment]}.acme.test`,
+          deployBaseUrl: 'https://deploy.acme.test',
+          iamBaseUrl: 'https://iam.acme.test',
+          tenantId: '100001',
+          organizationId: '0',
+        },
+      ]),
+    ),
+    surfaces: { 'app-pc': { deployApplicationId: '9001' } },
+  });
+  const appRoot = path.join(root, 'apps', 'sdkwork-demo-pc');
+  writeJson('apps/sdkwork-demo-pc/etc/sdkwork.deployment.config.json', {
+    profiles: {
+      'cloud.production': { source: '../config/browser/runtime-env.cloud.production.json' },
+    },
+    materialization: { output: '../public/runtime-env.json' },
+  });
+  writeJson('apps/sdkwork-demo-pc/config/browser/runtime-env.cloud.production.json', {
+    deploymentProfile: 'cloud',
+    environment: 'production',
+    profileId: 'cloud.production',
+    runtimeTarget: 'browser',
+    browserOriginMode: 'cross-origin',
+    appApiBaseUrl: 'https://api.sdkwork.com',
+    VITE_SDKWORK_API_BASE_URL: 'https://api.sdkwork.com',
+  });
+  return { root, appRoot };
+}
+
+test('materializeBrowserRuntimeEnv applies the selected OEM identity and origin', () => {
+  const { root, appRoot } = oemBrowserFixture();
+  const value = materializeBrowserRuntimeEnv({
+    appRoot,
+    deploymentProfile: 'cloud',
+    environment: 'production',
+    repositoryRoot: root,
+    oem: 'acme',
+  });
+  assert.equal(value.SDKWORK_OEM, 'acme');
+  assert.match(value.SDKWORK_OEM_BINDING_SHA256, /^[0-9a-f]{64}$/u);
+  assert.equal(value.SDKWORK_BRAND_NAME, 'Acme');
+  assert.equal(value.appApiBaseUrl, 'https://api.acme.test');
+  assert.equal(value.VITE_SDKWORK_API_BASE_URL, 'https://api.acme.test');
+
+  const written = JSON.parse(
+    fs.readFileSync(path.join(appRoot, 'public', 'runtime-env.json'), 'utf8'),
+  );
+  assert.equal(written.SDKWORK_OEM, 'acme');
+  assert.equal(written.appApiBaseUrl, 'https://api.acme.test');
+});
+
+test('materializeBrowserRuntimeEnv refuses a source recorded for another OEM', () => {
+  const { root, appRoot } = oemBrowserFixture();
+  const sourcePath = path.join(
+    appRoot,
+    'config',
+    'browser',
+    'runtime-env.cloud.production.json',
+  );
+  const source = JSON.parse(fs.readFileSync(sourcePath, 'utf8'));
+  source.SDKWORK_OEM = 'sdkwork';
+  fs.writeFileSync(sourcePath, JSON.stringify(source, null, 2));
+  assert.throws(
+    () => materializeBrowserRuntimeEnv({
+      appRoot,
+      deploymentProfile: 'cloud',
+      environment: 'production',
+      repositoryRoot: root,
+      oem: 'acme',
+    }),
+    /records SDKWORK_OEM=sdkwork, but the build selected acme/u,
+  );
+});
+
+test('a staged binding cannot be built', async () => {
+  const { root } = oemBrowserFixture();
+  const bindingPath = path.join(root, 'etc', 'oem', 'acme', 'oem.json');
+  const binding = JSON.parse(fs.readFileSync(bindingPath, 'utf8'));
+  binding.release = { enabled: false };
+  fs.writeFileSync(bindingPath, JSON.stringify(binding, null, 2));
+
+  await assert.rejects(
+    () => buildBrowserClient({
+      architecture: 'pc',
+      deploymentProfile: 'cloud',
+      dryRun: true,
+      environment: 'prod',
+      repositoryRoot: root,
+      oem: 'acme',
+    }),
+    /OEM binding acme is staged \(release\.enabled=false\) and cannot build/u,
+  );
 });
