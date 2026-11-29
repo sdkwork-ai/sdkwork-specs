@@ -79,7 +79,7 @@ This standard defines how one source tree ships as more than one branded product
 
 ## 7. OEM Profile Boundary (Normative)
 
-- A runtime OEM profile carries endpoints, the display brand, and product-surface defaults. It `MUST NOT` carry identity values, paths, the artifact prefix, or images.
+- A runtime OEM profile carries endpoints, the display brand, and product-surface defaults. It `MUST NOT` carry identity values, paths, the artifact prefix, or images. The multi-customer deployment binding (`etc/oem/<key>/oem.json`), its selection, per-OEM API/Deploy/IAM origins, anchors, and token matrix are owned by `OEM_DEPLOYMENT_SPEC.md`; this section owns only the release-brand boundary.
 - Profile defaults `MUST NOT` spell a brand name or scheme as a fallback that survives selection of another brand. Where a shared package needs a default, it `MUST` be brand-neutral or injected from the selected manifest; a literal shipped brand in shared code assumes exactly one brand and breaks the other.
 - Every brand other than the shipped one `MUST` ship a deployment profile (`brands/<key>.oem.json`, packaged as `resources/oem.json`) that names its own display brand and its own IAM callback scheme. The shared defaults describe the shipped brand only; a gate `MUST` fail a non-shipped brand whose profile is missing or names another brand's name or scheme.
 - An IAM or deep-link callback scheme `MUST` equal the brand protocol, and the OAuth client id `MUST` derive from that scheme, so a tenant registers one public client per installed brand. Registering the scheme of a sibling brand is a defect.

@@ -37,6 +37,7 @@ import {
   resolveSurfaceAnchor,
 } from './app-access-token-anchor.mjs';
 import { assertSurfaceAccessTokenIdentity, filterClientEnvSurfaces } from './materialize-client-env.mjs';
+import { assertOemResolvedProfile } from './oem-binding.mjs';
 
 const DEFAULT_RELEASE_ENVIRONMENTS = ['test', 'staging', 'demo', 'production'];
 const PROFILE_PATTERN = /^(?:standalone|cloud)\.(development|test|staging|demo|production)$/u;
@@ -49,6 +50,7 @@ function parseArgs(argv) {
     allowNoSurfaces: false,
     requireAnchor: false,
     surfaceIds: [],
+    oem: '',
   };
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index];
@@ -66,13 +68,15 @@ function parseArgs(argv) {
       options.requireAnchor = true;
       continue;
     }
-    if (token === '--root' || token === '--profiles' || token === '--surface') {
+    if (token === '--root' || token === '--profiles' || token === '--surface' || token === '--oem') {
       const value = String(argv[index + 1] ?? '').trim();
       if (!value) throw new Error(`${token} requires a value.`);
       if (token === '--root') {
         options.root = path.resolve(value);
       } else if (token === '--profiles') {
         options.profiles = value.split(',').map((profile) => profile.trim()).filter(Boolean);
+      } else if (token === '--oem') {
+        options.oem = value;
       } else {
         options.surfaceIds.push(...value.split(',').map((entry) => entry.trim()).filter(Boolean));
       }
@@ -159,6 +163,7 @@ export function checkReleaseAccessTokenEnv(
     requireAnchor = false,
     surfaceIds = [],
     env = process.env,
+    oem = '',
   } = {},
 ) {
   const root = path.resolve(rootDir);
@@ -183,6 +188,23 @@ export function checkReleaseAccessTokenEnv(
   const pending = [];
   const skippedSurfaces = [];
   const failures = [];
+
+  for (const profileId of releaseProfiles) {
+    try {
+      assertOemResolvedProfile({
+        rootDir: root,
+        profileId,
+        oem,
+        env,
+        deploymentConfigPath: DEFAULT_DEPLOYMENT_CONFIG_PATH,
+      });
+    } catch (error) {
+      failures.push({
+        profileId,
+        reason: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
 
   if (!surfaces || surfaces.length === 0) {
     // Server-only repositories have no client document to carry a public
@@ -371,6 +393,7 @@ function main() {
     allowNoSurfaces: options.allowNoSurfaces,
     requireAnchor: options.requireAnchor,
     surfaceIds: options.surfaceIds,
+    oem: options.oem,
   });
   if (options.json) {
     console.log(JSON.stringify(result, null, 2));

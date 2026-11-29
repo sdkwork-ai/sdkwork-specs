@@ -54,6 +54,11 @@ import {
 import { buildRegistrationInventory } from './inventory.mjs';
 import { registerApplications } from './register.mjs';
 import { createApplicationAccessToken } from '../app-access-token.mjs';
+import {
+  oemBindingDigest,
+  loadOemBinding,
+  loadOemCatalog,
+} from '../oem-binding.mjs';
 
 const MODULE_DIR = path.dirname(fileURLToPath(import.meta.url));
 const TOOLS_DIR = path.resolve(MODULE_DIR, '..');
@@ -197,6 +202,133 @@ export function expandOemDomainPattern(pattern, { brand = '', suffix = '' } = {}
     .replaceAll('{brand}', trim(brand))
     .replaceAll('{suffix}', trim(suffix))
     .replaceAll('{app}', '{slug}');
+}
+
+function hostOfUrl(value) {
+  try {
+    return new URL(String(value ?? '')).host;
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Resolve the selected OEM binding for one registration run. Returns null when
+ * the module has no OEM catalog; a module that has one and selects nothing uses
+ * the catalog default, exactly like the materializers.
+ */
+export function loadOemRegistrationContext({ moduleRoot, environment, oem = '', env = process.env } = {}) {
+  const catalog = loadOemCatalog(moduleRoot);
+  if (!catalog) {
+    if (trim(oem)) {
+      throw new RegistrationConfigurationError(
+        `--oem ${trim(oem)} was requested, but etc/oem/oem.catalog.json is missing`,
+      );
+    }
+    return null;
+  }
+  const key = trim(oem) || trim(env.SDKWORK_OEM) || trim(catalog.default);
+  const binding = loadOemBinding(moduleRoot, key, { catalog });
+  const envBinding = binding.environments?.[environment];
+  if (!envBinding) {
+    throw new RegistrationConfigurationError(
+      `OEM ${key} has no environments.${environment} binding`,
+    );
+  }
+  const bindingPath = path.join(moduleRoot, 'etc', 'oem', catalog.oems[key].binding);
+  return {
+    key,
+    binding,
+    bindingPath,
+    envBinding,
+    digest: oemBindingDigest(binding),
+  };
+}
+
+function readMaterializationSurfaces(moduleRoot) {
+  const configPath = path.join(moduleRoot, 'etc', 'client-env.materialization.json');
+  if (!fs.existsSync(configPath)) {
+    return [];
+  }
+  const config = JSON.parse(fs.readFileSync(configPath, 'utf8').replace(/^\uFEFF/u, ''));
+  return Array.isArray(config.surfaces) ? config.surfaces : [];
+}
+
+function writeJsonFile(filePath, value) {
+  fs.writeFileSync(filePath, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
+}
+
+/**
+ * Record the registrar's returned anchors in the selected OEM binding. The
+ * binding is the only anchor authority for an OEM-enabled module; the shared
+ * topology override layer must stay free of OEM-owned keys.
+ */
+export function writeOemBindingAnchors({ moduleRoot, oemContext, report, materializationSurfaces }) {
+  const bindingPath = oemContext.bindingPath;
+  const binding = JSON.parse(fs.readFileSync(bindingPath, 'utf8').replace(/^\uFEFF/u, ''));
+  const surfacesByRoot = new Map();
+  for (const surface of materializationSurfaces ?? []) {
+    const root = trim(surface?.root).replaceAll('\\', '/');
+    if (root && trim(surface?.id)) {
+      surfacesByRoot.set(root, trim(surface.id));
+    }
+  }
+  const changed = [];
+  const skipped = [];
+  for (const entry of report.entries ?? []) {
+    const anchor = trim(entry.deployApplicationId);
+    if (!anchor) {
+      if (entry.status !== 'failed') {
+        skipped.push(`${entry.id}: no deployApplicationId`);
+      }
+      continue;
+    }
+    const appDir = trim(entry.appDir).replaceAll('\\', '/') || '.';
+    if (appDir === '.') {
+      binding.repository = {
+        deployApplicationId: anchor,
+        ...(trim(entry.deployApplicationUuid) ? { deployApplicationUuid: trim(entry.deployApplicationUuid) } : {}),
+      };
+      changed.push(`repository=${anchor}`);
+      continue;
+    }
+    const surfaceId = surfacesByRoot.get(appDir);
+    if (!surfaceId) {
+      skipped.push(`${entry.id}: no materialization surface for ${appDir}`);
+      continue;
+    }
+    binding.surfaces = binding.surfaces ?? {};
+    binding.surfaces[surfaceId] = {
+      deployApplicationId: anchor,
+      ...(trim(entry.deployApplicationUuid) ? { deployApplicationUuid: trim(entry.deployApplicationUuid) } : {}),
+    };
+    changed.push(`${surfaceId}=${anchor}`);
+  }
+  if (changed.length > 0) {
+    writeJsonFile(bindingPath, binding);
+  }
+  return { changed, skipped, bindingPath };
+}
+
+function runOemMaterialization(moduleRoot, oemKey) {
+  const steps = [
+    ['materialize-topology-env.mjs', '--oem', oemKey],
+    ['materialize-client-env.mjs', '--oem', oemKey],
+  ];
+  for (const [tool, ...toolArgs] of steps) {
+    const result = spawnSync(process.execPath, [path.join(TOOLS_DIR, tool), '--root', moduleRoot, ...toolArgs], {
+      cwd: moduleRoot,
+      stdio: 'inherit',
+      shell: false,
+      windowsHide: true,
+    });
+    if (result.error) throw result.error;
+    if (result.status !== 0) {
+      throw new RegistrationConfigurationError(
+        `${tool} failed for OEM ${oemKey} with exit code ${result.status ?? 1}`,
+      );
+    }
+  }
 }
 
 /**
@@ -495,12 +627,43 @@ export async function registerModule(options = {}, deps = {}) {
   const moduleRoot = path.resolve(options.moduleRoot ?? process.cwd());
   const workspaceRoot = resolveModuleWorkspace(moduleRoot, options.workspaceRoot);
   const environment = trim(options.environment) || DEFAULT_ENVIRONMENT;
+  const oemContext = loadOemRegistrationContext({
+    moduleRoot,
+    environment,
+    oem: options.oem,
+    env: deps.env ?? process.env,
+  });
+  let oemConfig = options.oemConfig;
+  if (oemContext) {
+    const { binding, envBinding } = oemContext;
+    if (!trim(options.deployBaseUrl)) options.deployBaseUrl = envBinding.deployBaseUrl;
+    if (!trim(options.iamBaseUrl)) options.iamBaseUrl = envBinding.iamBaseUrl;
+    if (!trim(options.apiDomain)) options.apiDomain = hostOfUrl(envBinding.deployBaseUrl);
+    if (!trim(options.tenantId)) options.tenantId = envBinding.tenantId;
+    if (!trim(options.organizationId)) options.organizationId = envBinding.organizationId;
+    oemConfig = {
+      ...(options.oemConfig ?? {}),
+      brand: binding.brand.displayName,
+      domainSuffix: binding.brand.domainSuffix,
+      domainPattern: binding.brand.domainPattern,
+      tenantId: envBinding.tenantId,
+      organizationId: envBinding.organizationId,
+      deployBaseUrl: envBinding.deployBaseUrl,
+      iamBaseUrl: envBinding.iamBaseUrl,
+    };
+  }
   const authMode = trim(options.auth) || 'operator';
   if (!AUTH_MODES.includes(authMode)) {
     throw new RegistrationConfigurationError(`--auth must be one of ${AUTH_MODES.join('|')}`);
   }
+  if (oemContext && authMode !== 'operator') {
+    throw new RegistrationConfigurationError(
+      `--oem ${oemContext.key} requires --auth operator; a USER publication must not write the shared OEM binding`,
+    );
+  }
   const oem = resolveModuleOemSettings({
     ...options,
+    oemConfig,
     env: deps.env ?? process.env,
   });
   const requestedOwnership = trim(options.ownership).toLowerCase()
@@ -538,6 +701,15 @@ export async function registerModule(options = {}, deps = {}) {
   let writeAnchor = options.writeAnchor !== false;
   let materialize = options.materialize !== false;
   let userSession = null;
+  if (oemContext) {
+    // The OEM binding is the anchor authority. The post-run step records the
+    // returned anchors there and re-materializes the selected binding; writing
+    // the shared topology override would violate OEM_DEPLOYMENT_SPEC §5.
+    // USER publication is refused above because a user anchor must not enter
+    // the shared binding.
+    writeAnchor = false;
+    materialize = false;
+  }
 
   if (authMode === 'operator') {
     if (options.dryRun && !(options.username || options.password || process.env.SDKWORK_DEPLOY_BACKEND_ACCESS_TOKEN)) {
@@ -553,7 +725,7 @@ export async function registerModule(options = {}, deps = {}) {
         env: deps.env ?? process.env,
       });
     }
-    if (oem.primaryDomainPattern) {
+    if (oem.primaryDomainPattern && !trim(options.primaryDomainPattern)) {
       options.primaryDomainPattern = oem.primaryDomainPattern;
     }
   } else {
@@ -616,7 +788,7 @@ export async function registerModule(options = {}, deps = {}) {
     // unless the run explicitly asks for a user-specific materialization.
     writeAnchor = options.materializeUser === true;
     materialize = options.materializeUser === true;
-    if (oem.primaryDomainPattern) {
+    if (oem.primaryDomainPattern && !trim(options.primaryDomainPattern)) {
       options.primaryDomainPattern = oem.primaryDomainPattern;
     }
   }
@@ -649,7 +821,7 @@ export async function registerModule(options = {}, deps = {}) {
     registerEnvironments: options.registerEnvironments,
     writeAnchor,
     recordDeployUuid: options.recordDeployUuid,
-    regenerateTopologyEnv: options.regenerateTopologyEnv,
+    regenerateTopologyEnv: oemContext ? false : options.regenerateTopologyEnv,
     materialize,
     includeServersOnly: options.includeServersOnly,
     ownershipScope,
@@ -666,6 +838,25 @@ export async function registerModule(options = {}, deps = {}) {
     repairAppKind: options.repairAppKind === true,
     settings,
   });
+
+  if (oemContext && options.dryRun !== true) {
+    if (Number(report.counts?.failed ?? 0) > 0) {
+      throw new RegistrationConfigurationError(
+        `OEM ${oemContext.key}: registration reported ${report.counts.failed} failed item(s); `
+        + 'no anchor was written and the profile matrix was not materialized',
+      );
+    }
+    const written = writeOemBindingAnchors({
+      moduleRoot,
+      oemContext,
+      report,
+      materializationSurfaces: readMaterializationSurfaces(moduleRoot),
+    });
+    for (const skipped of written.skipped) {
+      console.warn(`[oem:${oemContext.key}] ${skipped}`);
+    }
+    runOemMaterialization(moduleRoot, oemContext.key);
+  }
 
   if (authMode === 'user' && options.tokenOut && !options.dryRun) {
     const rootId = path.basename(moduleRoot);
@@ -955,6 +1146,10 @@ export function parseArgs(argv) {
         options.oemConfig = JSON.parse(fs.readFileSync(path.resolve(valueOf(index, arg)), 'utf8'));
         index += 1;
         break;
+      case '--oem':
+        options.oem = valueOf(index, arg);
+        index += 1;
+        break;
       case '--username':
         options.username = valueOf(index, arg);
         index += 1;
@@ -1087,6 +1282,7 @@ Identity:
                            native target must be named explicitly.
 
 OEM / cluster:
+  --oem <key>              Select an etc/oem/<key>/oem.json deployment binding
   --api-domain <host>      One gateway origin for Deploy + IAM
   --deploy-base-url <url>  Explicit Deploy app-api origin
   --iam-base-url <url>     Explicit IAM backend origin

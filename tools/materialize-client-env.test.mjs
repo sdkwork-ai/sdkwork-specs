@@ -421,8 +421,10 @@ test('the CLI accepts --surface as a repeatable or comma-separated filter', () =
       check: false,
       environments: ['development'],
       surfaces: ['demo-pc', 'demo-h5'],
+      oem: '',
     },
   );
+  assert.equal(parseClientEnvArgs(['--oem', 'acme']).oem, 'acme');
   assert.throws(() => parseClientEnvArgs(['--surface']), /requires a value/u);
 });
 

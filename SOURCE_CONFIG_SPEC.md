@@ -125,8 +125,11 @@ Rules:
   case its source layers live under `etc/topology/base.env`,
   `etc/topology/environments/<environment>.base.env`,
   `etc/topology/<deployment-profile>.base.env`, and
-  `etc/topology/overrides/<profile-id>.env`; the resolved file is produced by
-  `tools/materialize-topology-env.mjs` (`ENVIRONMENT_SPEC.md` §5.1.7.1).
+  `etc/topology/overrides/<profile-id>.env`; when the repository declares
+  `etc/oem/oem.catalog.json`, the selected `etc/oem/<key>/oem.json` binding is
+  the highest-precedence source layer (`OEM_DEPLOYMENT_SPEC.md` §5). The
+  resolved file is produced by `tools/materialize-topology-env.mjs`
+  (`ENVIRONMENT_SPEC.md` §5.1.7.1).
 - The canonical full matrix contains ten profile ids. A root may declare a
   smaller supported matrix only when its application/release contracts exclude
   the missing combinations. Selection of an undeclared profile fails closed.

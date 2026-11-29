@@ -251,6 +251,13 @@ Rules:
 - Profile ids `MUST` contain exactly two segments. The first segment is only
   `standalone` or `cloud`; the second is only `development`, `test`, `staging`,
   `demo`, or `production`.
+- An OEM or white-label deployment `MUST` select an OEM deployment binding
+  (`etc/oem/<key>/oem.json`, `OEM_DEPLOYMENT_SPEC.md`) with `--oem` or
+  `SDKWORK_OEM`; it `MUST NOT` add an OEM segment to a profile id, a file name,
+  or a persisted config key. The selected binding composes after the repository
+  topology layers and records `SDKWORK_OEM` plus its binding digest in the
+  resolved profile. A repository without `etc/oem/` keeps the single-binding
+  behavior unchanged.
 - A deployable application that declares both deployment profiles and all five
   lifecycle environments `MUST` provide all ten source profiles. A root that
   intentionally supports a smaller matrix `MUST` declare the supported
@@ -411,13 +418,14 @@ Normative rules:
   (`check-browser-build-scripts.mjs`, `audit-webserver-workspace.mjs`) and
   `MUST NOT` be flipped independently of this spec.
 
-### 5.1.1 Four Configuration Layers
+### 5.1.1 Configuration Layers
 
 Every application architecture separates these layers:
 
 | Layer | Standard owner | Examples | Rule |
 | --- | --- | --- | --- |
 | Source authority | `<deployable-root>/etc/` | `sdkwork.deployment.config.json`, `topology/cloud.production.env` | Reviewed topology and safe values; one authority per deployment unit. |
+| OEM deployment binding | `etc/oem/<key>/oem.json` | brand, public origins, tenant, cluster/database profile, per-surface anchors | Selected by `--oem`/`SDKWORK_OEM`; wins over repository overrides for OEM-owned keys and never changes a profile id (`OEM_DEPLOYMENT_SPEC.md`). |
 | Materialized application env | Application root | `.env.cloud.production`, `env/sdkwork.cloud.production.json`, `config/mini-program/runtime-env.cloud.production.json` | Deterministic derivative selected by profile id and runtime target. |
 | Host-local/private | OS user-private store, secret manager, protected process env | `~/.sdkwork/<application-code>/credentials/<profile-id>.json`, `project.private.config.json`, mounted secret | Secrets, developer overrides, platform credentials; never committed and never a composed env file. |
 | Runtime/operator override | Process env, installed config, secret manager, CLI | `/etc/sdkwork/...`, mounted secret, one-shot flag | Explicit late override with validation and provenance. |

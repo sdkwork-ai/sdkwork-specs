@@ -106,6 +106,28 @@ Rules:
 > isolation credential (§5) and is removed per surface only after that surface exchanges at
 > runtime.
 
+### 2.1 OEM Deployment Bindings
+
+- A repository that serves several OEM customers `MUST` declare one
+  `etc/oem/<key>/oem.json` binding per customer and select one binding per build
+  (`OEM_DEPLOYMENT_SPEC.md`). The ten profile ids and carrier file names are
+  unchanged; OEM is a binding, not a third profile-id segment.
+- Each OEM binding `MUST` own its brand, public API/Deploy/IAM origins, tenant,
+  cluster/database profile reference, and one deploy-application anchor per
+  token-bearing surface. Two OEMs `MUST NOT` share an anchor, a surface domain,
+  or a lifecycle API origin.
+- The committed profile matrix is the matrix of the **selected** OEM. Switching
+  OEM re-materializes the canonical carriers; a release pipeline `MUST` archive
+  the artifact with the OEM key and binding digest before selecting another.
+- The token format does not change: `app_id`/`aud` is the selected OEM's anchor,
+  and `tenant_id`/`organization_id` are the selected binding's tenant scope. A
+  token whose anchor belongs to another OEM is a foreign credential and fails
+  materialization and both token gates.
+- `materialize-topology-env.mjs`, `materialize-client-env.mjs`,
+  `check-app-access-token-env.mjs`, and `check-release-access-token-env.mjs`
+  accept `--oem <key>`; without it they use `SDKWORK_OEM`, then the binding
+  recorded in the resolved profile, then the catalog default.
+
 ## 3. Token Format And Claims
 
 The application access token is a public isolation token. It uses JWT compact
@@ -524,15 +546,17 @@ direct generation still names the organization id.
 ## 6. Generation And Validation Commands
 
 ```bash
-# materialize every profile (URLs + public application access token)
-node <sdkwork-specs>/tools/materialize-client-env.mjs --root <repository>
+# materialize one selected OEM binding (omit --oem for a single-binding repository)
+node <sdkwork-specs>/tools/materialize-topology-env.mjs --root <repository> --oem <key>
+node <sdkwork-specs>/tools/materialize-client-env.mjs --root <repository> --oem <key>
 
 # verify the committed matrix without rewriting
-node <sdkwork-specs>/tools/materialize-client-env.mjs --root <repository> --check
-node <sdkwork-specs>/tools/check-app-access-token-env.mjs --root <repository>
+node <sdkwork-specs>/tools/materialize-client-env.mjs --root <repository> --oem <key> --check
+node <sdkwork-specs>/tools/check-oem-binding-standard.mjs --root <repository> --oem <key>
+node <sdkwork-specs>/tools/check-app-access-token-env.mjs --root <repository> --oem <key>
 
 # fail fast for test/staging/demo/production profiles
-node <sdkwork-specs>/tools/check-release-access-token-env.mjs --root <repository>
+node <sdkwork-specs>/tools/check-release-access-token-env.mjs --root <repository> --oem <key>
 
 # workspace adoption report
 node <sdkwork-specs>/tools/audit-app-access-token-workspace.mjs --workspace <workspace-root>
@@ -559,6 +583,8 @@ node <sdkwork-specs>/tools/adopt-app-access-token-files.mjs --workspace <workspa
 - [ ] The token's level matches the deployment: tenant-level uses
   `organization_id=0` and keys isolation by `tenant_id`; organization-level uses
   the deployment's non-zero organization and keys isolation by that id.
+- [ ] An OEM-enabled repository records `SDKWORK_OEM` and the binding digest in the selected
+  profile, and no token names another OEM's anchor (`OEM_DEPLOYMENT_SPEC.md`).
 - [ ] No session, auth, refresh, API-key, OAuth, or signing secret is committed.
 - [ ] `dev`, `start`, and `build` fail closed when the selected token is absent.
 - [ ] Generated files are deterministic and reviewed as a normal diff.

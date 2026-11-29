@@ -47,7 +47,16 @@ Rules:
   key placeholders survive. `--environment <lifecycle>`
   (repeatable or comma-separated) limits materialization to that lifecycle's
   profiles, so one environment's deploy anchor never overwrites another's
-  committed profile files.
+  committed profile files. `--oem <key>` (or `SDKWORK_OEM`) selects one
+  `etc/oem/<key>/oem.json` binding; the selected binding's brand, API origin,
+  tenant scope, and per-surface anchors drive the token and OEM identity keys,
+  and a profile recorded for another binding fails closed
+  (`OEM_DEPLOYMENT_SPEC.md`).
+- `check-oem-binding-standard.mjs` validates the `etc/oem` catalog and every
+  binding as a set (unique keys, anchors, lifecycle API origins, surface domains,
+  database profile references, non-secret references), then proves the resolved
+  profile matrix belongs to the selected binding by `SDKWORK_OEM` and binding
+  digest. It exits non-zero with the binding, profile, and offending key named.
 - `register-module.mjs` (implementation in `app-registration/module-registration.mjs`)
   is the universal one-command module initializer. It discovers the module root
   manifest and every `apps/*` manifest, registers all of them, and is the same
@@ -86,7 +95,11 @@ Rules:
   `environments.<env>.accessUrl|deployUrl`, or `backend.primaryDomain|domain`;
   with no source the item fails at plan time. It then writes
   `SDKWORK_DEPLOY_APPLICATION_ID` into the authored topology override layer and
-  re-runs `materialize-topology-env.mjs` plus `materialize-client-env.mjs`. It
+  re-runs `materialize-topology-env.mjs` plus `materialize-client-env.mjs`. With
+  `--oem <key>` the same run reads that customer's Deploy/IAM origins, tenant,
+  and domain pattern from `etc/oem/<key>/oem.json`, writes every returned anchor
+  into the binding instead of the shared override layer, and re-materializes the
+  selected binding. It
   fails closed on a missing credential variable or an unresolvable anchor,
   retries `429`/`5xx` with `Retry-After`-aware jittered backoff, registers items
   with bounded concurrency, records every item as created/reused/failed, and
@@ -348,6 +361,15 @@ node ../sdkwork-specs/tools/register-module.mjs \
   --environment production --auth operator \
   --oem-config ../sdkwork-specs/tools/app-registration/oem.example.json \
   --username operator --password "$SDKWORK_IAM_OPERATOR_PASSWORD"
+
+# OEM customer binding: endpoints, tenant, domain, and anchors from etc/oem/<key>/oem.json
+node ../sdkwork-specs/tools/register-module.mjs \
+  --environment production --auth operator --oem acme \
+  --username operator --password "$SDKWORK_IAM_OPERATOR_PASSWORD"
+
+# Verify one OEM binding and its resolved profiles
+node ../sdkwork-specs/tools/check-oem-binding-standard.mjs --root . --oem acme
+node ../sdkwork-specs/tools/check-release-access-token-env.mjs --root . --oem acme
 
 # Organization isolation: non-zero organization id, ORGANIZATION ownership
 node ../sdkwork-specs/tools/register-module.mjs \

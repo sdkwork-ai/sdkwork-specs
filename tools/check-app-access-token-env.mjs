@@ -22,6 +22,7 @@ import {
   resolveSurfaceAnchor,
 } from './app-access-token-anchor.mjs';
 import { filterClientEnvSurfaces, assertSurfaceAccessTokenIdentity } from './materialize-client-env.mjs';
+import { assertOemResolvedProfile } from './oem-binding.mjs';
 
 const DEFAULT_CONFIG_PATH = 'etc/client-env.materialization.json';
 const DEFAULT_PROFILE_IDS = ['standalone', 'cloud'].flatMap(
@@ -37,6 +38,7 @@ function parseArgs(argv) {
     profileId: '',
     surfaceIds: [],
     requireAnchor: false,
+    oem: '',
   };
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index];
@@ -44,7 +46,7 @@ function parseArgs(argv) {
       options.requireAnchor = true;
       continue;
     }
-    if (token === '--root' || token === '--config' || token === '--profile' || token === '--surface') {
+    if (token === '--root' || token === '--config' || token === '--profile' || token === '--surface' || token === '--oem') {
       const value = String(argv[index + 1] ?? '').trim();
       if (!value) {
         throw new Error(`${token} requires a value.`);
@@ -138,6 +140,7 @@ export function checkAppAccessTokenEnv({
   surfaceIds = [],
   env = process.env,
   requireAnchor = false,
+  oem = '',
 } = {}) {
   const rootDir = path.resolve(root);
   const configPath = path.resolve(rootDir, config);
@@ -159,6 +162,18 @@ export function checkAppAccessTokenEnv({
     throw new Error(`Unsupported profile id ${profileId}; expected <deployment-profile>.<environment>.`);
   }
   const selectedSurfaces = filterClientEnvSurfaces(declaredSurfaces, surfaceIds);
+
+  // A resolved profile that was materialized for another OEM is a foreign
+  // credential source even when its token claims are internally consistent.
+  for (const profile of profiles) {
+    assertOemResolvedProfile({
+      rootDir,
+      profileId: profile.profileId,
+      oem,
+      env,
+      deploymentConfigPath,
+    });
+  }
 
   const files = [];
   const failures = [];

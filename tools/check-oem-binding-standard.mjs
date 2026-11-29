@@ -1,0 +1,328 @@
+#!/usr/bin/env node
+
+/**
+ * Validate OEM deployment bindings as a set and prove the selected resolved
+ * profile matrix belongs to the selected binding.
+ *
+ * Authority: `OEM_DEPLOYMENT_SPEC.md` §9.
+ *
+ * Usage:
+ *   node <sdkwork-specs>/tools/check-oem-binding-standard.mjs --root <repository>
+ *   node <sdkwork-specs>/tools/check-oem-binding-standard.mjs --root <repository> --oem <key>
+ *   node <sdkwork-specs>/tools/check-oem-binding-standard.mjs --root <repository> --json
+ */
+
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import process from 'node:process';
+import { fileURLToPath } from 'node:url';
+
+import {
+  OEM_BINDING_DIGEST_ENV,
+  OEM_ENVIRONMENTS,
+  assertOemResolvedProfile,
+  loadOemCatalog,
+  readMaterialization,
+  resolveSelectedOem,
+  validateOemCatalogSet,
+} from './oem-binding.mjs';
+import { surfaceApplicationTokenEnvName } from './app-access-token.mjs';
+
+const PROFILE_PATTERN = /^(?:standalone|cloud)\.(?:development|test|staging|demo|production)$/u;
+
+function parseArgs(argv) {
+  const options = { root: process.cwd(), oem: '', json: false };
+  for (let index = 0; index < argv.length; index += 1) {
+    const token = argv[index];
+    if (token === '--json') {
+      options.json = true;
+      continue;
+    }
+    if (token === '--root' || token === '--oem') {
+      const value = String(argv[index + 1] ?? '').trim();
+      if (!value) {
+        throw new Error(`${token} requires a value.`);
+      }
+      options[token.slice(2)] = value;
+      index += 1;
+      continue;
+    }
+    throw new Error(`Unsupported OEM binding check option: ${token}`);
+  }
+  options.root = path.resolve(options.root);
+  return options;
+}
+
+function readJson(filePath) {
+  return JSON.parse(readFileSync(filePath, 'utf8').replace(/^\uFEFF/u, ''));
+}
+
+function tokenAnchorVariables(surface, binding) {
+  const surfaceId = String(surface?.id ?? '').trim();
+  const anchor = String(binding.surfaces?.[surfaceId]?.deployApplicationId ?? '').trim();
+  return { surfaceId, anchor };
+}
+
+function bindingAnchorSet(binding) {
+  return new Set([
+    binding.repository?.deployApplicationId,
+    ...Object.values(binding.surfaces ?? {}).map((surface) => surface.deployApplicationId),
+  ].map((value) => String(value ?? '').trim()).filter(Boolean));
+}
+
+function allBindingAnchors(bindings) {
+  const map = new Map();
+  for (const [key, binding] of bindings) {
+    for (const anchor of bindingAnchorSet(binding)) {
+      if (!map.has(anchor)) {
+        map.set(anchor, key);
+      }
+    }
+  }
+  return map;
+}
+
+function readResolvedValues(rootDir, deployment, profileId) {
+  const relative = String(deployment.profiles?.[profileId]?.config ?? '').trim();
+  if (!relative) {
+    return null;
+  }
+  const filePath = path.resolve(rootDir, 'etc', relative);
+  if (!existsSync(filePath)) {
+    return null;
+  }
+  const values = {};
+  for (const rawLine of readFileSync(filePath, 'utf8').split(/\r?\n/u)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) {
+      continue;
+    }
+    const separator = line.indexOf('=');
+    if (separator <= 0) {
+      continue;
+    }
+    let value = line.slice(separator + 1).trim();
+    if (value.startsWith('"') && value.endsWith('"')) {
+      try {
+        value = JSON.parse(value);
+      } catch {
+        // Keep the raw value.
+      }
+    }
+    values[line.slice(0, separator).trim()] = value;
+  }
+  return { filePath, values };
+}
+
+export function checkOemBindingStandard({ rootDir = process.cwd(), oem = '', env = process.env } = {}) {
+  const root = path.resolve(rootDir);
+  const catalog = loadOemCatalog(root);
+  const failures = [];
+  const checkedProfiles = [];
+  if (!catalog) {
+    return {
+      root,
+      skipped: true,
+      reason: 'etc/oem/oem.catalog.json is absent; the repository uses the legacy single binding',
+      selectedOem: null,
+      bindings: [],
+      profiles: [],
+      failures,
+    };
+  }
+
+  let set;
+  try {
+    set = validateOemCatalogSet(root);
+  } catch (error) {
+    failures.push({ scope: 'catalog', reason: error instanceof Error ? error.message : String(error) });
+    return { root, skipped: false, selectedOem: null, bindings: [], profiles: [], failures };
+  }
+
+  const selectedKey = String(oem ?? '').trim() || String(env?.SDKWORK_OEM ?? '').trim() || catalog.default;
+  let selected;
+  try {
+    selected = resolveSelectedOem({ rootDir: root, oem: selectedKey });
+  } catch (error) {
+    failures.push({ scope: 'selection', reason: error instanceof Error ? error.message : String(error) });
+    return { root, skipped: false, selectedOem: selectedKey, bindings: [...set.bindings.keys()], profiles: [], failures };
+  }
+  const selectedAnchors = bindingAnchorSet(selected.binding);
+  const foreignAnchors = allBindingAnchors(set.bindings);
+
+  const deploymentPath = path.join(root, 'etc', 'sdkwork.deployment.config.json');
+  if (!existsSync(deploymentPath)) {
+    failures.push({ scope: 'profile', reason: 'etc/sdkwork.deployment.config.json is missing' });
+    return {
+      root,
+      skipped: false,
+      selectedOem: selected.key,
+      bindings: [...set.bindings.keys()],
+      profiles: [],
+      failures,
+    };
+  }
+  const deployment = readJson(deploymentPath);
+  const profiles = Object.keys(deployment.profiles ?? {}).filter((profileId) => PROFILE_PATTERN.test(profileId));
+  if (profiles.length === 0) {
+    failures.push({ scope: 'profile', reason: 'no <deployment-profile>.<environment> profiles are declared' });
+  }
+
+  const materialization = readMaterialization(root);
+  const tokenSurfaces = (materialization?.surfaces ?? []).filter(
+    (surface) => surface?.accessToken && typeof surface.accessToken === 'object' && !Array.isArray(surface.accessToken),
+  );
+
+  for (const profileId of profiles) {
+    try {
+      assertOemResolvedProfile({
+        rootDir: root,
+        profileId,
+        oem: selected.key,
+        env,
+        deploymentConfigPath: 'etc/sdkwork.deployment.config.json',
+      });
+    } catch (error) {
+      failures.push({
+        scope: 'profile',
+        profileId,
+        reason: error instanceof Error ? error.message : String(error),
+      });
+      continue;
+    }
+    const resolved = readResolvedValues(root, deployment, profileId);
+    if (!resolved) {
+      failures.push({ scope: 'profile', profileId, reason: 'resolved profile file is missing' });
+      continue;
+    }
+    const { values } = resolved;
+    checkedProfiles.push(profileId);
+    if (values[OEM_BINDING_DIGEST_ENV] !== selected.digest) {
+      failures.push({
+        scope: 'profile',
+        profileId,
+        reason: `${OEM_BINDING_DIGEST_ENV}=${values[OEM_BINDING_DIGEST_ENV] || '<empty>'} does not match `
+          + `the ${selected.key} binding digest ${selected.digest}`,
+      });
+    }
+    const [deploymentProfile, environment] = profileId.split('.');
+    const envBinding = selected.binding.environments?.[environment] ?? {};
+    const expectedApiBaseUrl = deploymentProfile === 'cloud'
+      ? String(envBinding.apiBaseUrl ?? '').trim()
+      : (String(envBinding.standaloneApiBaseUrl ?? '').trim() || '/');
+    const profileFacts = [
+      ['SDKWORK_OEM_BRAND_NAME', selected.binding.brand.displayName],
+      ['SDKWORK_OEM_VENDOR_NAME', selected.binding.brand.vendorName],
+      ['SDKWORK_OEM_PRIMARY_DOMAIN', selected.binding.brand.primaryDomain],
+      ['SDKWORK_OEM_CLUSTER_ID', selected.binding.cluster.id],
+      ['SDKWORK_OEM_DATABASE_PROFILE_REF', selected.binding.cluster.databaseProfileRef],
+      ['SDKWORK_OEM_API_BASE_URL', expectedApiBaseUrl],
+      ['SDKWORK_OEM_DEPLOY_BASE_URL', envBinding.deployBaseUrl],
+      ['SDKWORK_OEM_IAM_BASE_URL', envBinding.iamBaseUrl],
+      ['SDKWORK_OEM_TENANT_ID', envBinding.tenantId],
+      ['SDKWORK_OEM_ORGANIZATION_ID', envBinding.organizationId],
+    ];
+    for (const [key, expected] of profileFacts) {
+      if (String(values[key] ?? '').trim() !== String(expected ?? '').trim()) {
+        failures.push({
+          scope: 'profile',
+          profileId,
+          reason: `${key}=${values[key] ?? '<empty>'} does not match the ${selected.key} binding `
+            + `(${expected ?? '<empty>'})`,
+        });
+      }
+    }
+    if (selected.binding.repository?.deployApplicationId
+      && values.SDKWORK_DEPLOY_APPLICATION_ID !== selected.binding.repository.deployApplicationId) {
+      failures.push({
+        scope: 'profile',
+        profileId,
+        reason: `SDKWORK_DEPLOY_APPLICATION_ID=${values.SDKWORK_DEPLOY_APPLICATION_ID || '<empty>'} `
+          + `does not match the ${selected.key} repository anchor`,
+      });
+    }
+    for (const surface of tokenSurfaces) {
+      const { surfaceId, anchor } = tokenAnchorVariables(surface, selected.binding);
+      if (!anchor) {
+        continue;
+      }
+      const anchorKey = surfaceApplicationTokenEnvName('SDKWORK_DEPLOY_APPLICATION_ID', surfaceId);
+      if (values[anchorKey] !== anchor) {
+        failures.push({
+          scope: 'profile',
+          profileId,
+          reason: `${anchorKey}=${values[anchorKey] || '<empty>'} does not match the ${selected.key} ${surfaceId} anchor`,
+        });
+      }
+    }
+    // A foreign anchor in the profile is a cross-OEM leak even when the token
+    // shape is valid.
+    for (const [key, value] of Object.entries(values)) {
+      if (!key.startsWith('SDKWORK_DEPLOY_APPLICATION_ID')) {
+        continue;
+      }
+      const owner = foreignAnchors.get(String(value).trim());
+      if (owner && owner !== selected.key) {
+        failures.push({
+          scope: 'profile',
+          profileId,
+          reason: `${key}=${value} belongs to OEM ${owner}, not ${selected.key}`,
+        });
+      }
+    }
+    const declaredOrganization = values.SDKWORK_OEM_ORGANIZATION_ID;
+    if (declaredOrganization !== undefined && !/^\d+$/u.test(String(declaredOrganization))) {
+      failures.push({ scope: 'profile', profileId, reason: 'SDKWORK_OEM_ORGANIZATION_ID must be decimal' });
+    }
+  }
+
+  for (const [key, binding] of set.bindings) {
+    if (binding.release?.enabled === false && key === selected.key) {
+      failures.push({ scope: 'binding', oem: key, reason: 'the selected OEM is marked release.enabled=false' });
+    }
+    for (const environment of OEM_ENVIRONMENTS) {
+      if (!binding.environments?.[environment]) {
+        failures.push({ scope: 'binding', oem: key, reason: `missing environment ${environment}` });
+      }
+    }
+  }
+
+  return {
+    root,
+    skipped: false,
+    selectedOem: selected.key,
+    bindings: [...set.bindings.keys()],
+    profiles: checkedProfiles,
+    failures,
+  };
+}
+
+function main() {
+  const options = parseArgs(process.argv.slice(2));
+  const result = checkOemBindingStandard({ rootDir: options.root, oem: options.oem });
+  if (options.json) {
+    console.log(JSON.stringify(result, null, 2));
+  } else if (result.skipped) {
+    console.log(`OEM binding standard: skipped (${result.reason}).`);
+  } else if (result.failures.length === 0) {
+    console.log(
+      `OEM binding standard ok: ${result.bindings.length} binding(s), selected ${result.selectedOem}, `
+      + `${result.profiles.length} resolved profile(s) verified.`,
+    );
+  } else {
+    for (const failure of result.failures) {
+      const subject = [failure.oem, failure.profileId].filter(Boolean).join(' ');
+      console.error(`OEM binding failure${subject ? ` (${subject})` : ''}: ${failure.reason}`);
+    }
+  }
+  process.exitCode = result.failures.length > 0 ? 1 : 0;
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try {
+    main();
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  }
+}

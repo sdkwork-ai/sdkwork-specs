@@ -7,8 +7,10 @@
  *
  * Layers, lowest precedence first:
  *   etc/topology/base.env
+ *   etc/topology/environments/<environment>.base.env
  *   etc/topology/<deployment-profile>.base.env
  *   etc/topology/overrides/<deployment-profile>.<environment>.env
+ *   etc/oem/<oem>/oem.json            (selected OEM binding, `OEM_DEPLOYMENT_SPEC.md`)
  *
  * Output:
  *   etc/topology/<deployment-profile>.<environment>.env
@@ -24,6 +26,15 @@ import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
 import { parseClientEnvDotenv } from './materialize-client-env.mjs';
+import {
+  loadOemCatalog,
+  oemBindingEnvironmentValues,
+  readMaterialization,
+  readTopologySpec,
+  resolveSelectedOem,
+} from './oem-binding.mjs';
+
+const OEM_OWNED_KEY_PATTERN = /^(?:SDKWORK_OEM(?:_|$)|SDKWORK_DEPLOY_APPLICATION_(?:ID|UUID)(?:_|$))/u;
 
 const PROFILE_ID_PATTERN = /^(?:standalone|cloud)\.(?:development|test|staging|demo|production)$/u;
 const DEFAULT_IDENTITY_KEYS = {
@@ -36,14 +47,14 @@ const SECRET_FILE_SUFFIX = /_(?:FILE|PATH)$/u;
 const INTERPOLATION_PATTERN = /\$\{([A-Z0-9_]+)\}/gu;
 
 function parseArgs(argv) {
-  const options = { root: process.cwd(), profile: '', check: false };
+  const options = { root: process.cwd(), profile: '', check: false, oem: '' };
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index];
     if (token === '--check') {
       options.check = true;
       continue;
     }
-    if (token === '--root' || token === '--profile') {
+    if (token === '--root' || token === '--profile' || token === '--oem') {
       const value = String(argv[index + 1] ?? '').trim();
       if (!value) {
         throw new Error(`${token} requires a value.`);
@@ -225,7 +236,7 @@ function renderResolved({ profileId, expanded, winningLayer, layers }, { relativ
   return `${lines.join('\n')}\n`;
 }
 
-export function materializeTopologyEnv({ root = process.cwd(), profile = '', check = false } = {}) {
+export function materializeTopologyEnv({ root = process.cwd(), profile = '', check = false, oem = '' } = {}) {
   const rootDir = path.resolve(root);
   const etcDir = path.join(rootDir, 'etc');
   const deploymentConfigPath = path.join(etcDir, 'sdkwork.deployment.config.json');
@@ -244,6 +255,10 @@ export function materializeTopologyEnv({ root = process.cwd(), profile = '', che
 
   const topologyDir = path.join(etcDir, 'topology');
   const identityKeys = resolveTopologyIdentityKeys(rootDir);
+  const topologySpec = readTopologySpec(rootDir);
+  const materialization = readMaterialization(rootDir);
+  const catalog = loadOemCatalog(rootDir);
+  const explicitOem = String(oem ?? '').trim() || String(process.env.SDKWORK_OEM ?? '').trim();
   const results = [];
   for (const profileId of profiles) {
     const [deploymentProfile, environment] = profileId.split('.');
@@ -278,6 +293,42 @@ export function materializeTopologyEnv({ root = process.cwd(), profile = '', che
       }
       layers.push(layer);
     }
+
+    // The OEM binding is the highest-precedence source layer. During --check
+    // without an explicit selection, honour the key recorded in the resolved
+    // file so the command verifies the artifact that exists instead of silently
+    // switching the repository to its default customer.
+    let selectedOemKey = explicitOem;
+    if (!selectedOemKey && check && catalog) {
+      const resolvedPath = path.join(topologyDir, `${profileId}.env`);
+      if (existsSync(resolvedPath)) {
+        selectedOemKey = String(parseClientEnvDotenv(readFileSync(resolvedPath, 'utf8')).SDKWORK_OEM ?? '').trim();
+      }
+    }
+    const selectedOem = resolveSelectedOem({ rootDir, oem: selectedOemKey });
+    if (selectedOem) {
+      for (const layer of layers) {
+        const offenders = layer.keys.filter((key) => OEM_OWNED_KEY_PATTERN.test(key));
+        if (offenders.length > 0) {
+          throw new Error(
+            `${layer.label} carries OEM-owned key(s) ${offenders.join(', ')}; OEM anchors and identity belong `
+            + `to etc/oem/${selectedOem.key}/oem.json, not to a shared topology layer.`,
+          );
+        }
+      }
+      const oemValues = oemBindingEnvironmentValues(selectedOem.binding, profileId, {
+        topologySpec,
+        materialization,
+      });
+      layers.push({
+        label: `oem/${selectedOem.key}/oem.json`,
+        path: selectedOem.bindingPath,
+        contents: '',
+        values: oemValues,
+        keys: Object.keys(oemValues),
+      });
+    }
+
     const merged = mergeTopologyLayers(layers, profileId, identityKeys);
     const content = renderResolved({ ...merged, profileId }, { relativeTo: rootDir });
     const outputPath = path.join(topologyDir, `${profileId}.env`);

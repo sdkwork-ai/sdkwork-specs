@@ -420,9 +420,10 @@ Rules:
 
 ## 7. Configuration And Secrets Standard
 
-- Configuration source precedence follows `ENVIRONMENT_SPEC.md` §5.1.1 (four
-  layers): reviewed source config in `etc/` → materialized env file in the
-  bundle → local overlay → runtime/operator override.
+- Configuration source precedence follows `ENVIRONMENT_SPEC.md` §5.1.1: reviewed
+  source config in `etc/` (including the selected OEM binding when the
+  repository declares one) → materialized env file in the bundle → local
+  overlay → runtime/operator override.
 - Secrets (database passwords, signing masters, session secrets) enter the
   container through env files excluded from the bundle or through secret
   files (`*_PASSWORD_FILE` / `/run/secrets/sdkwork/...`), never through image

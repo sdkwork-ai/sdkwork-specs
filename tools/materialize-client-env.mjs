@@ -22,6 +22,11 @@ import {
   resolveApplicationAccessTokenEnvName,
   surfaceApplicationTokenEnvName,
 } from './app-access-token.mjs';
+import {
+  assertOemProfileSelection,
+  loadOemCatalog,
+  resolveSelectedOem,
+} from './oem-binding.mjs';
 
 export const CLIENT_ENV_DEPLOYMENT_PROFILES = ['standalone', 'cloud'];
 export const CLIENT_ENVIRONMENTS = ['development', 'test', 'staging', 'demo', 'production'];
@@ -51,6 +56,7 @@ export function parseClientEnvArgs(argv) {
     check: false,
     environments: [],
     surfaces: [],
+    oem: '',
   };
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index];
@@ -70,7 +76,7 @@ export function parseClientEnvArgs(argv) {
       index += 1;
       continue;
     }
-    if (token === '--root' || token === '--config') {
+    if (token === '--root' || token === '--config' || token === '--oem') {
       const value = String(argv[index + 1] ?? '').trim();
       if (!value) {
         throw new Error(`${token} requires a value.`);
@@ -538,11 +544,13 @@ function shouldExpandCloudGatewayKey(key) {
   return /(?:_APP_API_BASE_URL|_API_BASE_URL|_SDK_BASE_URL)$/u.test(key);
 }
 
-function expandCloudGatewayUrls(sourceValues, deploymentIndex, profile, repositoryRoot) {
+function expandCloudGatewayUrls(sourceValues, deploymentIndex, profile, repositoryRoot, origins = []) {
   if (profile.deploymentProfile !== 'cloud') {
     return sourceValues;
   }
-  const materialized = cloudBuildMaterializationValue(profile, deploymentIndex, repositoryRoot);
+  const materialized = origins.length > 0
+    ? origins.join(';')
+    : cloudBuildMaterializationValue(profile, deploymentIndex, repositoryRoot);
   const expanded = { ...sourceValues };
   for (const [key, value] of Object.entries(expanded)) {
     if (!shouldExpandCloudGatewayKey(key)) {
@@ -556,7 +564,7 @@ function expandCloudGatewayUrls(sourceValues, deploymentIndex, profile, reposito
   return expanded;
 }
 
-function identityValues(surface, profile) {
+function identityValues(surface, profile, sourceValues = {}) {
   const basePrefix = surface.format === 'vite' ? 'VITE_SDKWORK' : 'SDKWORK';
   const values = {
     [`${basePrefix}_ENVIRONMENT`]: profile.environment,
@@ -564,6 +572,14 @@ function identityValues(surface, profile) {
     [`${basePrefix}_PROFILE_ID`]: profile.profileId,
     [`${basePrefix}_RUNTIME_TARGET`]: surface.runtimeTarget,
   };
+  const oemKey = String(sourceValues.SDKWORK_OEM ?? '').trim();
+  if (oemKey) {
+    values[`${basePrefix}_OEM`] = oemKey;
+    const brandName = String(sourceValues.SDKWORK_OEM_BRAND_NAME ?? '').trim();
+    if (brandName) {
+      values[`${basePrefix}_BRAND_NAME`] = brandName;
+    }
+  }
   const suffixes = Array.isArray(surface.identitySuffixes)
     ? new Set(surface.identitySuffixes.map((suffix) => String(suffix).trim().toUpperCase()))
     : null;
@@ -702,6 +718,27 @@ export function assertSurfaceAccessTokenIdentity({ rootDir, surface, accessToken
   }
 }
 
+function oemScopedSurface(surface, sourceValues) {
+  if (!sourceValues?.SDKWORK_OEM) {
+    return surface;
+  }
+  const tenantId = String(sourceValues.SDKWORK_OEM_TENANT_ID ?? '').trim();
+  const organizationId = String(sourceValues.SDKWORK_OEM_ORGANIZATION_ID ?? '').trim();
+  const ownershipScope = String(sourceValues.SDKWORK_OEM_OWNERSHIP_SCOPE ?? '').trim();
+  if (!tenantId && !organizationId && !ownershipScope) {
+    return surface;
+  }
+  return {
+    ...surface,
+    accessToken: {
+      ...(surface.accessToken ?? {}),
+      ...(tenantId ? { tenantId } : {}),
+      ...(organizationId ? { organizationId } : {}),
+      ...(ownershipScope ? { ownershipScope } : {}),
+    },
+  };
+}
+
 export function createClientSurfaceValues({ surface, sourceValues, profile, env = process.env }) {
   const values = {};
   for (const prefix of surface.includePrefixes ?? []) {
@@ -736,8 +773,8 @@ export function createClientSurfaceValues({ surface, sourceValues, profile, env 
     assertSafeClientKey(key);
     values[key] = String(value);
   }
-  Object.assign(values, identityValues(surface, profile));
-  Object.assign(values, applicationAccessTokenValues(surface, profile, env, sourceValues));
+  Object.assign(values, identityValues(surface, profile, sourceValues));
+  Object.assign(values, applicationAccessTokenValues(oemScopedSurface(surface, sourceValues), profile, env, sourceValues));
 
   const expectedNamespace = surface.format === 'vite' ? 'VITE_' : 'SDKWORK_';
   for (const key of Object.keys(values)) {
@@ -959,8 +996,23 @@ function materializeTokenOnlySurface({ rootDir, surface, profile, outputPath, ch
   return outputPath;
 }
 
-function loadMaterializationConfig(rootDir, configPath) {
-  const absolutePath = ensureInsideRoot(
+function withOemCloudApiBase(deploymentIndex, environment, apiBaseUrl) {
+  const clone = JSON.parse(JSON.stringify(deploymentIndex));
+  const entry = clone.environments?.[environment];
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+    throw new Error(
+      `OEM cloud API origin for ${environment} cannot be applied: `
+      + `etc/sdkwork.deployment.config.json has no environments.${environment} entry.`,
+    );
+  }
+  entry.cloudApiBaseUrl = apiBaseUrl;
+  if (Array.isArray(entry.cloudApiBaseUrls)) {
+    entry.cloudApiBaseUrls = [apiBaseUrl];
+  }
+  return clone;
+}
+
+function loadMaterializationConfig(rootDir, configPath) {  const absolutePath = ensureInsideRoot(
     rootDir,
     path.resolve(rootDir, configPath),
     'Client env materialization config',
@@ -1013,6 +1065,7 @@ export function materializeClientEnv({
   check = false,
   environments = [],
   surfaces = [],
+  oem = '',
   env = process.env,
 } = {}) {
   const normalizedRoot = path.resolve(rootDir);
@@ -1023,6 +1076,7 @@ export function materializeClientEnv({
     config.deploymentConfig ?? 'sdkwork.deployment.config.json',
   );
   const deploymentIndex = readJson(deploymentConfigPath);
+  const oemCatalog = loadOemCatalog(normalizedRoot);
   const profileIds = filterClientEnvProfileIds(
     config.profiles ?? CLIENT_ENV_PROFILE_IDS,
     environments,
@@ -1053,11 +1107,32 @@ export function materializeClientEnv({
       config,
       profileId,
     });
+    const recordedOem = String(sourceProfile.values.SDKWORK_OEM ?? '').trim();
+    const oemKey = String(oem ?? '').trim()
+      || String(env?.SDKWORK_OEM ?? '').trim()
+      || recordedOem
+      || String(oemCatalog?.default ?? '').trim();
+    const selectedOem = oemCatalog
+      ? resolveSelectedOem({ rootDir: normalizedRoot, oem: oemKey })
+      : null;
+    assertOemProfileSelection({
+      sourceValues: sourceProfile.values,
+      selectedOem,
+      label: profileId,
+      allowMissing: !check,
+    });
+    const oemApiBaseUrl = selectedOem && sourceProfile.profile.deploymentProfile === 'cloud'
+      ? String(selectedOem.binding.environments[sourceProfile.profile.environment]?.apiBaseUrl ?? '').trim()
+      : '';
+    const profileDeploymentIndex = oemApiBaseUrl
+      ? withOemCloudApiBase(deploymentIndex, sourceProfile.profile.environment, oemApiBaseUrl)
+      : deploymentIndex;
     const sourceValues = expandCloudGatewayUrls(
       sourceProfile.values,
-      deploymentIndex,
+      profileDeploymentIndex,
       sourceProfile.profile,
       normalizedRoot,
+      oemApiBaseUrl ? [oemApiBaseUrl] : [],
     );
     for (const surface of selectedSurfaces) {
       // Server-only repositories declare a "none" surface: they keep the
@@ -1139,7 +1214,13 @@ export function materializeClientEnv({
       const isViteSurface = surface.format === 'vite';
       const surfaceSourceValues = isViteSurface
         ? sourceProfile.values
-        : expandCloudGatewayUrls(sourceValues, deploymentIndex, sourceProfile.profile, normalizedRoot);
+        : expandCloudGatewayUrls(
+            sourceValues,
+            profileDeploymentIndex,
+            sourceProfile.profile,
+            normalizedRoot,
+            oemApiBaseUrl ? [oemApiBaseUrl] : [],
+          );
       const surfaceValues = createClientSurfaceValues({
         surface,
         sourceValues: surfaceSourceValues,
@@ -1149,11 +1230,12 @@ export function materializeClientEnv({
       const values = isViteSurface
         ? applyViteSurfaceCloudValues(surfaceValues, sourceProfile.values, sourceProfile.profile, {
             repositoryRoot: normalizedRoot,
-            deployment: deploymentIndex,
+            deployment: profileDeploymentIndex,
+            ...(oemApiBaseUrl ? { origins: [oemApiBaseUrl] } : {}),
           })
         : applyCloudGatewayProjection(
             surfaceValues,
-            deploymentIndex,
+            profileDeploymentIndex,
             sourceProfile.profile,
             normalizedRoot,
             sourceProfile.values,
@@ -1198,10 +1280,12 @@ function runCli() {
     check: options.check,
     environments: options.environments,
     surfaces: options.surfaces,
+    oem: options.oem,
   });
   const scope = [
     options.environments.length > 0 ? `environments: ${options.environments.join(', ')}` : '',
     options.surfaces.length > 0 ? `surfaces: ${options.surfaces.join(', ')}` : '',
+    options.oem ? `oem: ${options.oem}` : '',
   ].filter(Boolean).join('; ');
   console.log(
     `SDKWork client env profiles ${options.check ? 'verified' : 'materialized'}: `
