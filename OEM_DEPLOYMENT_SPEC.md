@@ -322,6 +322,22 @@ Rules:
   origins. Database provisioning, migration, and credentials belong to the OEM deployment bundle,
   never to this repository or to a committed profile.
 
+### 7.1 Cluster And Database Boundary
+
+- `cluster.id` and `cluster.databaseProfileRef` identify the OEM's deployment cluster and its
+  database profile. They are **references**, not connection values: a binding `MUST NOT` carry a
+  database URL, username, password, host, or port.
+- The public application access token is not minted by a remote service. The materializer derives
+  it locally from the selected OEM's deploy-application anchor (the token is public, `alg:none`, and
+  deterministic). The OEM's IAM server (`environments.<environment>.iamBaseUrl`) is the authority
+  that resolves the token, checks the installation, and issues the runtime signed credential
+  (`appAccessTokens.create`). That server and its database are the OEM's, not the repository's.
+- Registration talks to the OEM's Deploy and IAM servers; it never opens a database connection. A
+  failed or missing database is a deployment-cluster failure, not a client-materialization failure.
+- Two OEMs `MUST NOT` share `cluster.id` or `databaseProfileRef` unless both declare
+  `cluster.shared: true` and `etc/oem/README.md` documents the shared cluster and its isolation
+  boundary. The gate checks the reference set; the shared-cluster decision is a human review.
+
 ## 8. Release Isolation
 
 - Exactly one OEM is selected per build. A release build `MUST` fail when `release.enabled` is false

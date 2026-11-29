@@ -429,6 +429,9 @@ export function validateOemBinding(binding, {
       `${bindingPath}.cluster.tokenIssuer.appAccessTokenPath must be ${'/app/v3/api/iam/app_access_tokens'}.`,
     );
   }
+  if (cluster.shared !== undefined && typeof cluster.shared !== 'boolean') {
+    throw new OemBindingError(`${bindingPath}.cluster.shared must be a boolean when declared.`);
+  }
 
   if (!binding.environments || typeof binding.environments !== 'object' || Array.isArray(binding.environments)) {
     throw new OemBindingError(`${bindingPath} must declare an environments object.`);
@@ -584,6 +587,30 @@ export function validateOemBinding(binding, {
     if (tokenScope.ownershipScope !== undefined && !['TENANT', 'ORGANIZATION', 'USER'].includes(tokenScope.ownershipScope)) {
       throw new OemBindingError(`${bindingPath}.tokens.ownershipScope must be TENANT, ORGANIZATION, or USER.`);
     }
+    if (materialization) {
+      for (const surface of tokenBearingSurfaces(materialization)) {
+        const surfaceId = trim(surface.id);
+        const declaredScope = trim(surface.accessToken.ownershipScope)
+          || (trim(surface.accessToken.organizationId) && trim(surface.accessToken.organizationId) !== '0'
+            ? 'ORGANIZATION'
+            : 'TENANT');
+        if (tokenScope.ownershipScope !== undefined && declaredScope !== tokenScope.ownershipScope) {
+          throw new OemBindingError(
+            `${bindingPath}.tokens.ownershipScope=${tokenScope.ownershipScope} contradicts `
+            + `${surfaceId} accessToken release scope ${declaredScope}.`,
+          );
+        }
+        if (Array.isArray(tokenScope.permissionScope) && Array.isArray(surface.accessToken.permissionScope)) {
+          const declared = [...surface.accessToken.permissionScope].map((scope) => trim(scope)).sort();
+          const bound = [...tokenScope.permissionScope].map((scope) => trim(scope)).sort();
+          if (declared.length !== bound.length || declared.some((scope, index) => scope !== bound[index])) {
+            throw new OemBindingError(
+              `${bindingPath}.tokens.permissionScope contradicts ${surfaceId} accessToken.permissionScope.`,
+            );
+          }
+        }
+      }
+    }
   }
 
   return {
@@ -620,6 +647,7 @@ export function validateOemCatalogSet(rootDir) {
   const origins = new Map();
   const domains = new Map();
   const databaseRefs = new Map();
+  const clusterIds = new Map();
   for (const key of Object.keys(catalog.oems)) {
     const binding = loadOemBinding(rootDir, key, { catalog });
     validateOemBinding(binding, { key, rootDir, materialization });
@@ -668,6 +696,7 @@ export function validateOemCatalogSet(rootDir) {
     }
     const shared = binding.cluster?.shared === true;
     const dbRef = trim(binding.cluster.databaseProfileRef);
+    const clusterId = trim(binding.cluster.id);
     if (!shared) {
       if (databaseRefs.has(dbRef)) {
         throw new OemBindingError(
@@ -675,6 +704,12 @@ export function validateOemCatalogSet(rootDir) {
         );
       }
       databaseRefs.set(dbRef, key);
+      if (clusterIds.has(clusterId)) {
+        throw new OemBindingError(
+          `OEM cluster ${clusterId} is shared by ${clusterIds.get(clusterId)} and ${key} without cluster.shared=true.`,
+        );
+      }
+      clusterIds.set(clusterId, key);
     }
   }
   return { catalog, bindings };
