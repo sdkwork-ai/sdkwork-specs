@@ -250,7 +250,7 @@ export function checkOemBindingStandard({ rootDir = process.cwd(), oem = '', env
     const envBinding = selected.binding.environments?.[environment] ?? {};
     const expectedApiBaseUrl = deploymentProfile === 'cloud'
       ? String(envBinding.apiBaseUrl ?? '').trim()
-      : (String(envBinding.standaloneApiBaseUrl ?? '').trim() || '/');
+      : '/';
     const profileFacts = [
       ['SDKWORK_OEM_BRAND_NAME', selected.binding.brand.displayName],
       ['SDKWORK_OEM_VENDOR_NAME', selected.binding.brand.vendorName],

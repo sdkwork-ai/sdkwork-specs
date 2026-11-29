@@ -172,8 +172,9 @@ Rules:
   `MUST` declare all five (`development`, `test`, `staging`, `demo`, `production`) so the canonical
   ten-profile matrix stays complete. `apiBaseUrl`, `deployBaseUrl`, and `iamBaseUrl` are absolute
   HTTPS origins except `development`, where `apiBaseUrl` `MAY` be a loopback origin for local
-  development only. `tenantId` and `organizationId` are decimal strings; `organizationId` is `0`
-  for a tenant-level binding.
+  development only. `standalone` profiles keep the canonical same-origin `/`; the binding's
+  `apiBaseUrl` is the cloud API origin, not a standalone host. `tenantId` and `organizationId` are
+  decimal strings; `organizationId` is `0` for a tenant-level binding.
 - `publicHosts` enumerates the complete base-domain family the OEM serves. Every host is a DNS
   hostname; wildcards, ports, paths, and userinfo are refused.
 - `repository` records the repository-level deploy application (the anchor the PC surface uses when
@@ -261,7 +262,7 @@ Rules:
 - The materializer also sets the application's declared API gateway keys
   (`specs/topology.spec.json` `envKeys.apiGatewayBaseUrl`, `envKeys.clientApiGatewayBaseUrl`) to the
   binding's `apiBaseUrl` for `cloud` profiles. `standalone` profiles keep the canonical same-origin
-  `/` unless the binding declares `standaloneApiBaseUrl`.
+  `/` (`ENVIRONMENT_SPEC.md` §5.1); the binding does not declare a standalone API host.
 - The resolved file records `SDKWORK_OEM` and `SDKWORK_OEM_BINDING_SHA256` (lowercase hex SHA-256 of
   the canonical binding JSON). The digest is provenance, not a credential.
 - The client materializer emits the runtime OEM identity as `VITE_SDKWORK_OEM` /

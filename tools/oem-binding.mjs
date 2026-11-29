@@ -481,14 +481,6 @@ export function validateOemBinding(binding, {
         assertHost(host, `${bindingPath}.environments.${environment}.publicHosts[${index}]`);
       });
     }
-    if (envBinding.standaloneApiBaseUrl !== undefined) {
-      const standalone = trim(envBinding.standaloneApiBaseUrl);
-      if (standalone !== '/') {
-        assertAbsoluteOrigin(standalone, `${bindingPath}.environments.${environment}.standaloneApiBaseUrl`, {
-          allowLoopback,
-        });
-      }
-    }
     apiOrigins.set(environment, apiBaseUrl);
   }
 
@@ -715,9 +707,8 @@ export function validateOemCatalogSet(rootDir) {
   return { catalog, bindings };
 }
 
-function standaloneValue(binding, environment) {
-  const configured = trim(binding.environments?.[environment]?.standaloneApiBaseUrl);
-  return configured || '/';
+function standaloneValue() {
+  return '/';
 }
 
 /**
@@ -738,7 +729,7 @@ export function oemBindingEnvironmentValues(binding, profileId, {
   }
   const apiBaseUrl = deploymentProfile === 'cloud'
     ? trim(envBinding.apiBaseUrl)
-    : standaloneValue(binding, environment);
+    : standaloneValue();
   const values = {
     SDKWORK_OEM: binding.key,
     SDKWORK_OEM_BRAND_NAME: binding.brand.displayName,
