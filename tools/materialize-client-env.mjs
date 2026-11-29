@@ -487,7 +487,7 @@ function cloudBuildMaterializationValue(profile, deploymentIndex, repositoryRoot
   }));
 }
 
-function applyCloudGatewayProjection(values, deploymentIndex, profile, repositoryRoot, sourceValues = {}) {
+function applyCloudGatewayProjection(values, deploymentIndex, profile, repositoryRoot, sourceValues = {}, origins = []) {
   if (profile.deploymentProfile !== 'cloud') {
     return values;
   }
@@ -519,7 +519,9 @@ function applyCloudGatewayProjection(values, deploymentIndex, profile, repositor
     }
     return projected;
   }
-  const materialized = cloudBuildMaterializationValue(profile, deploymentIndex, repositoryRoot);
+  const materialized = origins.length > 0
+    ? origins.join(';')
+    : cloudBuildMaterializationValue(profile, deploymentIndex, repositoryRoot);
   const projected = { ...values };
   for (const key of Object.keys(projected)) {
     if (!shouldExpandCloudGatewayKey(key)) {
@@ -1239,6 +1241,7 @@ export function materializeClientEnv({
             sourceProfile.profile,
             normalizedRoot,
             sourceProfile.values,
+            oemApiBaseUrl ? [oemApiBaseUrl] : [],
           );
       // The application overlay is the highest-precedence source; apply it after
       // topology projection so an app-specific value can replace a derived one.

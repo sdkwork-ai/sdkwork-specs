@@ -69,6 +69,30 @@ function createRoot() {
           'VITE_SDKWORK_RUNTIME_TARGET',
         ],
       },
+      {
+        id: 'app-mp',
+        root: 'apps/app-mp',
+        format: 'mini-program',
+        runtimeTarget: 'mini-program',
+        accessToken: {
+          appIdEnv: 'SDKWORK_DEPLOY_APPLICATION_ID',
+          tenantId: '100001',
+          organizationId: '0',
+        },
+        bindings: {
+          SDKWORK_API_BASE_URL: {
+            sources: ['SDKWORK_APP_API'],
+            required: true,
+          },
+        },
+        requiredOutputKeys: [
+          'SDKWORK_API_BASE_URL',
+          'SDKWORK_ENVIRONMENT',
+          'SDKWORK_DEPLOYMENT_PROFILE',
+          'SDKWORK_PROFILE_ID',
+          'SDKWORK_RUNTIME_TARGET',
+        ],
+      },
     ],
   }, null, 2));
   write(root, 'etc/topology/overrides/cloud.production.env', [
@@ -119,7 +143,10 @@ function createRoot() {
       ]),
     ),
     repository: { deployApplicationId: '9001' },
-    surfaces: { 'app-pc': { deployApplicationId: '9001' } },
+    surfaces: {
+      'app-pc': { deployApplicationId: '9001' },
+      'app-mp': { deployApplicationId: '9002' },
+    },
     tokens: { permissionScope: ['iam:self'], ownershipScope: 'TENANT' },
   }, null, 2));
   return root;
@@ -141,6 +168,15 @@ test('client materialization writes the OEM brand, API origin, and token anchor'
     assert.equal(token.payload.tenant_id, '200001');
     assert.equal(token.payload.environment, 'production');
     assert.equal(token.payload.deployment_profile, 'cloud');
+
+    const miniProgram = JSON.parse(readFileSync(
+      path.join(root, 'apps', 'app-mp', 'config', 'mini-program', 'runtime-env.cloud.production.json'),
+      'utf8',
+    ));
+    assert.equal(miniProgram.SDKWORK_OEM, 'acme');
+    assert.equal(miniProgram.SDKWORK_BRAND_NAME, 'Acme');
+    assert.equal(miniProgram.SDKWORK_API_BASE_URL, 'https://api-production.acme.example.com');
+    assert.equal(decodeApplicationAccessToken(miniProgram.SDKWORK_ACCESS_TOKEN).payload.app_id, '9002');
 
     materializeClientEnv({ rootDir: root, check: true });
     assert.throws(
