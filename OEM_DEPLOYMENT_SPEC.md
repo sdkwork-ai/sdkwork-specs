@@ -301,10 +301,14 @@ Rules:
 
 ## 7. Registration And Per-OEM Servers
 
-- `tools/register-module.mjs` (and `tools/register-applications.mjs`) accept `--oem <key>` and read
-  `deployBaseUrl`, `iamBaseUrl`, `tenantId`, `organizationId`, and the domain pattern from the
-  binding. Explicit `--deploy-base-url`, `--iam-base-url`, `--tenant-id`, `--organization-id`, and
+- `tools/register-module.mjs` accepts `--oem <key>` and reads `deployBaseUrl`, `iamBaseUrl`,
+  `tenantId`, `organizationId`, and the domain pattern from the binding. Explicit
+  `--deploy-base-url`, `--iam-base-url`, `--tenant-id`, `--organization-id`, and
   `--primary-domain` override the binding for one run and are recorded in the report.
+- A workspace-wide registration `MUST` run the module command once per module and per OEM binding:
+  each module owns its own `etc/oem` catalog, anchors, and carriers, so one aggregated workspace
+  pass cannot select one binding for every module. `register-applications.mjs` remains the
+  repository-level primitive the module command calls; it does not select an OEM binding itself.
 - The registrar resolves the deploy application and IAM installation **inside the selected OEM's
   server and tenant**. A slug or anchor from another OEM is indistinguishable from a missing one and
   fails; it is never adopted.
