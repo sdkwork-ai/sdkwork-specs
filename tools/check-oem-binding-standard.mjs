@@ -27,6 +27,10 @@ import {
   validateOemCatalogSet,
 } from './oem-binding.mjs';
 import { surfaceApplicationTokenEnvName } from './app-access-token.mjs';
+import {
+  PUBLIC_APP_ACCESS_TOKEN_KEY,
+  decodeApplicationAccessToken,
+} from './app-access-token.mjs';
 
 const PROFILE_PATTERN = /^(?:standalone|cloud)\.(?:development|test|staging|demo|production)$/u;
 
@@ -82,8 +86,45 @@ function allBindingAnchors(bindings) {
   return map;
 }
 
-function readResolvedValues(rootDir, deployment, profileId) {
-  const relative = String(deployment.profiles?.[profileId]?.config ?? '').trim();
+function surfaceProfilePath(rootDir, surface, profileId) {
+  const appRoot = path.resolve(rootDir, String(surface.root ?? ''));
+  if (surface.format === 'vite' || surface.format === 'dotenv-root') {
+    return path.join(appRoot, `.env.${profileId}`);
+  }
+  if (surface.format === 'flutter') {
+    return path.join(appRoot, 'env', `sdkwork.${profileId}.json`);
+  }
+  if (surface.format === 'mini-program') {
+    return path.join(appRoot, 'config', 'mini-program', `runtime-env.${profileId}.json`);
+  }
+  if (surface.format === 'harmony-native') {
+    return path.join(appRoot, 'config', 'app', `runtime-env.${profileId}.json`);
+  }
+  return '';
+}
+
+function readSurfaceToken(filePath) {
+  if (!filePath || !existsSync(filePath)) {
+    return '';
+  }
+  if (filePath.endsWith('.json')) {
+    const values = readJson(filePath);
+    return String(values[PUBLIC_APP_ACCESS_TOKEN_KEY] ?? '').trim();
+  }
+  for (const rawLine of readFileSync(filePath, 'utf8').split(/\r?\n/u)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) {
+      continue;
+    }
+    const separator = line.indexOf('=');
+    if (separator > 0 && line.slice(0, separator).trim() === PUBLIC_APP_ACCESS_TOKEN_KEY) {
+      return line.slice(separator + 1).trim();
+    }
+  }
+  return '';
+}
+
+function readResolvedValues(rootDir, deployment, profileId) {  const relative = String(deployment.profiles?.[profileId]?.config ?? '').trim();
   if (!relative) {
     return null;
   }
@@ -253,6 +294,28 @@ export function checkOemBindingStandard({ rootDir = process.cwd(), oem = '', env
           profileId,
           reason: `${anchorKey}=${values[anchorKey] || '<empty>'} does not match the ${selected.key} ${surfaceId} anchor`,
         });
+      }
+      const token = readSurfaceToken(surfaceProfilePath(root, surface, profileId));
+      if (token) {
+        try {
+          const payload = decodeApplicationAccessToken(token).payload;
+          const tokenAnchor = String(payload.app_id ?? '').trim();
+          if (tokenAnchor !== anchor) {
+            failures.push({
+              scope: 'profile',
+              profileId,
+              reason: `${surfaceId} token app_id=${tokenAnchor || '<empty>'} does not match `
+                + `the ${selected.key} anchor ${anchor}`,
+            });
+          }
+        } catch (error) {
+          failures.push({
+            scope: 'profile',
+            profileId,
+            reason: `${surfaceId} token is not a valid public application token: `
+              + `${error instanceof Error ? error.message : String(error)}`,
+          });
+        }
       }
     }
     // A foreign anchor in the profile is a cross-OEM leak even when the token
