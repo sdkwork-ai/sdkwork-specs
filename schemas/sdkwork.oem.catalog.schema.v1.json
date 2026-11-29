@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sdkwork.com/schemas/sdkwork.oem.catalog.schema.v1.json",
+  "title": "SDKWork OEM Deployment Catalog",
+  "description": "Catalog of OEM deployment bindings for one application repository. Authority: OEM_DEPLOYMENT_SPEC.md section 2.",
+  "type": "object",
+  "required": ["schemaVersion", "kind", "default", "oems"],
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "kind": { "const": "sdkwork.oem.catalog" },
+    "default": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,63}$",
+      "description": "The binding used when neither --oem nor SDKWORK_OEM selects one."
+    },
+    "oems": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "pattern": "^[a-z][a-z0-9-]{0,63}$" },
+      "additionalProperties": {
+        "type": "object",
+        "required": ["binding"],
+        "additionalProperties": false,
+        "properties": {
+          "label": { "type": "string", "minLength": 1 },
+          "binding": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*/oem\\.json$",
+            "description": "Relative path below etc/oem/ to the customer binding."
+          }
+        }
+      }
+    }
+  }
+}

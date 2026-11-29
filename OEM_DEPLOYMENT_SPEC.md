@@ -53,6 +53,10 @@ etc/oem/oem.catalog.json
 etc/oem/<key>/oem.json
 ```
 
+Machine schema: `schemas/sdkwork.oem.catalog.schema.v1.json` and
+`schemas/sdkwork.oem.binding.schema.v1.json`. The loader enforces the same rules and is the
+executable authority; the schemas are the published contract for editors and external tooling.
+
 `etc/oem/oem.catalog.json`:
 
 ```json

@@ -1,0 +1,132 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sdkwork.com/schemas/sdkwork.oem.binding.schema.v1.json",
+  "title": "SDKWork OEM Deployment Binding",
+  "description": "One OEM customer deployment binding for one application repository. Authority: OEM_DEPLOYMENT_SPEC.md section 3.",
+  "type": "object",
+  "required": ["schemaVersion", "kind", "key", "brand", "cluster", "environments", "surfaces"],
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "kind": { "const": "sdkwork.oem.binding" },
+    "key": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$" },
+    "release": {
+      "type": "object",
+      "required": ["enabled"],
+      "additionalProperties": false,
+      "properties": { "enabled": { "type": "boolean" } }
+    },
+    "brand": {
+      "type": "object",
+      "required": ["displayName", "vendorName", "primaryDomain"],
+      "additionalProperties": false,
+      "properties": {
+        "displayName": { "type": "string", "minLength": 1 },
+        "vendorName": { "type": "string", "minLength": 1 },
+        "primaryDomain": { "type": "string", "format": "hostname" },
+        "domainSuffix": { "type": "string", "format": "hostname" },
+        "domainPattern": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^(?=.*\\{slug\\}|.*\\{app\\})[A-Za-z0-9.{}-]+$"
+        }
+      }
+    },
+    "cluster": {
+      "type": "object",
+      "required": ["id", "databaseProfileRef", "tokenIssuer"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "databaseProfileRef": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]*$",
+          "description": "A non-secret database profile reference, never a URL or credential."
+        },
+        "shared": { "type": "boolean" },
+        "tokenIssuer": {
+          "type": "object",
+          "required": ["kind", "service", "appAccessTokenPath"],
+          "additionalProperties": false,
+          "properties": {
+            "kind": { "const": "sdkwork-iam" },
+            "service": { "type": "string", "minLength": 1 },
+            "appAccessTokenPath": { "const": "/app/v3/api/iam/app_access_tokens" }
+          }
+        }
+      }
+    },
+    "environments": {
+      "type": "object",
+      "required": ["development", "test", "staging", "demo", "production"],
+      "additionalProperties": false,
+      "properties": {
+        "development": { "$ref": "#/$defs/environment" },
+        "test": { "$ref": "#/$defs/environment" },
+        "staging": { "$ref": "#/$defs/environment" },
+        "demo": { "$ref": "#/$defs/environment" },
+        "production": { "$ref": "#/$defs/environment" }
+      }
+    },
+    "repository": {
+      "type": "object",
+      "required": ["deployApplicationId"],
+      "additionalProperties": false,
+      "properties": {
+        "deployApplicationId": { "$ref": "#/$defs/anchor" },
+        "deployApplicationUuid": { "$ref": "#/$defs/uuid" }
+      }
+    },
+    "surfaces": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["deployApplicationId"],
+        "additionalProperties": false,
+        "properties": {
+          "deployApplicationId": { "$ref": "#/$defs/anchor" },
+          "deployApplicationUuid": { "$ref": "#/$defs/uuid" },
+          "primaryDomain": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "tokens": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "permissionScope": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "ownershipScope": { "enum": ["TENANT", "ORGANIZATION", "USER"] }
+      }
+    }
+  },
+  "$defs": {
+    "anchor": { "type": "string", "pattern": "^[1-9][0-9]*$" },
+    "uuid": {
+      "type": "string",
+      "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    },
+    "environment": {
+      "type": "object",
+      "required": ["apiBaseUrl", "deployBaseUrl", "iamBaseUrl", "tenantId", "organizationId"],
+      "additionalProperties": false,
+      "properties": {
+        "apiBaseUrl": { "type": "string", "format": "uri" },
+        "deployBaseUrl": { "type": "string", "format": "uri" },
+        "iamBaseUrl": { "type": "string", "format": "uri" },
+        "tenantId": { "type": "string", "pattern": "^[0-9]+$" },
+        "organizationId": { "type": "string", "pattern": "^[0-9]+$" },
+        "standaloneApiBaseUrl": { "type": "string", "minLength": 1 },
+        "publicHosts": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "format": "hostname" }
+        }
+      }
+    }
+  }
+}
