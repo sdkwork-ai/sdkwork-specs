@@ -126,7 +126,7 @@ iam_security_event
 iam_audit_event
 iam_application_template
 iam_application_template_package
-iam_tenant_application
+iam_application_installation
 ```
 
 Rules:

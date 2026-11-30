@@ -114,7 +114,7 @@ Rules:
 
 ### 4.2 Relying Party Registration
 
-Relying-party clients are registered through enabled `iam_tenant_application` records.
+Relying-party clients are registered through enabled `iam_application_installation` records.
 
 The OAuth client id identifies the installation credential, not the application. Access-token `app_id` binding and the application identity anchor follow `APPLICATION_IDENTITY_SPEC.md`.
 
@@ -215,7 +215,7 @@ Rules:
 - [ ] Tenant integrations, clients, secrets, surfaces, and claim mappings are configurable through backend-api only.
 - [ ] App-api OAuth login uses provider adapters and account-binding policy enforcement.
 - [ ] Open-api exposes discovery, authorize, token, userinfo, revoke, and introspect endpoints for SDKWork OAuth provider mode.
-- [ ] Relying-party registration uses `iam_tenant_application.runtimeConfig.oauth.relyingParty`.
+- [ ] Relying-party registration uses `iam_application_installation.runtimeConfig.oauth.relyingParty`.
 - [ ] Relying-party registration is validated on the write path (client id, redirect URIs, scopes, hashed secret) and applied by the application bootstrap when the auto-registration policy allows it.
 - [ ] Authorization completion after IAM login uses app-api dual-token protection.
 - [ ] Runtime metadata drives login method selection across PC, H5, Flutter, mini program, and native surfaces.
