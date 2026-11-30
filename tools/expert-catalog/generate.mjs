@@ -12,10 +12,11 @@
  *   BirdCoder checkout) reads the same divisions, experts and teams.
  *
  * The generator is the one-way bridge from the package's authored sources
- * (`src/client/roster.ts`, `src/names.ts`, `src/team-contract.ts` and
- * `src/team-content-en.ts`) plus its persona markdown assets into this
- * repository's catalog JSON, and copies the persona bodies under
- * `specs/expert-catalog/personas/` so this repository owns the data.
+ * (`src/client/roster.ts`, `src/names.ts`, `src/team-contract.ts`,
+ * `src/locales/team-descriptions.ts` and `src/team-content-en.ts`) plus its
+ * persona markdown assets into this repository's catalog JSON, and copies the
+ * persona bodies under `specs/expert-catalog/personas/` so this repository
+ * owns the data.
  *
  * Usage:
  *   node tools/expert-catalog/generate.mjs [--source <dsh-experts-package>]
@@ -136,7 +137,7 @@ function readDivisions(source) {
  */
 function readBuiltinTeams(source) {
   const text = readFileSync(join(source, 'src', 'team-contract.ts'), 'utf8')
-  const descriptions = evaluate(balanced(text, 'const TEAM_DESCRIPTIONS', '{', '}'), 'object')
+  const { descriptions, constraints } = readTeamCopy(source, text)
   const teams = balanced(text, 'export const BUILTIN_TEAMS: readonly ExpertTeam[] = ', '[', ']')
   const member = (expertSlug, duty, instructions) => ({ expertSlug, duty, instructions })
   const define = (id, name, goal, tags, members, deliveryRequirements, examples) => ({
@@ -147,7 +148,7 @@ function readBuiltinTeams(source) {
     tags,
     members,
     goal,
-    constraints: '仅进行分析评审；依据不足时明确说明，不擅自修改或发布。',
+    constraints,
     deliveryRequirements,
     examples,
     coordinatorMode: 'template',
@@ -156,6 +157,32 @@ function readBuiltinTeams(source) {
     coordinatorPrompt: '',
   })
   return evaluate(teams, 'array', { define, member, TEAM_DESCRIPTIONS: descriptions })
+}
+
+/**
+ * Read the built-in team display copy and the shared review constraint.
+ *
+ * The copy lives in a locale module (`src/locales/team-descriptions.ts`) so the
+ * team contract carries structure rather than translated prose. A package that
+ * still declares both in `team-contract.ts` is read from there, so the generator
+ * accepts either layout instead of pinning one file.
+ * @param source - package directory.
+ * @param contractText - the already-read `src/team-contract.ts` text.
+ * @returns the Chinese descriptions keyed by template id, and the constraint.
+ */
+function readTeamCopy(source, contractText) {
+  const localePath = join(source, 'src', 'locales', 'team-descriptions.ts')
+  const text = existsSync(localePath) ? readFileSync(localePath, 'utf8') : contractText
+  const descriptionNeedle = text.includes('export const TEAM_DESCRIPTIONS')
+    ? 'export const TEAM_DESCRIPTIONS'
+    : 'const TEAM_DESCRIPTIONS'
+  const descriptions = evaluate(balanced(text, descriptionNeedle, '{', '}'), 'object')
+  const constraintMatch = /const TEAM_CONSTRAINTS\s*=\s*'([^']*)'/u.exec(text)
+  const constraints = constraintMatch?.[1]
+  if (typeof constraints !== 'string' || constraints.trim() === '') {
+    throw new Error('generate: the built-in team constraint is missing')
+  }
+  return { descriptions, constraints }
 }
 
 /**
@@ -370,4 +397,3 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(
   console.log(`expert-catalog: wrote ${catalog.experts.length} experts, ${catalog.taxonomy.divisions.length} divisions, ${catalog.teams.length} teams, ${statSync(CATALOG_PATH).size} bytes`)
   console.log(`expert-catalog: personas under ${PERSONAS_DIR}`)
 }
-
