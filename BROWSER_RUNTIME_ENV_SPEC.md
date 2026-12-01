@@ -189,5 +189,12 @@ Both are covered by `sdkwork-sdk-commons` `tests/base-url-resolution.test.mjs`.
 - Applications: add the matrix assertions (document gate per mode per surface
   + plan assertions) to their topology regression test; run
   `tools/check-browser-runtime-env-standard.mjs --root <repo>` in `check`.
+- The same check verifies every authored `apps/**/runtime-env.<profile>[.example].json`
+  carrier against the repository's brand family (`OEM_DEPLOYMENT_SPEC.md` §2.1): a
+  single-origin API slot names the lifecycle's primary brand origin, a candidate list
+  covers exactly the declared family, every host resolves on a registered base domain
+  with that profile's lifecycle suffix, and a cloud profile outside development names
+  no loopback host. A standalone profile may use `/` and the operator's own loopback
+  ingress.
 - Framework: `tools/browser-runtime-env.test.mjs` owns the contract unit
   tests; `sdkwork-sdk-commons` owns the resolver tests.
