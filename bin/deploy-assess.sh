@@ -319,12 +319,31 @@ fi
 # Backup retention: the runbook keeps the latest 5 sets. More than that means a
 # previous incident set was never cleaned, and each one costs image + volume
 # space that the next upgrade needs.
+#
+# Only deployment-generated sets are counted. Retention governs exactly the
+# `<module>-<environment>-<utc-stamp>` names that `sdkwork_backup_prune` and
+# deploy-standard.sh are willing to delete; an out-of-band artifact (an incident
+# snapshot, say) lives in the same directory and is deliberately never swept.
+# Counting it would raise a WARN no operator can action, which is how a real
+# WARN gets trained away.
 if [[ "${target_ready}" -eq 1 ]]; then
   backups_root="/opt/deploy/$(basename "${module_root}")/backups"
-  backup_count="$(target_run "ls -1 ${backups_root} 2>/dev/null | wc -l" 2>/dev/null | tr -d ' \r' || true)"
-  backup_count="${backup_count:-0}"
+  backup_pattern="$(basename "${module_root}")-${environment}-[0-9]{8}T[0-9]{6}Z"
+  backup_count=0
+  backup_out_of_band=0
+  backup_listing="$(target_run "ls -1 ${backups_root} 2>/dev/null" 2>/dev/null | tr -d '\r' || true)"
+  while IFS= read -r backup_entry; do
+    [[ -n "${backup_entry}" ]] || continue
+    if [[ "${backup_entry}" =~ ^${backup_pattern}$ ]]; then
+      backup_count=$((backup_count + 1))
+    else
+      backup_out_of_band=$((backup_out_of_band + 1))
+    fi
+  done <<< "${backup_listing}"
   if [[ "${backup_count}" -gt "${DEFAULT_BACKUP_RETENTION}" ]]; then
-    record WARN T04 "backup retention exceeded" "${backup_count} sets under ${backups_root}; policy keeps ${DEFAULT_BACKUP_RETENTION}"
+    record WARN T04 "backup retention exceeded" "${backup_count} deploy sets under ${backups_root}; policy keeps ${DEFAULT_BACKUP_RETENTION}"
+  elif [[ "${backup_out_of_band}" -gt 0 ]]; then
+    record OK T04 "backup retention within policy" "${backup_count}/${DEFAULT_BACKUP_RETENTION} deploy sets (+${backup_out_of_band} out-of-band artifact(s), never swept)"
   else
     record OK T04 "backup retention within policy" "${backup_count}/${DEFAULT_BACKUP_RETENTION} sets"
   fi
