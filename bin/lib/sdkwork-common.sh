@@ -509,7 +509,9 @@ sdkwork_push_dir() {
     fi
     sdkwork_run mkdir -p "${dest}"
     if [[ "${SDKWORK_BIN_DRY_RUN}" != "1" ]]; then
-      cp -a "${src}/." "${dest}/"
+      # Do not preserve timestamps: overlayfs/sandbox mounts reject utimensat
+      # on staged bundle files, and the deployed bundle never depends on mtimes.
+      cp -R "${src}/." "${dest}/"
       chmod -R u+rwX,go+rX,go-w "${dest}"
     fi
     return 0
@@ -523,7 +525,7 @@ sdkwork_push_dir() {
     tar -C "${src}" ${excludes[@]+"${excludes[@]}"} -czf - . \
       | ssh -p "${SDKWORK_SSH_PORT}" -o BatchMode=yes -o StrictHostKeyChecking=accept-new \
           ${login[@]+"${login[@]}"} "${SDKWORK_SSH_HOST}" \
-          "tar --no-same-permissions -xzf - -C $(printf '%q' "${dest}") && chmod -R u+rwX,go+rX,go-w $(printf '%q' "${dest}")"
+          "tar --no-same-permissions -xzf - -C $(printf '%q' "${dest}") && { chmod -R u+rwX,go+rX,go-w $(printf '%q' "${dest}") 2>/dev/null || true; }"
   else
     sdkwork_log "dry-run: tar stream ${src} -> ${SDKWORK_SSH_HOST}:${dest}"
   fi
