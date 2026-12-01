@@ -236,12 +236,14 @@ function surfaceUsesPlatformGatewayHost(surfaceConfig) {
 
 /**
  * Align cloudPublicHosts to naming registry: multi-base hosts, environments, fix mis-assigned api.* surfaces.
+ * @param spec - `specs/topology.spec.json`
+ * @param options - `baseDomains` overrides the framework order (a repository's
+ *   `etc/brand-domains.json`, OEM_DEPLOYMENT_SPEC.md §2.1, puts its own brand first)
  */
-export function alignCloudPublicHosts(spec) {
+export function alignCloudPublicHosts(spec, { baseDomains = DEFAULT_PRODUCT_BASE_DOMAINS } = {}) {
   const appId = spec.appId ?? '';
   const applicationCode = spec.applicationCode ?? appId.replace(/^sdkwork-/u, '');
   const primaryRole = registeredRoleHost(appId, applicationCode);
-  const baseDomains = DEFAULT_PRODUCT_BASE_DOMAINS;
   spec.cloudPublicHosts ??= {};
 
   if (spec.surfaces?.['application.public-ingress'] && surfaceSupportsHttpWebserver(spec, 'application.public-ingress')) {

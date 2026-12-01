@@ -488,3 +488,27 @@ test('an invalid localized brand name is rejected', () => {
     rmSync(root, { force: true, recursive: true });
   }
 });
+
+test('an omitted brand.domainPattern expands to the canonical default instead of failing', () => {
+  const root = createRoot();
+  try {
+    const alphaPath = path.join(root, 'etc', 'oem', 'alpha', 'oem.json');
+    const alpha = JSON.parse(readFileSync(alphaPath, 'utf8'));
+    delete alpha.brand.domainPattern;
+    writeFileSync(alphaPath, JSON.stringify(alpha, null, 2), 'utf8');
+
+    // Set validation must not refuse a binding that relies on the documented
+    // `{slug}.{env}.{suffix}` default (`OEM_DEPLOYMENT_SPEC.md` §3).
+    const set = validateOemCatalogSet(root);
+    assert.ok(set.bindings.get('alpha'));
+
+    // The composition layer receives the manifest (it reads `environments` and
+    // `surfaces`), so the default pattern must also hold there.
+    const values = oemBindingEnvironmentValues(alpha, 'cloud.production', {
+      materialization: readMaterialization(root),
+    });
+    assert.equal(values[oemSurfaceDomainEnvName('app-pc')], 'app-pc.production.alpha.example.com');
+  } finally {
+    rmSync(root, { force: true, recursive: true });
+  }
+});

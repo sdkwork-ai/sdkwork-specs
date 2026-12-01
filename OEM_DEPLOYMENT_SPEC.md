@@ -1,6 +1,6 @@
 # OEM Deployment Binding Standard
 
-- Version: 1.1
+- Version: 1.2
 - Scope: OEM and white-label deployment bindings for one source tree — binding declaration,
   selection, environment composition, per-OEM deploy applications and public application access
   tokens, per-OEM registration/token servers and databases, domain formulas, staged onboarding,
@@ -86,6 +86,61 @@ Rules:
   An absolute path, a parent escape, or a missing file fails.
 - Every declared binding is loaded and validated as a set. A malformed sibling binding fails the
   catalog, because selection must not be the only thing that validates an OEM.
+
+## 2.1 Brand Domain Family (Normative)
+
+A repository serves one **brand domain family**: the registrable base domains its deployment answers
+on, ordered with its own brand first. The family is declared once and every derived surface follows
+it, so the shipped default endpoint is the application's own brand rather than whichever base the
+framework registry lists first.
+
+```text
+etc/brand-domains.json
+```
+
+```json
+{
+  "schemaVersion": 1,
+  "kind": "sdkwork.brand-domains",
+  "primary": "birdcoder.com",
+  "bases": ["birdcoder.com", "sdkwork.com", "dtupay.com", "..."],
+  "environments": { "development": { "primary": "sdkwork.com" } }
+}
+```
+
+Machine schema: `schemas/sdkwork.brand-domains.schema.v1.json`.
+
+Rules:
+
+- `primary` is the repository's own registrable base domain and `MUST` appear in `bases`. `bases`
+  lists every base domain the deployment serves, without duplicates.
+- Every base domain `MUST` be registered in the framework registry
+  (`APP_RUNTIME_TOPOLOGY_NAMING.md` §9.3 and `tools/webserver/host-registry.mjs`
+  `DEFAULT_PRODUCT_BASE_DOMAINS`). A brand-new registrable base is a framework change — the
+  nginx/certificate registry resolves it — not a repository-local edit. A repository `MUST NOT`
+  introduce a base domain by declaring it here.
+- `environments.<lifecycle>.primary`, when declared, overrides the primary for that lifecycle only;
+  the family membership does not change. This is how a deployment keeps a tier on another brand's
+  base while every other lifecycle leads with its own.
+- Derived surfaces `MUST` order the family primary-first, then declaration order:
+  `environments.<environment>.cloudApiBaseUrl` in the deployment index, `cloudPublicHosts`
+  `httpHosts` families in `specs/topology.spec.json`, and the runtime documents materialized from
+  them. An unauthorized carrier that repeats the family in another order is a defect.
+- The family is the **domain** authority; the selected OEM binding (§3, §5) remains the **server**
+  authority — per-lifecycle `apiBaseUrl`, `deployBaseUrl`, `iamBaseUrl`, tenant, and anchors. A
+  binding's `brand.primaryDomain` and every binding `apiBaseUrl` base `MUST` belong to the family.
+- The file is optional: a repository without it keeps the framework order unchanged. Adding it
+  `MUST NOT` change profile ids, file names, or the family membership patch.
+
+Verification:
+
+- `tools/align-brand-domains.mjs --root <repository> --write` rewrites the deployment index's
+  `cloudApiBaseUrl` family and the topology host families to the declared order; membership is
+  never changed.
+- `tools/check-brand-domains.mjs --root <repository>` (`check:brand-domains`) validates the
+  registry, reports every surface that is not aligned, refuses a topology host on an unregistered
+  base, and keeps every `etc/oem` binding inside the family. It exits 0 as skipped when the file is
+  absent.
 
 ## 3. Binding Schema
 
@@ -447,6 +502,10 @@ Rules:
     required surface or repository anchor;
   - a token whose `app_id` is not the selected OEM's anchor, or a resolved profile whose
     `SDKWORK_OEM`/digest does not match the selected binding.
+- When `etc/brand-domains.json` is declared (§2.1), the OEM gate additionally fails a default
+  binding whose `brand.primaryDomain` is not the family primary, a binding whose `brand.primaryDomain`
+  or lifecycle `apiBaseUrl` base is outside the family, and a malformed registry. A repository
+  without the file keeps the previous checks unchanged.
 - `--all` reports release readiness for every binding instead of only the selected one. Each row
   states whether the binding is release-enabled and whether a resolved profile has been materialized
   for it. `--require-materialized` additionally fails every release-enabled binding that has no

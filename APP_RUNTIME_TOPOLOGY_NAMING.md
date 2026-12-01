@@ -432,9 +432,11 @@ Rules:
 | `sdkwork.com`   | primary | SDKWork  | Default global TLD; wildcard `*.sdkwork.com` covers environment hosts |
 | `birdcoder.com` | partner | SDKWork  | Partner `.com` brand domain                                           |
 | `dtupay.com`    | partner | SDKWork  | Partner `.com` brand domain                                           |
+| `noaper.com`    | partner | SDKWork  | Partner `.com` brand domain                                           |
 | `sdkwork.cn`    | primary | SDKWork  | Default China TLD; wildcard `*.sdkwork.cn` covers environment hosts   |
 | `birdcoder.cn`  | partner | SDKWork  | Partner `.cn` brand domain                                            |
 | `dtupay.cn`     | partner | SDKWork  | Partner `.cn` brand domain                                            |
+| `noaper.cn`     | partner | SDKWork  | Partner `.cn` brand domain                                            |
 | `skubc.com`     | partner | SDKWork  | Partner `.com` brand domain                                           |
 | `skubc.cn`      | partner | SDKWork  | Partner `.cn` brand domain                                            |
 | `zowalk.com`    | partner | SDKWork  | Partner `.com` brand domain                                           |
@@ -449,6 +451,14 @@ Rules:
 * SDKWork-managed cloud products `MUST` register hosts on every base domain
   in this table in `cloudPublicHosts` unless a dated governance exception
   documents a narrower set.
+
+* This table and `tools/webserver/host-registry.mjs`
+  `DEFAULT_PRODUCT_BASE_DOMAINS` are one registry: a base domain exists only
+  when both list it, and a host on an unregistered base is refused.
+
+* A repository `MUST NOT` introduce a base domain here. It orders and selects
+  from this registry in `etc/brand-domains.json`, which puts its own brand
+  first for every derived surface (`OEM_DEPLOYMENT_SPEC.md` §2.1).
 
 * Every registered base domain follows the same environment suffix formula:
   `router-dev.birdcoder.com`, `router-test.dtupay.com`, `router.sdkwork.com`,
@@ -517,4 +527,3 @@ Retired crate naming:
 | 3.2     | Platform gateway crate standardized as `sdkwork-api-cloud-gateway`; retired listener crate                                                                                                                                 | <br />                                                                                                           |
 | 3.1     | Gateway crates must use scope plus `standalone` or `cloud` deployment qualifiers                                                                                                                                           | <br />                                                                                                           |
 | 3.0     | Promoted \`deploymentProfile = standalone                                                                                                                                                                                  | cloud\` as the application deployment architecture and retired hosting/self-hosted/cloud-hosted as topology axes |
-

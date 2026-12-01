@@ -781,7 +781,7 @@ export function validateOemCatalogSet(rootDir) {
   const clusterIds = new Map();
   for (const key of Object.keys(catalog.oems)) {
     const binding = loadOemBinding(rootDir, key, { catalog });
-    validateOemBinding(binding, { key, rootDir, materialization });
+    const validated = validateOemBinding(binding, { key, rootDir, materialization });
     bindings.set(key, binding);
     const allAnchors = [...new Set(
       [binding.repository?.deployApplicationId, ...Object.values(binding.surfaces ?? {}).map((s) => s.deployApplicationId)]
@@ -807,13 +807,16 @@ export function validateOemCatalogSet(rootDir) {
       origins.set(originKey, key);
     }
     for (const [surfaceId, surface] of Object.entries(binding.surfaces ?? {})) {
-      const pattern = trim(surface.primaryDomain) || binding.brand.domainPattern;
+      // The pattern default (`{slug}.{env}.{suffix}`) and the suffix fallback are
+      // resolved by the binding validator; reading the raw manifest here would
+      // refuse a binding that legitimately omits `brand.domainPattern`.
+      const pattern = trim(surface.primaryDomain) || validated.domainPattern;
       for (const environment of OEM_ENVIRONMENTS) {
         const domain = expandOemDomainPattern(pattern, {
           env: environment,
           slug: surfaceId,
           brand: binding.key,
-          suffix: binding.brand.domainSuffix || binding.brand.primaryDomain,
+          suffix: validated.domainSuffix,
         }).toLowerCase();
         assertHost(
           domain,
@@ -910,13 +913,21 @@ export function oemBindingEnvironmentValues(binding, profileId, {
       values.SDKWORK_DEPLOY_APPLICATION_UUID = trim(binding.repository.deployApplicationUuid);
     }
   }
-  const domainSuffix = trim(binding.brand.domainSuffix) || trim(binding.brand.primaryDomain);
+  // Accept both the validated binding (which carries the resolved default) and
+  // the raw manifest, so an omitted `domainPattern` still expands to the
+  // canonical `{slug}.{env}.{suffix}` instead of an empty installation domain.
+  const domainSuffix = trim(binding.domainSuffix)
+    || trim(binding.brand.domainSuffix)
+    || trim(binding.brand.primaryDomain);
   for (const [surfaceId, surface] of Object.entries(binding.surfaces ?? {})) {
     const id = surfaceApplicationTokenEnvName('SDKWORK_DEPLOY_APPLICATION_ID', surfaceId);
     const uuidKey = surfaceApplicationTokenEnvName('SDKWORK_DEPLOY_APPLICATION_UUID', surfaceId);
     if (id && trim(surface.deployApplicationId)) values[id] = trim(surface.deployApplicationId);
     if (uuidKey && surface.deployApplicationUuid) values[uuidKey] = trim(surface.deployApplicationUuid);
-    const pattern = trim(surface.primaryDomain) || binding.brand.domainPattern;
+    const pattern = trim(surface.primaryDomain)
+      || trim(binding.domainPattern)
+      || trim(binding.brand.domainPattern)
+      || '{slug}.{env}.{suffix}';
     values[oemSurfaceDomainEnvName(surfaceId)] = expandOemDomainPattern(pattern, {
       env: environment,
       slug: surfaceId,

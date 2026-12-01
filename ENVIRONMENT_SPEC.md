@@ -315,6 +315,7 @@ origin per environment instead of per-service hostnames:
 | `development` | `https://api-dev.<base-domain>` | `https://api-dev.sdkwork.com` |
 | `test` | `https://api-test.<base-domain>` | `https://api-test.sdkwork.com` |
 | `staging` | `https://api-staging.<base-domain>` | `https://api-staging.sdkwork.com` |
+| `demo` | `https://api-demo.<base-domain>` | `https://api-demo.sdkwork.com` |
 | `production` | `https://api.<base-domain>` | `https://api.sdkwork.com` |
 
 Rules:

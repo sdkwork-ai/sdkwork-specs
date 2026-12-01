@@ -311,6 +311,18 @@
       "note": "OEM_DEPLOYMENT_SPEC.md section 9: validates the etc/oem catalog set (unique anchors, lifecycle API origins, surface domains, database profile references, non-secret references, complete lifecycles) and proves the resolved profile matrix records the selected binding key and digest. A repository without etc/oem/ exits 0 as skipped, so the gate is safe across the workspace."
     },
     {
+      "id": "check:brand-domains",
+      "tool": "check-brand-domains.mjs",
+      "scope": "repo",
+      "argv": [
+        "--root",
+        "{repo}"
+      ],
+      "tier": "contract",
+      "baseline": 0,
+      "note": "OEM_DEPLOYMENT_SPEC.md section 2.1: validates etc/brand-domains.json (ordered registrable base domains, own brand first), proves the deployment index's cloudApiBaseUrl family and the topology cloudPublicHosts families follow that order, refuses a topology host on an unregistered base, and keeps every etc/oem binding inside the declared family. A repository without etc/brand-domains.json exits 0 as skipped, so the gate is safe across the workspace."
+    },
+    {
       "id": "check:asset-standard",
       "tool": "check-asset-standard.mjs",
       "scope": "workspace",

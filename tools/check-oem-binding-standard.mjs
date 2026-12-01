@@ -26,6 +26,8 @@ import {
   resolveSelectedOem,
   validateOemCatalogSet,
 } from './oem-binding.mjs';
+import { BRAND_DOMAINS_RELATIVE_PATH, loadBrandDomains, validateBrandDomains } from './brand-domains.mjs';
+import { baseDomainFromHost } from './webserver/host-registry.mjs';
 import { surfaceApplicationTokenEnvName } from './app-access-token.mjs';
 import {
   PUBLIC_APP_ACCESS_TOKEN_KEY,
@@ -92,6 +94,63 @@ function allBindingAnchors(bindings) {
     }
   }
   return map;
+}
+
+/**
+ * Every declared binding stays inside the repository's brand domain family
+ * (OEM_DEPLOYMENT_SPEC.md §2.1): the family lists the registrable bases this
+ * repository serves, so a binding that names another base is not deployable.
+ */
+function brandDomainFailures(root, catalog, bindings, failures) {
+  const registry = loadBrandDomains(root);
+  if (!registry) return;
+  let normalized;
+  try {
+    normalized = validateBrandDomains(registry);
+  } catch (error) {
+    failures.push({
+      scope: 'brand-domains',
+      file: BRAND_DOMAINS_RELATIVE_PATH,
+      reason: error instanceof Error ? error.message : String(error),
+    });
+    return;
+  }
+  const bases = new Set(normalized.bases);
+  for (const [key, binding] of bindings) {
+    const primaryDomain = String(binding?.brand?.primaryDomain ?? '').trim();
+    if (primaryDomain && !bases.has(primaryDomain)) {
+      failures.push({
+        scope: 'brand-domains',
+        binding: key,
+        reason: `brand.primaryDomain ${primaryDomain} is outside ${BRAND_DOMAINS_RELATIVE_PATH}`,
+      });
+    }
+    if (key === catalog.default && primaryDomain && primaryDomain !== normalized.primary) {
+      failures.push({
+        scope: 'brand-domains',
+        binding: key,
+        reason: `the default binding declares ${primaryDomain}, but ${BRAND_DOMAINS_RELATIVE_PATH} `
+          + `declares ${normalized.primary}`,
+      });
+    }
+    for (const [environment, entry] of Object.entries(binding?.environments ?? {})) {
+      const origin = String(entry?.apiBaseUrl ?? '').trim();
+      if (!origin) continue;
+      let base = null;
+      try {
+        base = baseDomainFromHost(new URL(origin).hostname);
+      } catch {
+        base = null;
+      }
+      if (!base || !bases.has(base)) {
+        failures.push({
+          scope: 'brand-domains',
+          binding: key,
+          reason: `environments.${environment}.apiBaseUrl ${origin} is outside ${BRAND_DOMAINS_RELATIVE_PATH}`,
+        });
+      }
+    }
+  }
 }
 
 function surfaceProfilePath(rootDir, surface, profileId) {
@@ -221,6 +280,7 @@ export function checkOemBindingStandard({
   }
   const selectedAnchors = bindingAnchorSet(selected.binding);
   const foreignAnchors = allBindingAnchors(set.bindings);
+  brandDomainFailures(root, catalog, set.bindings, failures);
 
   const deploymentPath = path.join(root, 'etc', 'sdkwork.deployment.config.json');
   if (!existsSync(deploymentPath)) {

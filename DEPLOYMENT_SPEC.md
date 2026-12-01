@@ -240,6 +240,7 @@ Standard environments:
 development
 test
 staging
+demo
 production
 ```
 
