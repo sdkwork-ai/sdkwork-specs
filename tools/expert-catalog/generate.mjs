@@ -38,6 +38,23 @@ const OUTPUT_DIR = join(ROOT, 'specs', 'expert-catalog')
 const CATALOG_PATH = join(OUTPUT_DIR, 'expert-catalog.v1.json')
 const PERSONAS_DIR = join(OUTPUT_DIR, 'personas')
 
+/**
+ * SDKWork-authored teams that extend the upstream roster's builtin teams.
+ *
+ * The package source stays authoritative for experts, divisions and the teams
+ * The Agency ships; this file adds the SDKWwork role playbooks (architecture
+ * review, incident response, enterprise deals, ...) that the catalog serves to
+ * every consumer. It is authored here, never generated from the package, so an
+ * upstream sync can never silently drop it.
+ */
+const EXTENSION_TEAMS_PATH = join(OUTPUT_DIR, 'teams', 'extension.v1.json')
+
+/** Team id alphabet shared by the catalog, the database constraint and the API. */
+const TEAM_ID_PATTERN = /^team-[a-z][a-z0-9-]{0,63}$/u
+
+/** Coordinator templates the catalog accepts for a template coordinator. */
+const COORDINATOR_TEMPLATES = ['general', 'product', 'technical', 'content', 'data', 'research']
+
 /** Locales whose persona bodies the catalog carries. */
 const PERSONA_LOCALES = [
   { locale: 'zh-CN', directory: 'agency-agents-zh' },
@@ -240,6 +257,126 @@ function hasCjk(value) {
 }
 
 /**
+ * Read and validate the SDKWork-authored team extension.
+ *
+ * The file is optional: a checkout without it still produces the upstream
+ * catalog. Every rule the generated teams satisfy is enforced here as well, so
+ * a hand-authored team cannot reach a consumer with a broken id, an unknown
+ * member, a missing locale or an unbounded field.
+ * @returns the authored teams, in file order.
+ */
+export function readExtensionTeams(path = EXTENSION_TEAMS_PATH) {
+  if (!existsSync(path)) return []
+  const parsed = JSON.parse(readFileSync(path, 'utf8'))
+  if (!Array.isArray(parsed)) throw new Error('generate: extension teams must be an array')
+
+  const bounded = (value, max, label) => {
+    if (typeof value !== 'string' || value.trim() === '') {
+      throw new Error(`generate: ${label} must be a non-empty string`)
+    }
+    if (value.length > max) throw new Error(`generate: ${label} exceeds ${max} characters`)
+  }
+  const listOf = (value, label) => {
+    if (!Array.isArray(value) || value.length === 0) {
+      throw new Error(`generate: ${label} must be a non-empty array`)
+    }
+    if (value.some((entry) => typeof entry !== 'string' || entry.trim() === '')) {
+      throw new Error(`generate: ${label} must contain non-empty strings`)
+    }
+  }
+
+  const ids = new Set()
+  return parsed.map((team) => {
+    if (!TEAM_ID_PATTERN.test(String(team.id))) {
+      throw new Error(`generate: extension team id is invalid: ${team.id}`)
+    }
+    if (ids.has(team.id)) throw new Error(`generate: duplicate extension team id: ${team.id}`)
+    ids.add(team.id)
+    bounded(team.name, 255, `${team.id}.name`)
+    bounded(team.nameEn, 255, `${team.id}.nameEn`)
+    bounded(team.description, 1000, `${team.id}.description`)
+    bounded(team.descriptionEn, 1000, `${team.id}.descriptionEn`)
+    bounded(team.goal, 4000, `${team.id}.goal`)
+    bounded(team.goalEn, 4000, `${team.id}.goalEn`)
+    bounded(team.constraints, 2000, `${team.id}.constraints`)
+    bounded(team.deliveryRequirements, 1000, `${team.id}.deliveryRequirements`)
+    bounded(team.deliveryRequirementsEn, 1000, `${team.id}.deliveryRequirementsEn`)
+    listOf(team.tags, `${team.id}.tags`)
+    listOf(team.tagsEn, `${team.id}.tagsEn`)
+    listOf(team.examples, `${team.id}.examples`)
+    listOf(team.examplesEn, `${team.id}.examplesEn`)
+    if (team.tags.length !== team.tagsEn.length) throw new Error(`generate: ${team.id} tagsEn mismatch`)
+    if (team.examples.length !== team.examplesEn.length) {
+      throw new Error(`generate: ${team.id} examplesEn mismatch`)
+    }
+    const coordinator = team.coordinator ?? {}
+    if (coordinator.mode !== 'template' && coordinator.mode !== 'custom') {
+      throw new Error(`generate: ${team.id} coordinator mode must be template or custom`)
+    }
+    if (!COORDINATOR_TEMPLATES.includes(coordinator.templateId)) {
+      throw new Error(`generate: ${team.id} coordinator templateId is invalid`)
+    }
+    if (coordinator.mode === 'custom') bounded(coordinator.prompt, 12000, `${team.id}.coordinator.prompt`)
+    if (!Array.isArray(team.members) || team.members.length < 2 || team.members.length > 8) {
+      throw new Error(`generate: ${team.id} must carry 2-8 members`)
+    }
+    const memberSlugs = new Set()
+    for (const member of team.members) {
+      if (typeof member.expertSlug !== 'string' || member.expertSlug.trim() === '') {
+        throw new Error(`generate: ${team.id} member without expertSlug`)
+      }
+      if (memberSlugs.has(member.expertSlug)) {
+        throw new Error(`generate: ${team.id} repeats member ${member.expertSlug}`)
+      }
+      memberSlugs.add(member.expertSlug)
+      bounded(member.duty, 255, `${team.id}.${member.expertSlug}.duty`)
+      bounded(member.dutyEn, 255, `${team.id}.${member.expertSlug}.dutyEn`)
+      bounded(member.instructions, 8000, `${team.id}.${member.expertSlug}.instructions`)
+      bounded(member.instructionsEn, 8000, `${team.id}.${member.expertSlug}.instructionsEn`)
+    }
+    return {
+      ...(typeof team.divisionCode === 'string' && team.divisionCode !== ''
+        ? { divisionCode: team.divisionCode }
+        : {}),
+      id: team.id,
+      name: team.name,
+      nameEn: team.nameEn,
+      description: team.description,
+      descriptionEn: team.descriptionEn,
+      tags: team.tags,
+      tagsEn: team.tagsEn,
+      goal: team.goal,
+      goalEn: team.goalEn,
+      constraints: team.constraints,
+      deliveryRequirements: team.deliveryRequirements,
+      deliveryRequirementsEn: team.deliveryRequirementsEn,
+      examples: team.examples,
+      examplesEn: team.examplesEn,
+      coordinator: {
+        mode: coordinator.mode,
+        templateId: coordinator.templateId,
+        templateVersion: Number.isInteger(coordinator.templateVersion) ? coordinator.templateVersion : 1,
+        ...(coordinator.mode === 'custom'
+          ? {
+              prompt: coordinator.prompt,
+              ...(typeof coordinator.promptEn === 'string' && coordinator.promptEn !== ''
+                ? { promptEn: coordinator.promptEn }
+                : {}),
+            }
+          : {}),
+      },
+      members: team.members.map((member) => ({
+        expertSlug: member.expertSlug,
+        duty: member.duty,
+        dutyEn: member.dutyEn,
+        instructions: member.instructions,
+        instructionsEn: member.instructionsEn,
+      })),
+    }
+  })
+}
+
+/**
  * Build the catalog object from the package sources.
  * @param source - package directory.
  * @returns the catalog, ready to serialize.
@@ -329,6 +466,16 @@ export function buildCatalog(source) {
       })),
     }
   })
+
+  // SDKWork-authored teams extend the builtin roster rather than replacing it:
+  // the package stays authoritative for The Agency's teams, and the extension
+  // file adds the role playbooks the product needs on top.
+  const extensionTeams = readExtensionTeams()
+  const duplicateTeamId = extensionTeams.find(team => catalogTeams.some(builtin => builtin.id === team.id))
+  if (duplicateTeamId !== undefined) {
+    throw new Error(`generate: extension team ${duplicateTeamId.id} collides with a builtin team`)
+  }
+  catalogTeams.push(...extensionTeams)
 
   const knownExperts = new Set(experts.map(expert => expert.slug))
   for (const team of catalogTeams) {

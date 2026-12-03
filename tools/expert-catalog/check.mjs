@@ -121,9 +121,14 @@ export function structuralViolations(catalog) {
   }
   const teamIds = new Set()
   for (const team of teams) {
-    if (!/^team-[a-z]+$/u.test(String(team.id))) found.push(`team id is invalid: ${team.id}`)
+    // Team ids are business keys shared with the database constraint and the
+    // management API, so the checker enforces the same alphabet they do.
+    if (!/^team-[a-z][a-z0-9-]{0,63}$/u.test(String(team.id))) found.push(`team id is invalid: ${team.id}`)
     if (teamIds.has(team.id)) found.push(`duplicate team id: ${team.id}`)
     teamIds.add(team.id)
+    if (team.divisionCode !== undefined && !divisionCodes.has(team.divisionCode)) {
+      found.push(`team ${team.id} has unknown division ${team.divisionCode}`)
+    }
     for (const field of ['name', 'nameEn', 'description', 'descriptionEn', 'goal', 'goalEn', 'constraints', 'deliveryRequirements', 'deliveryRequirementsEn']) {
       if (typeof team[field] !== 'string' || team[field].trim() === '') {
         found.push(`team ${team.id} has no ${field}`)
@@ -148,9 +153,21 @@ export function structuralViolations(catalog) {
         }
       }
     }
-    if (!team.coordinator || team.coordinator.mode !== 'template' || team.coordinator.templateId === undefined) {
-      found.push(`team ${team.id} has no template coordinator`)
+    const coordinator = team.coordinator
+    if (!coordinator || (coordinator.mode !== 'template' && coordinator.mode !== 'custom')) {
+      found.push(`team ${team.id} has no valid coordinator`)
+    } else if (!['general', 'product', 'technical', 'content', 'data', 'research'].includes(coordinator.templateId)) {
+      found.push(`team ${team.id} coordinator templateId is invalid`)
+    } else if (coordinator.mode === 'custom' && (typeof coordinator.prompt !== 'string' || coordinator.prompt.trim() === '')) {
+      found.push(`team ${team.id} custom coordinator has no prompt`)
     }
+  }
+
+  // Every division must offer at least one team: the admin console and the app
+  // market both filter teams by division, and an empty division reads as a bug.
+  const coveredDivisions = new Set(teams.map(team => team.divisionCode).filter(Boolean))
+  for (const code of divisionCodes) {
+    if (!coveredDivisions.has(code)) found.push(`no team covers division ${code}`)
   }
 
   return found

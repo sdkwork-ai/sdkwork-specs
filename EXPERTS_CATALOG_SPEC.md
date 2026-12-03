@@ -24,6 +24,7 @@ A consumer MUST NOT author expert data of its own. A consumer that needs a new e
 ```text
 specs/expert-catalog/
   expert-catalog.v1.json     # divisions, experts, teams
+  teams/extension.v1.json    # SDKWork-authored teams added on top of the package's builtin set
   personas/
     zh-CN/<division>/<slug>.md
     en-US/<division>/<slug>.md
@@ -41,9 +42,9 @@ The catalog object:
 | `taxonomy.divisions[]` | array | `code` (lowercase kebab), `name` (Chinese), `nameEn`; `code` is unique and stable. |
 | `experts[]` | array | `slug`, `divisionCode`, `name`, `nameEn`, `emoji`, `description`, `descriptionEn`, `personas`. `slug` is unique and stable; `divisionCode` must name a division. |
 | `experts[].personas` | object | Locale id to asset-relative persona path. Every expert carries one persona per supported catalog locale. |
-| `teams[]` | array | `id` (`team-<template>`), `name`, `nameEn`, `description`, `descriptionEn`, `tags`, `tagsEn`, `goal`, `goalEn`, `constraints`, `deliveryRequirements`, `deliveryRequirementsEn`, `examples`, `examplesEn`, `coordinator`, `members[]`. |
+| `teams[]` | array | `id` (`^team-[a-z][a-z0-9-]{0,63}$`), `divisionCode` (optional; when present it must name a division, and every division must be covered by at least one team), `name`, `nameEn`, `description`, `descriptionEn`, `tags`, `tagsEn`, `goal`, `goalEn`, `constraints`, `deliveryRequirements`, `deliveryRequirementsEn`, `examples`, `examplesEn`, `coordinator`, `members[]`. |
 | `teams[].members[]` | array | `expertSlug`, `duty`, `dutyEn`, `instructions`, `instructionsEn`; 2–8 distinct experts, each named in `experts[]`. |
-| `teams[].coordinator` | object | `mode` (`template`), `templateId`, `templateVersion`. |
+| `teams[].coordinator` | object | `mode` (`template` or `custom`), `templateId`, `templateVersion`; a `custom` coordinator also carries its own `prompt` (Chinese, persisted) and optionally `promptEn`. |
 
 Rules:
 
@@ -52,6 +53,7 @@ Rules:
 3. **Persona bodies are markdown with YAML frontmatter** (`name`, `description`, `emoji`). The frontmatter must agree with the catalog row; the body is the expert's system persona and is not truncated by the catalog.
 4. **No consumer-local expert data.** A hard-coded expert list, a per-deployment roster file or a hand-written seed row outside this repository's catalog is a defect.
 5. **Change the data here first.** A new expert requires a catalog row, both persona bodies and, when it joins a team, a team member row; then regenerate and re-validate.
+6. **Teams are authored in two tiers.** The upstream package owns The Agency's builtin teams; `specs/expert-catalog/teams/extension.v1.json` owns the SDKWork role playbooks (architecture review, incident response, enterprise deals, ...). `generate.mjs` merges the extension after the builtin set and rejects a colliding id, an unknown member, a missing locale or an out-of-bounds field. Every division must be covered by at least one team, so no admin or market filter renders an empty division.
 
 ## 3. Database mapping in `sdkwork-agents`
 
@@ -63,7 +65,7 @@ An expert is an ordinary managed agent, so it lands in `ai_agent`; the catalog a
 | `experts[]` | `ai_agent` | `agent_id = agent.expert.<slug>`, `code = expert-<slug>`, `agent_kind = conversation`, `category_code = expert-<divisionCode>`, `implementation_type = sdkwork-native`, `implementation_kind = NULL`, `visibility = 3`, `status = 1`, `tags_json = [expert, conversation, <division>, official, commercial]`; `manifest_json` carries `domain = experts` and `expert = {slug, division_code, emoji, roster_version, persona_locales}`. |
 | `experts[].personas` | `ai_expert_persona` | One row per `(expert_agent_id, locale)` with the markdown body (frontmatter stripped) and its SHA-256 in `content_sha256`. Persona text never lands in `ai_agent.manifest_json` or `default_code_task_intent_json`. |
 | `experts[]` | `ai_agent_version` | One version row per expert: `version_id = version.expert-<slug>.1`, `version_number = 1`, the same manifest, no composition slots. |
-| `teams[]` | `ai_expert_team` | `team_id = team-<template>`, both display locales on the row (`name`/`name_en`, `description`/`description_en`, `goal`/`goal_en`, `delivery_requirements`/`_en`, `tags_json`/`tags_en_json`, `examples_json`/`examples_en_json`), `constraints_text`, `coordinator_mode = template`, `coordinator_template_id`, `coordinator_template_version`, `sort_order = 10 × (catalog order + 1)`. |
+| `teams[]` | `ai_expert_team` | `team_id`, both display locales on the row (`name`/`name_en`, `description`/`description_en`, `goal`/`goal_en`, `delivery_requirements`/`_en`, `tags_json`/`tags_en_json`, `examples_json`/`examples_en_json`), `constraints_text`, `coordinator_mode` (`template` or `custom`), `coordinator_template_id`, `coordinator_template_version`, `coordinator_prompt` (Chinese prompt for a custom coordinator, empty otherwise), `sort_order = 10 × (catalog order + 1)`. |
 | `teams[].members[]` | `ai_expert_team_member` | `team_id`, `expert_agent_id = agent.expert.<slug>`, `position` (catalog order), localized `duty`/`duty_en` and `instructions`/`instructions_en`. The member references the agent by its stable id rather than a cross-table foreign key. |
 
 Seeding rules:
@@ -117,7 +119,7 @@ The checkers run in CI and in any release that carries the catalog. A catalog th
 
 ## 6. Verification
 
-- `tools/expert-catalog/check.mjs` validates the committed catalog: 22 divisions, unique stable slugs, both locales, persona files present, team membership and bounded field lengths.
+- `tools/expert-catalog/check.mjs` validates the committed catalog: 22 divisions, unique stable slugs, both locales, persona files present, team membership, one team per division and bounded field lengths.
 - When the authoring package is checked out, the same run compares the committed catalog with a fresh build and reports every added, removed or changed expert, team and division.
 - `sdkwork-agents` verifies the seed pipeline statically (`scripts/verify-expert-catalog.mjs`, `tests/contract/expert-catalog.contract.test.mjs`), the database contract (`pnpm db:validate`, `pnpm db:materialize:contract`), and the seeded rows (`database/verification/expert_catalog_checks.sql`).
 
