@@ -323,12 +323,20 @@ sdkwork_entry_docker_deploy() {
       # 1. sync the bundle (including env/) to the canonical target path;
       #    skip the multi-GB image archive when the target already runs this
       #    version (the bundle deploy.sh then finds the image already loaded)
+      #    The skip must ask about the tag being deployed, not the app
+      #    manifest default: with a newer packaged bundle (say 0.1.177) and a
+      #    target still on the previous default (0.1.176), asking about the
+      #    default says "already present", the archive is never transferred,
+      #    deploy.sh then reports the stale image from the target's own bundle
+      #    and compose tries to pull the requested tag — so on a target whose
+      #    registry name does not verify, the requested tag can never arrive.
       local -a push_excludes=()
-      local default_ref
-      default_ref="$(sdkwork_image_ref "${SDKWORK_IMAGE_NAME}" "${SDKWORK_IMAGE_TAG_DEFAULT}" 2>/dev/null || true)"
-      if [[ -n "${default_ref}" ]] && sdkwork_remote_image_exists "${SDKWORK_BIN_HOST}" "${default_ref}"; then
+      local target_tag target_ref
+      target_tag="${SDKWORK_BIN_IMAGE_TAG:-${SDKWORK_IMAGE_TAG_DEFAULT}}"
+      target_ref="$(sdkwork_image_ref "${SDKWORK_IMAGE_NAME}" "${target_tag}" 2>/dev/null || true)"
+      if [[ -n "${target_ref}" ]] && sdkwork_remote_image_exists "${SDKWORK_BIN_HOST}" "${target_ref}"; then
         push_excludes+=("./image.tar.gz")
-        sdkwork_log "target already has ${default_ref}; excluding image.tar.gz from the bundle push"
+        sdkwork_log "target already has ${target_ref}; excluding image.tar.gz from the bundle push"
       fi
       sdkwork_push_dir "${SDKWORK_BIN_HOST}" "${bundle}" "${remote_dir}" \
         ${push_excludes[@]+"${push_excludes[@]}"}
