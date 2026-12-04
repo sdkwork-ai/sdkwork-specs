@@ -42,6 +42,29 @@ Rules:
   API authorities owned by that repository/application. APIs owned by dependency repos, Rust crate
   dependencies, reusable appbase modules, provider repos, or other applications are declared as
   `sdkDependencies` and consumed as dependency SDKs, not copied into the consuming SDK authority.
+- A host-only repository `MUST NOT` carry an `sdks/` workspace and `MUST NOT` publish any SDK family.
+  A host is a process that composes and serves the APIs other applications own — the platform cloud
+  gateway, a standalone assembly host, and any module gateway that only mounts dependency surfaces.
+  It owns no business API authority of its own, so there is no authority from which a legitimate
+  family could be generated. `sdkwork-api-cloud-gateway` and every `sdkwork-api-*-standalone-gateway`
+  are hosts in this sense.
+  - Dependency-surface routes a host mounts stay declared in `specs/component.spec.json`
+    `apiSurfaces` with `ownership: dependency`; the consumer repositories keep their own families.
+  - A repository whose `specs/component.spec.json` declares every `apiSurface` with
+    `ownership: dependency` `MUST NOT` add `sdks/<family>/` directories or generator control-plane
+    output: it has no authority to generate from.
+- An administrative console `MUST` reach backend operations through the `backend-admin` SDK family
+  owned by the application that owns those operations. This is the correct path for an admin
+  feature — including a platform-level one such as the CORS policy panel — and it is never served by
+  generating an SDK from the host that happens to implement the endpoint.
+  - When an admin surface needs an operation the serving application does not own, the fix is to move
+    or expose that operation under an authority some application does own, then regenerate that
+    application's family. Generating `sdkwork-api-cloud-gateway-*-sdk`, or any host-named family, to
+    satisfy an admin consumer `MUST NOT` be done.
+  - A host `MUST NOT` publish `apis/<surface>-api/<domain>/` authorities for endpoints it serves as
+    the platform edge; those stay operator-only surfaces managed through configuration, the
+    operations entrypoints in `bin/`, and `OPERATIONS_SPEC.md` runbooks, or move to the application
+    that owns the underlying data.
 - Any SDK family directory containing `openapi/*.sdkgen.json`, `openapi/*.sdkgen.yaml`, or
   `openapi/*.sdkgen.yml` `MUST` declare `sdk-manifest.json` in the same family root. A
   generated SDK family without family manifest metadata is not a valid SDKWork family and must fail global
