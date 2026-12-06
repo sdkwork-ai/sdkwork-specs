@@ -61,18 +61,20 @@ An expert is an ordinary managed agent, so it lands in `ai_agent`; the catalog a
 
 | Catalog | Table | Mapping |
 | --- | --- | --- |
-| `taxonomy.divisions[]` | `ai_agent_category` | `category_code = expert-<division.code>` (the `expert-` prefix keeps the expert taxonomy distinct from the managed-agent taxonomy), `name`/`nameEn` per locale seed, `sort_order = 10 × (catalog order + 1)`, `parent_id = NULL`, `status = 1`. |
-| `experts[]` | `ai_agent` | `agent_id = agent.expert.<slug>`, `code = expert-<slug>`, `agent_kind = conversation`, `category_code = expert-<divisionCode>`, `implementation_type = sdkwork-native`, `implementation_kind = NULL`, `visibility = 3`, `status = 1`, `tags_json = [expert, conversation, <division>, official, commercial]`; `manifest_json` carries `domain = experts` and `expert = {slug, division_code, emoji, roster_version, persona_locales}`. |
+| `taxonomy.divisions[]` | `ai_agent_category` | `category_code = expert-<division.code>` (the `expert-` prefix keeps the expert taxonomy distinct from the managed-agent taxonomy), `name` = the default-locale (`zh-CN`) display, `sort_order = 10 × (catalog order + 1)`, `parent_id = NULL`, `status = 1`. |
+| `taxonomy.divisions[]` | `ai_agent_category_translation` | One row per `(category_code, locale, field_name)` for `name` and, when present, `description`; the row is the locale-specific display and never a machine field. |
+| `experts[]` | `ai_agent` | `agent_id = agent.expert.<slug>`, `code = expert-<slug>`, `agent_kind = conversation`, `category_code = expert-<divisionCode>`, `implementation_type = sdkwork-native`, `implementation_kind = NULL`, `visibility = 3`, `status = 1`, `tags_json = [expert, conversation, <division>, official, commercial]`; `display_name`/`description` carry the default-locale (`zh-CN`) display; `manifest_json` carries `domain = experts` and `expert = {slug, division_code, emoji, roster_version, persona_locales}`. |
+| `experts[]` | `ai_expert_translation` | One row per `(expert_agent_id, locale, field_name)` for `name` and `description`; the read model serves the locale-specific display without rewriting `ai_agent`. |
 | `experts[].personas` | `ai_expert_persona` | One row per `(expert_agent_id, locale)` with the markdown body (frontmatter stripped) and its SHA-256 in `content_sha256`. Persona text never lands in `ai_agent.manifest_json` or `default_code_task_intent_json`. |
 | `experts[]` | `ai_agent_version` | One version row per expert: `version_id = version.expert-<slug>.1`, `version_number = 1`, the same manifest, no composition slots. |
-| `teams[]` | `ai_expert_team` | `team_id`, both display locales on the row (`name`/`name_en`, `description`/`description_en`, `goal`/`goal_en`, `delivery_requirements`/`_en`, `tags_json`/`tags_en_json`, `examples_json`/`examples_en_json`), `constraints_text`, `coordinator_mode` (`template` or `custom`), `coordinator_template_id`, `coordinator_template_version`, `coordinator_prompt` (Chinese prompt for a custom coordinator, empty otherwise), `sort_order = 10 × (catalog order + 1)`. |
+| `teams[]` | `ai_expert_team` | `team_id`, `category_code = expert-<divisionCode>` (a composite foreign key to `ai_agent_category`, so a team's division is a persisted association rather than a computed property of its members; every catalog team names a division), both display locales on the row (`name`/`name_en`, `description`/`description_en`, `goal`/`goal_en`, `delivery_requirements`/`_en`, `tags_json`/`tags_en_json`, `examples_json`/`examples_en_json`), `constraints_text`, `coordinator_mode` (`template` or `custom`), `coordinator_template_id`, `coordinator_template_version`, `coordinator_prompt` (Chinese prompt for a custom coordinator, empty otherwise), `sort_order = 10 × (catalog order + 1)`. |
 | `teams[].members[]` | `ai_expert_team_member` | `team_id`, `expert_agent_id = agent.expert.<slug>`, `position` (catalog order), localized `duty`/`duty_en` and `instructions`/`instructions_en`. The member references the agent by its stable id rather than a cross-table foreign key. |
 
 Seeding rules:
 
 1. **Deterministic identity.** Seed row ids and UUIDs derive from the stable catalog keys (`sdkwork-agents/scripts/generate-expert-seeds.mjs`), never from iteration order or wall-clock time.
 2. **One seed source.** `sdkwork-agents` renders its expert seeds from this repository's `expert-catalog.v1.json`; the generated SQL is committed and the drift gate (`pnpm check:expert-catalog`) fails when it no longer matches. Hand-edited seed SQL is a defect.
-3. **Locale seeds carry display and personas.** `locales/zh-CN/002_expert_catalog.sql` and `locales/en-US/002_expert_catalog.sql` update category/agent display and insert the `ai_expert_persona` rows; `common/003_expert_catalog.sql` carries the neutral categories, agents, versions, teams and members.
+3. **Base seeds carry the default locale; locale seeds carry translations.** `common/003_expert_catalog.sql` carries the categories, expert agents and versions, teams and members, with `ai_agent_category.name` and `ai_agent.display_name`/`description` holding the default-locale (`zh-CN`) display. `locales/<locale>/002_expert_catalog.sql` writes the `ai_agent_category_translation` and `ai_expert_translation` rows for that locale and inserts the `ai_expert_persona` rows. A locale seed MUST NOT rewrite the shared `ai_agent`/`ai_agent_category` display columns, so applying locales in any order converges on the same bilingual catalog.
 4. **Idempotent by stable key.** Every insert upserts on its natural key (`category_code`, `agent_id`, `(agent_id, version_id)`, `team_id`, `(team_id, expert_agent_id)`, `(expert_agent_id, locale)`).
 5. **Read APIs serve the catalog; they do not own it.** The App API lists divisions, experts and teams; writes go through the management surface, never through a seed.
 6. **Custom experts stay user data.** A user-created expert is an ordinary managed agent owned by its user; it is not written into the catalog tables and does not change this repository.
@@ -80,14 +82,14 @@ Seeding rules:
 
 ## 4. Read API contract (`sdkwork-agents` App API)
 
-The catalog is served under `/app/v3/api/ai/` in the standard API envelope (`ResourceData` / `PageData`). Locale resolves from `Accept-Language` (falling back to `zh-CN`); active catalog locales are `zh-CN` and `en-US`.
+The catalog is served under `/app/v3/api/ai/` in the standard API envelope (`ResourceData` / `PageData`). Division and expert summaries carry both display locales on the row, so a client renders either language without a second request; team and persona long-form text resolves from the catalog's documented `locale` selector (falling back to `zh-CN`). Active catalog locales are `zh-CN` and `en-US`.
 
 | Method and path | Purpose |
 | --- | --- |
-| `GET /app/v3/api/ai/expert_divisions` | The 22 divisions ordered by `sort_order`, each with `code`, `name`, `nameEn`, `expertCount`. |
-| `GET /app/v3/api/ai/experts?division=&q=&page=&pageSize=` | Paged expert summaries: `slug`, `agentId`, `name`, `nameEn`, `description`, `descriptionEn`, `emoji`, `divisionCode`, `tags`. `q` matches localized names and descriptions. |
+| `GET /app/v3/api/ai/expert_divisions` | The 22 divisions ordered by `sort_order`, each with `code` (the bare division code), `name` (Chinese), `nameEn`, `expertCount`. |
+| `GET /app/v3/api/ai/experts?division=&q=&page=&pageSize=` | Paged expert summaries: `slug`, `agentId`, `name`, `nameEn`, `description`, `descriptionEn`, `emoji`, `divisionCode`, `tags`. `division` accepts `expert-<division>` or the bare division code; `q` matches both display locales. |
 | `GET /app/v3/api/ai/experts/{slug}` | One expert summary plus its `persona` for the active locale and its `personaLocales`. |
-| `GET /app/v3/api/ai/expert_teams` | Every team with localized name/description/goal/delivery/examples, coordinator and ordered members (`expertSlug`, `duty`, `instructions`). |
+| `GET /app/v3/api/ai/expert_teams?division=` | Every team with `divisionCode`, localized name/description/goal/delivery/examples, coordinator and ordered members (`expertSlug`, `duty`, `instructions`); `division` narrows the list to one catalog division. |
 | `GET /app/v3/api/ai/expert_teams/{teamId}` | One team with the same shape. |
 | `GET /app/v3/api/ai/expert_personas?locale=&page=&pageSize=` | Every expert persona body for one locale: `expertSlug`, `agentId`, `locale`, `persona`, `contentSha256`. A consumer uses it to keep an offline catalog copy in sync. |
 
@@ -95,7 +97,7 @@ Rules:
 
 1. Read-only; no expert write endpoint is part of this contract. User custom experts are managed agents.
 2. Only `status = 1`, `deleted_at IS NULL` rows are visible; visibility follows the caller's tenant scope.
-3. Personas and teams are served per requested locale (`zh-CN` default, `en-US` supported) with a `zh-CN` fallback for a missing persona. Expert and division display follows the locale the seed was applied with: the managed-agent display columns are single-valued, so a deployment seeds the locale it serves.
+3. Division and expert list payloads carry both display locales explicitly (`name`/`nameEn`, `description`/`descriptionEn`), so a client renders the reader's language without a round trip per locale. Team and persona long-form text resolves from the catalog's `locale` selector (`zh-CN` default, `en-US` supported) with a `zh-CN` fallback for a missing persona. Translation rows are ordered by locale and never overwrite the base row.
 4. The DSH expert market consumes these endpoints and keeps its bundled roster only as an offline fallback.
 
 ## 5. Initialization workflow
