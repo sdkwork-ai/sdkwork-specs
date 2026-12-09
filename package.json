@@ -42,6 +42,8 @@
     "test:token-minimal-claims": "node --test tools/check-token-minimal-claims.test.mjs",
     "check:mobile-navigation": "node tools/check-mobile-navigation-standard.mjs --workspace ..",
     "test:mobile-navigation": "node --test tools/check-mobile-navigation-standard.test.mjs",
+    "check:app-platform-composition": "node tools/check-app-platform-composition.mjs --workspace ..",
+    "test:app-platform-composition": "node --test tools/check-app-platform-composition.test.mjs",
     "check:package-content-standard": "node tools/check-package-content-standard.mjs --workspace ..",
     "check:webserver-toml-standard": "node tools/check-webserver-toml-standard.mjs --workspace ..",
     "check:commercial-readiness": "node tools/webserver/audit-commercial-readiness.mjs ..",

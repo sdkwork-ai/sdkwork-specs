@@ -5,6 +5,7 @@
       "../sdkwork-account/apps/sdkwork-account-common/packages/sdkwork-account-sdk-ports",
       "../sdkwork-account/apps/sdkwork-account-common/packages/sdkwork-account-service",
       "../sdkwork-account/apps/sdkwork-account-pc/packages/sdkwork-account-pc-core",
+      "../sdkwork-account/apps/sdkwork-account-pc/packages/sdkwork-account-pc-admin-accounts",
       "../sdkwork-account/apps/sdkwork-account-pc/packages/sdkwork-account-pc-wallet",
       "../sdkwork-account/sdks/sdkwork-account-app-sdk/sdkwork-account-app-sdk-typescript",
       "../sdkwork-account/sdks/sdkwork-account-backend-sdk/sdkwork-account-backend-sdk-typescript",
