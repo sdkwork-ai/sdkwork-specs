@@ -1,8 +1,9 @@
 # Theme and Dark Mode Standard
 
-- Version: 2.1
+- Version: 2.2
 - Scope: All SDKWork user-facing surfaces across every client architecture — Web PC (React), H5 (mobile web), Flutter mobile/console, mini programs, desktop compositions, and every host-embedded SDKWork plugin — covering design tokens, light/dark color modes, brand theme-color switching, and integration flexibility
 - Related: `TAILWIND_CSS_INTEGRATION_SPEC.md`, `UI_ARCHITECTURE_SPEC.md`, `ICON_SPEC.md`, `COMPONENT_SPEC.md`, `FRONTEND_CODE_SPEC.md`, `APP_PC_REACT_UI_SPEC.md`, `APP_H5_ARCHITECTURE_SPEC.md`, `APP_FLUTTER_UI_SPEC.md`, `APP_MINI_PROGRAM_UI_SPEC.md`, `I18N_SPEC.md`, `TEST_SPEC.md`
+- Changelog v2.2: pin the dark canvas to the neutral near-black `#151517` and require the dark surface ladder to step up in neutral tones instead of a blue-shifted navy, so every surface shares one dark backdrop.
 - Changelog v2.1: add required icon semantic tokens (`--sdk-color-icon-*`) and the icon-theme rule for `ICON_SPEC.md`.
 - Changelog v2.0: §10 brand-switching exposure for every surface (embedded optional channel, standalone provider API); §11 cross-platform token single source and platform generators; §12 module alignment drill; §9 allowlist policy expanded to registered theme-owner modules (`hostAppearanceBridge`, `ThemeManager`, `startupAppearance`); F11/F12 added.
 
@@ -63,8 +64,11 @@ Semantic tokens `MUST` be declared twice — once for light mode, once for dark 
 }
 
 [data-sdk-color-mode='dark'] {
-  --sdk-color-surface-canvas: #09090b;
-  --sdk-color-text-primary: #fafafa;
+  --sdk-color-surface-canvas: #151517;
+  --sdk-color-surface-panel: #1b1b1e;
+  --sdk-color-surface-panel-muted: #202024;
+  --sdk-color-surface-elevated: #26262a;
+  --sdk-color-text-primary: #f2f3f5;
   /* ...dark values */
 }
 ```
@@ -72,6 +76,9 @@ Semantic tokens `MUST` be declared twice — once for light mode, once for dark 
 Rules:
 
 - The dark block `MUST` restyle only tokens, not components.
+- The dark canvas `MUST` be the neutral near-black `#151517` on every surface: application shells, embedded surfaces, and host-embedded plugins. A blue-shifted or navy dark canvas is a conformance failure, and a surface `MUST NOT` substitute a darker or lighter bespoke backdrop for it.
+- The dark surface ladder `MUST` step up from `#151517` in neutral tones with a perceptible but narrow gap (panel `#1b1b1e`, panel-muted `#202024`, elevated `#26262a` are the canonical steps). Elevation in dark mode is expressed by this neutral tonal step, never by a shadow, and never by a hue shift toward brand blue.
+- Brand, state, and text tokens keep their semantic meaning on the neutral ladder; a brand-tinted canvas is not a substitute for a brand-tinted component. Text and icon contrast `MUST` be re-verified against `#151517` rather than against a former navy canvas value.
 - Legacy feature-local variables (for example a feature's own `--theme-panel`) are allowed as layer-2 aliases provided they (a) are re-declared under both mode roots, and (b) are mapped into the Tailwind `@theme` so components consume them as token classes, not hex literals.
 - State colors `SHOULD` shift one tonal step lighter in dark mode (for example red-600 → red-400) to preserve contrast on dark surfaces.
 

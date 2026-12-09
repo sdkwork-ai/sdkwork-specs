@@ -1,8 +1,9 @@
 # App Client Architecture Alignment Standard
 
-- Version: 1.2
+- Version: 1.3
 - Scope: cross-client application architecture alignment for SDKWork PC, pad/tablet, H5/mobile React, Flutter, mini program, uni-app, uni-app x (`vapor`/`vdom`), Unity, static web (pure HTML), native Android, native iOS, native HarmonyOS, backend/admin UI, and future client roots
 - Related: `COMPOSABLE_ARCHITECTURE_SPEC.md`, `APPLICATION_SPEC.md`, `APP_COMPOSITION_SPEC.md`, `NAMING_SPEC.md`, `APP_MANIFEST_SPEC.md`, `APP_SDK_INTEGRATION_SPEC.md`, `APP_PC_ARCHITECTURE_SPEC.md`, `APP_PAD_ARCHITECTURE_SPEC.md`, `APP_H5_ARCHITECTURE_SPEC.md`, `FLUTTER_APP_MOBILE_ARCHITECTURE_SPEC.md`, `MINI_PROGRAM_APP_ARCHITECTURE_SPEC.md`, `ANDROID_APP_MOBILE_ARCHITECTURE_SPEC.md`, `IOS_APP_MOBILE_ARCHITECTURE_SPEC.md`, `HARMONY_APP_MOBILE_ARCHITECTURE_SPEC.md`, `UNIAPP_APP_ARCHITECTURE_SPEC.md`, `UNIAPP_X_APP_ARCHITECTURE_SPEC.md`, `UNITY_APP_ARCHITECTURE_SPEC.md`, `APP_STATIC_WEB_ARCHITECTURE_SPEC.md`, `MODULE_SPEC.md`, `COMPONENT_SPEC.md`, `FRONTEND_SPEC.md`, `UI_ARCHITECTURE_SPEC.md`, `ICON_SPEC.md`, `APP_PC_REACT_UI_SPEC.md`, `APP_MOBILE_REACT_UI_SPEC.md`, `APP_FLUTTER_UI_SPEC.md`, `APP_MINI_PROGRAM_UI_SPEC.md`, `APP_ANDROID_NATIVE_UI_SPEC.md`, `APP_IOS_NATIVE_UI_SPEC.md`, `APP_HARMONY_NATIVE_UI_SPEC.md`, `BACKEND_UI_SPEC.md`, `CONFIG_SPEC.md`, `ENVIRONMENT_SPEC.md`, `I18N_SPEC.md`, `SECURITY_SPEC.md`, `TEST_SPEC.md`
+- Changelog v1.3: add section 7.1, the mobile bottom-navigation destination budget — a bottom tab bar renders at most five destinations including the account destination, a sixth destination or a "more" overflow tab is forbidden, and the tab set is one cross-client contract.
 
 This standard defines the common client architecture contract that keeps SDKWork application roots readable, composable, and aligned across PC, pad/tablet, H5/Capacitor, Flutter, mini program, uni-app, uni-app x, native Android, native iOS, native HarmonyOS, and future client surfaces. Cross-stack layer roles, component ports, and package composition closure follow `COMPOSABLE_ARCHITECTURE_SPEC.md`.
 
@@ -377,6 +378,25 @@ Rules:
 - Deep links should resolve to route ids first, then platform-specific navigation adapters map the route id to a physical path or route object.
 - Mini program platform `pages` and `subpackages` should be generated or assembled from route contributions where tooling exists.
 
+### 7.1 Mobile Bottom-Navigation Destination Budget
+
+A bottom tab bar is a fixed-cost surface: every destination it carries removes horizontal room from the others and adds a permanent visual anchor. The budget is therefore normative, and it is identical on every client root that renders a bottom tab bar (H5/Capacitor React, Flutter, mini program, uni-app, uni-app x, native Android, native iOS, native HarmonyOS, and any future mobile root).
+
+Rules:
+
+- A bottom tab bar `MUST` render **at most five destinations**. The account/profile destination counts toward that limit only when the bar itself renders it.
+- A sixth destination is forbidden, including a "More", "See all", or overflow tab that only opens a list of further destinations. When a product has more primary surfaces than the budget allows, the extra surface becomes a stack route (or the platform equivalent) reached from a hub screen or from the in-context entry that owns it.
+- The account/profile destination is a navigation entry with a declared placement, not an undocumented extra slot. The application parity contract `MUST` declare `navigation.mobileAccountPlacement`:
+  - `tab` — the account destination occupies one of the five bar slots and `MUST` also appear in `navigation.mobileBottomTabs`;
+  - `header` — the bar renders five workflow destinations and the account entry is exposed as a header/avatar affordance available from every tab root (`navigation.mobileProfileEntry` `MUST NOT` then appear in `mobileBottomTabs`).
+  The default when the contract omits the key is `header`, because it keeps the full five-destination budget for workflow surfaces.
+- The destination set `MUST` be declared once per application as a cross-client contract — the application's page-parity contract (`specs/client-page-parity.spec.json` `navigation.mobileBottomTabs`, plus `navigation.mobileProfileEntry` and `navigation.mobileAccountPlacement`) — and every client root that renders a bottom tab bar `MUST` render exactly that route-id set, in the declared order, with the same account placement.
+- A client root `MUST NOT` append an extra destination that other roots do not declare. A mobile-only account entry is part of the declared contract, not an undocumented sixth slot.
+- Every destination in the bar `MUST` declare the paired `outline` and `filled` icon variants per `ICON_SPEC.md` section 5, and `MUST` carry a visible localized label.
+- Tab-bar visibility remains a shell/composition concern: only declared tab roots render the bar, and secondary screens never reserve its space (`APP_MOBILE_REACT_UI_SPEC.md` section 5).
+- A platform-native tab bar whose API enforces its own maximum (for example a mini program platform that accepts a bounded list) keeps the same declared set; the native maximum is never a reason to add a destination the contract does not declare.
+- Demoting a destination from the bar to a stack route `MUST` keep it reachable from a declared hub or owning surface in the same release; removing it entirely is a product regression, not a navigation fix.
+
 ## 8. SDK, IAM, And Runtime Composition
 
 Client roots share the SDK composition model from `APP_SDK_INTEGRATION_SPEC.md`.
@@ -496,6 +516,7 @@ Required cross-client architecture checks:
 | Dependency composition | Static check proves core and surface `component.spec.json` contracts align with `sdkDependencies`, and core packages expose the required composition import entry per `APP_COMPOSITION_SPEC.md`. |
 | Route identity | Tests or static checks prove route ids follow `<surface>.<domain>.<capability>.<screen>` and route metadata avoids API paths. |
 | Cross-architecture alignment | When multiple client roots implement the same workflow, route ids, title keys, permission hints, SDK surfaces, and i18n keys align. |
+| Mobile tab budget | The application parity contract declares the bottom destination set once, and `node ../sdkwork-specs/tools/check-mobile-navigation-standard.mjs --root .` proves it renders at most five destinations including the account entry, with no "More" overflow destination. |
 | SDK boundary | Static scan proves no raw HTTP, manual auth/API key headers, generated SDK edits, or architecture SDK mismatches were introduced. |
 | IAM boundary | Tests prove appbase IAM runtime, global token manager, token/context persistence, logout clearing, refresh failure, tenant switch, and account switch behavior. |
 | Host boundary | Static scan proves feature packages use host adapter contracts, not platform globals. |
@@ -513,6 +534,7 @@ Acceptance checklist:
 - [ ] Components and services are integrated through public exports, service ports, SDK clients, route contributions, i18n keys, and design tokens.
 - [ ] `node ../sdkwork-specs/tools/check-frontend-composition.mjs --root .` and `node ../sdkwork-specs/tools/check-component-port-bindings.mjs --root .` pass for changed client packages.
 - [ ] Route identity is stable across client architectures where the same workflow exists.
+- [ ] The bottom tab bar renders at most five destinations including the account entry, and `node ../sdkwork-specs/tools/check-mobile-navigation-standard.mjs --root .` passes.
 - [ ] SDK/IAM/runtime/bootstrap boundaries follow `APP_SDK_INTEGRATION_SPEC.md`.
 - [ ] Host adapters are typed and local-only.
 - [ ] Pad roots use the `pad` segment, one `pad-tauri` host, tablet runtime targets only, and the tablet adaptation contract; PC roots with tablet targets apply the same contract without creating a pad root.

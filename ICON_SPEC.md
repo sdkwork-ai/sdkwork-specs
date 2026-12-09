@@ -1,8 +1,9 @@
 # UI Iconography Standard
 
-- Version: 1.0
+- Version: 1.1
 - Scope: in-product UI icons on every SDKWork client surface, including mobile bottom tab bars, PC/pad/admin sidebars, navigation rails, drawers, toolbars, icon-only actions, stateful toggles, and status glyphs, plus icon family, sizing, theme, accessibility, asset delivery, and verification contracts; excludes application launcher/store icons
 - Related: `APP_ASSETS_SPEC.md`, `APP_MANIFEST_SPEC.md`, `THEME_DARKMODE_SPEC.md`, `FRONTEND_SPEC.md`, `FRONTEND_CODE_SPEC.md`, `UI_ARCHITECTURE_SPEC.md`, `APP_CLIENT_ARCHITECTURE_ALIGNMENT_SPEC.md`, `APP_PC_ARCHITECTURE_SPEC.md`, `APP_PC_REACT_UI_SPEC.md`, `APP_MOBILE_REACT_UI_SPEC.md`, `APP_FLUTTER_UI_SPEC.md`, `APP_MINI_PROGRAM_UI_SPEC.md`, `APP_ANDROID_NATIVE_UI_SPEC.md`, `APP_IOS_NATIVE_UI_SPEC.md`, `APP_HARMONY_NATIVE_UI_SPEC.md`, `APP_PAD_ARCHITECTURE_SPEC.md`, `BACKEND_UI_SPEC.md`, `UNIAPP_APP_ARCHITECTURE_SPEC.md`, `TEST_SPEC.md`, `GOVERNANCE_SPEC.md`
+- Changelog v1.1: cross-reference the mobile bottom-navigation destination budget (`APP_CLIENT_ARCHITECTURE_ALIGNMENT_SPEC.md` section 7.1) from section 3.2, so a tab bar that exceeds five destinations is rejected as a navigation failure before its icon pair is reviewed.
 - Changelog v1.0: initial standard; extracts the mobile tab-bar selected-filled/unselected-outline rule from the three mobile UI specs into one cross-architecture authority, extends the same rule to PC/pad/admin sidebars and navigation rails, and adds icon family, metadata, sizing, theme, accessibility, delivery, and verification rules.
 
 This standard is the single authority for how SDKWork product UI draws, names, sizes, themes, and switches icons. Architecture UI standards reference this file and keep only their platform-specific mapping; they `MUST NOT` restate a divergent icon rule. Application launcher icons, store listing icons, and catalog artwork remain owned by `APP_ASSETS_SPEC.md` and `APP_MANIFEST_SPEC.md`.
@@ -65,6 +66,7 @@ Rules:
 - A custom tab bar that replaces a native one `MUST` preserve the same pair, label, selected semantics, and touch target.
 - Light and dark themes `MUST` both render a legible pair. A native tab bar that cannot theme separate raster assets `MUST` use theme-neutral monochrome assets that remain legible on both surfaces, or a custom tab bar with theme-aware assets.
 - Tab-bar visibility remains a shell/composition concern owned by the root UI standard; this standard owns only the icon state pair.
+- The destination count is a navigation budget, not an icon concern: a bottom tab bar `MUST` render at most five destinations including the account destination, and a sixth or overflow destination is a review failure under `APP_CLIENT_ARCHITECTURE_ALIGNMENT_SPEC.md` section 7.1 even when every rendered icon correctly pairs filled and outline variants.
 
 ### 3.3 PC, Pad, And Admin Sidebar And Navigation Rail
 
