@@ -202,12 +202,16 @@ Rules:
   tooling. It `MUST NOT` start a local API gateway, edge runtime, database,
   worker, migration, or seed process; those surfaces stay the deployed
   environment's responsibility.
-- The browser-visible runtime document `MUST` stay the canonical same-origin
-  relative `/` document (`APP_RUNTIME_ENV_SPEC.md` §2-§3). The deployed
-  production edge is reached by the local ingress **server-side fan-out**, never
-  by a cross-origin browser base URL: a deployed environment's CORS allow-list
-  contains that environment's page domains only, so a cross-origin dev call is a
-  guaranteed preflight failure and a dev surface `MUST NOT` be built on it.
+- The browser client `MUST` carry the deployed lifecycle identity and, by
+  default, the deployed edge as its API base — the same `cloud`-style base the
+  deployed client uses (`APP_ONLINE_DEV_SPEC.md` §4). The deployment `MUST`
+  allow the developer workstation origin in its local debug CORS allow-list
+  (`GATEWAY_CORS_LOCAL_DEBUG_ORIGINS` or the admin-managed CORS policy) before
+  cloud-style local debugging can succeed; the dev surface `MUST NOT` widen that
+  allow-list itself. Where a deployment cannot allow a workstation origin, the
+  explicit `--same-origin-fanout` fallback serves the API prefixes through the
+  local dev server, keeps the renderer origin as the document base, and `MUST`
+  warn instead of pretending the two modes are equivalent.
 - The selected profile's deployment values `MUST` stay domain-only (no loopback
   and no port-bearing URL) so that no build or deploy artifact can inherit a
   developer workstation origin. Only the profile's declared local dev binds
@@ -227,6 +231,14 @@ Rules:
   because it selects exactly one lifecycle environment and one deployment
   profile. Environment-suffixed forms such as `dev:prod`, `prod:staging`, or
   `preview:prod:*` are not part of this exception.
+
+`prod` is not browser-only. Every runtime target an application ships — mini
+program, Flutter, HarmonyOS, native, and browser — `MUST` be reachable through
+the same `prod` entry point and the same selected edge. The per-runtime edge
+injection, fail-closed rules, credential posture, and the adoption checklist are
+normative in `APP_ONLINE_DEV_SPEC.md`; this section remains the browser-surface
+face of that capability. A repository that ships a non-browser client and
+exposes `prod` `MUST` also satisfy the runtime-target matrix of that spec.
 
 Cloud-mode development domain access (normative body and SDK base URL
 resolution: `APP_RUNTIME_TOPOLOGY_SPEC.md` §4.2, `SDK_SPEC.md` §5.1):

@@ -14,6 +14,7 @@ import { validateApiAssemblyIntegrationClosure } from './lib/api-assembly-integr
 import { validateI18nStandard } from './check-i18n-standard.mjs';
 import { validateApplicationLayering } from './check-application-layering.mjs';
 import { validateFlutterTlsTrust } from './check-flutter-tls-trust.mjs';
+import { auditOnlineDevStandard } from './check-online-dev-standard.mjs';
 import { specsRoot } from './lib/workspace-registry.mjs';
 import { validateWorkspaceMemberProtocol } from './lib/workspace-member-protocol.mjs';
 import { validateWorkspaceLayout } from './lib/workspace-layout.mjs';
@@ -116,6 +117,16 @@ function validateCompositionResolver(repoRoot) {
   return issues;
 }
 
+function validateOnlineDevStandard(repoRoot) {
+  const result = auditOnlineDevStandard({ root: repoRoot });
+  if (result.status !== 'fail') {
+    return [];
+  }
+  return result.findings
+    .filter((finding) => finding.level === 'error')
+    .map((finding) => `${finding.code}: ${finding.message}`);
+}
+
 function main() {
   const args = parseArgs(process.argv);
   if (args.help) {
@@ -148,6 +159,7 @@ function main() {
       repoName: path.basename(args.root),
     }));
     issues.push(...validateCompositionResolver(args.root));
+    issues.push(...validateOnlineDevStandard(args.root));
   }
 
   if (issues.length > 0) {
