@@ -275,9 +275,9 @@ pre-session credential-entry request with bootstrap Access-Token tenant isolatio
   -> appbase resolves real user_id from IAM data
   -> appbase reads active iam_organization_membership rows
   -> appbase excludes platform sentinel organization id "0" from login-eligible memberships
-  -> zero login-eligible organizations: return TENANT-scoped dual-token session with organizationId "0"
-  -> exactly one login-eligible organization and no explicit personal request: return ORGANIZATION-scoped dual-token session for that organization directly (no picker)
-  -> more than one login-eligible organizations: return LOGIN_CONTEXT_SELECTION challenge
+  -> explicit personal request, or no account type requested (implicit login): return TENANT-scoped dual-token session with organizationId "0" directly (no picker)
+  -> explicit enterprise request with exactly one login-eligible organization: return ORGANIZATION-scoped dual-token session for that organization directly (no picker)
+  -> explicit enterprise request with more than one login-eligible organizations: return LOGIN_CONTEXT_SELECTION challenge
   -> app UI shows personal vs organization login choices
   -> user selects personal login (TENANT + organizationId "0") or an organization (ORGANIZATION + non-zero organizationId)
   -> appbase validates the choice and returns final dual-token session
