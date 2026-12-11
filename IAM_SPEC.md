@@ -234,7 +234,7 @@ Rules:
 - Credential-entry routes without a valid bootstrap `Access-Token` `MUST` fail closed. They `MUST NOT` emit `TENANT_SELECTION` challenges or silently choose a default tenant.
 - After resolving `tenant_id` and `user_id`, login `MUST` query active `iam_organization_membership` rows for that tenant and user.
 - If no active organization membership exists, login `MUST` issue a personal session with `organization_id = 0` or no organization claim and `login_scope = "TENANT"`.
-- If one or more active organization memberships exist, login `MUST NOT` auto-issue an organization session, even when only one organization exists. Login `MUST` return a `LOGIN_CONTEXT_SELECTION` challenge that includes at least:
+- If exactly one active organization membership exists and the login request did not explicitly ask for a personal login, login `MUST` issue the organization session directly without a challenge; there is nothing to choose. An explicit personal request still issues a personal session directly. If more than one active organization membership exists, login `MUST` return a `LOGIN_CONTEXT_SELECTION` challenge that includes at least:
   - one personal-login option (`login_scope = "TENANT"`, `organization_id = "0"`)
   - one organization-login option for each allowed organization (`login_scope = "ORGANIZATION"`, non-zero `organization_id`)
 - Login continuation credentials are not business API credentials. They may call only the documented login-context continuation endpoints, must expire quickly, and must bind to the verified user, tenant, login attempt, and allowed organization ids.
