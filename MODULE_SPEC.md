@@ -261,6 +261,47 @@ node sdkwork-specs/tools/check-rust-manifest-standard.mjs --root <repo>
 node sdkwork-specs/tools/check-rust-backend-composition.mjs --root <repo>
 ```
 
+### 4.3 Frontend-Only Independent `-admin` / `-portal` Modules (No Rust Backend)
+
+Authority: this section. It applies **only to `sdkwork-` projects** and overrides any local scaffolding habit, template default, or module-local convenience that would place a Rust backend inside a classified module.
+
+#### 4.3.1 Classification
+
+An **independent module** is classified frontend-only when its repository/module root name matches `^sdkwork-(?:.+-)?(admin|portal)$` — the name starts with `sdkwork-` and ends with `-admin` or `-portal`:
+
+- `sdkwork-enterprise-admin`, `sdkwork-birdcoder2-portal`, `sdkwork-dtupay-portal`, `sdkwork-portal`.
+- Non-`sdkwork-` names (`foo-admin`, `enterprise-portal`) are **never** classified by this section; the standard is effective only for `sdkwork-` projects.
+- Classification is decided at the **independent-module root** (a git repository root, or a standalone module root with its own `AGENTS.md` and `specs/component.spec.json`). Packages inside an application root are not classified by this suffix rule: `sdkwork-<application-code>-pc-admin-<capability>` ends in the capability, and `apps/sdkwork-<application-code>-pc` ends in the architecture segment. Names that merely contain the segment (`sdkwork-aiadmin`) are likewise not classified. Those surfaces follow their architecture standard and `BACKEND_UI_SPEC.md`.
+
+#### 4.3.2 The rule
+
+A classified module owns frontend surfaces only. It `MUST NOT` author a Rust backend:
+
+- No Cargo workspace: no root `Cargo.toml`/`Cargo.lock` and no authored crate manifest anywhere in the module. Generated SDK output under `generated/` trees is generator-owned consumer output, not authored backend, and `MUST NOT` be hand-edited (`SDK_SPEC.md`).
+- No backend trees or crates: no `crates/`, `services/`, `backend/`, or `server/` Rust sources, and no route, assembly, service, repository, or database-host crates (for example a `sdkwork-api-<code>-assembly` crate). A `src-tauri/` desktop host is authored Rust surface too: adding one reclassifies the module and requires a §4.3.3 exception, it is not a loophole.
+- No backend ownership: the module `MUST NOT` implement a backend API, author the OpenAPI authority for a consumed API, or own backend persistence (migrations, repositories, database hosts) for its own tables. Those belong to the owning domain repository.
+- Consumption is SDK-only. An `-admin` module consumes `/backend/v3/api` through generated backend SDKs (`backend-admin` surface, `BACKEND_UI_SPEC.md` §6). A `-portal` module consumes app-api through generated app SDKs, and backend-api only when its surface is classified `backend-admin`. A missing SDK operation `MUST` be fixed in the owning domain backend and regenerated — never worked around with raw HTTP or a local Rust server.
+
+#### 4.3.3 Exceptions And Pre-Existing Debt
+
+Pre-existing Rust surface in a classified module is **debt, not precedent**. It stays lawful only through an entry in the module's `specs/frontend-only-no-rust-backend.allow.json`, each entry naming an exact repository-relative `path` and a non-empty written `reason` (the §4.2.3 pattern). An entry without a reason exempts nothing, an entry matching no Rust surface is itself a finding, and an exception `MUST NOT` be expanded: no new crates, no new backend operations, maintenance only, with a migration or ownership justification recorded in the reason. A new classified module `MUST NOT` create such an entry for convenience; the backend belongs in the owning domain repository or the gateway-integrated assembly.
+
+**Known debt at introduction** (checker findings until allowlisted with a reason or migrated by a scoped task): `sdkwork-enterprise-admin` carries a root Cargo workspace with `crates/sdkwork-api-enterprise-admin-assembly`; `sdkwork-portal` is additionally the canonical `platform`/`portal` domain repository, so its pre-existing domain backend crates require a recorded ownership exception rather than silent grandfathering. `sdkwork-birdcoder2-portal` already conforms (pure frontend, no Cargo surface).
+
+#### 4.3.4 Agent Refusal
+
+Loading `RUST_CODE_SPEC.md` never authorizes backend work in a classified module. An agent asked to create or edit a Rust backend — Cargo workspace, crates, route/assembly/service crates, backend API implementation — inside a `sdkwork-*-admin` / `sdkwork-*-portal` independent module `MUST` stop, cite this section, and redirect the work to the owning domain repository. The only lawful Rust paths are §4.3.3 allowlisted paths.
+
+#### 4.3.5 Verification
+
+```bash
+node <sdkwork-specs>/tools/check-frontend-only-no-rust-backend.mjs --root <repo>
+node <sdkwork-specs>/tools/check-frontend-only-no-rust-backend.mjs --workspace <workspace-root>
+node <sdkwork-specs>/tools/sync-agent-frontend-only-no-rust-backend-standard.mjs --root <repo> --check
+```
+
+The checker reports authored Cargo manifests, workspace locks, and Rust sources in backend trees outside `generated/` trees, caches, and read-only upstream trees. The sync tool propagates the managed `SDKWORK-FRONTEND-ONLY-NO-RUST-BACKEND-STANDARD` block into classified modules' `AGENTS.md` only; out-of-classification roots are skipped untouched.
+
 ## 5. SDK Client Port Injection
 
 Reusable modules separate what changes from what stays stable:
@@ -388,4 +429,5 @@ Each reusable module `MUST` include:
 - [ ] Extension points are explicit.
 - [ ] Module tests use fake or generated SDK clients.
 - [ ] Backend crates reach sibling modules in-process; no sibling-module HTTP endpoint is read from backend code (`MODULE_SPEC.md` §4.2).
+- [ ] If the module root is a classified `sdkwork-*-admin` / `sdkwork-*-portal` independent module, it authors no Rust backend and any pre-existing Rust surface is allowlisted with a written reason (`MODULE_SPEC.md` §4.3).
 - [ ] README documents integration and verification.

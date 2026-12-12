@@ -265,6 +265,21 @@ Rules:
 - Tests `MUST` fail when Rust worker implementation is duplicated under `jobs/` instead of living in
   `crates/sdkwork-<domain>-<capability>-worker/`; `jobs/` may contain schedules, queue bindings,
   batch descriptors, runbooks, and non-Rust job packages.
+- Tests `MUST` fail when an independent module classified
+  `sdkwork-*-admin` / `sdkwork-*-portal` (`MODULE_SPEC.md` §4.3; `sdkwork-`
+  projects only) authors a Rust backend: a root `Cargo.toml`/`Cargo.lock`, any
+  authored crate manifest, or Rust sources under `crates/`, `services/`,
+  `backend/`, `server/`, or `src-tauri/`, outside `generated/` trees, caches,
+  and read-only upstream trees. Pre-existing surface is exempt only through a
+  written-reason entry in `specs/frontend-only-no-rust-backend.allow.json`;
+  an entry without a reason, or matching nothing, `MUST` fail. Tests `MUST`
+  also prove the `SDKWORK-FRONTEND-ONLY-NO-RUST-BACKEND-STANDARD` managed
+  block exists and is current in classified modules' `AGENTS.md` and is
+  absent from non-classified roots.
+- Frontend-only module verification command:
+  `node <sdkwork-specs>/tools/check-frontend-only-no-rust-backend.mjs --root .`
+  (workspace form: `--workspace <workspace-root>`), with
+  `node --test <sdkwork-specs>/tools/check-frontend-only-no-rust-backend.test.mjs`.
 - Tests `MUST` fail when reusable parsers, generators, validators, CLIs, or operator utilities are
   hidden in `scripts/` instead of `tools/` or an appropriate package/crate. `scripts/` entrypoints
   should remain thin wrappers.

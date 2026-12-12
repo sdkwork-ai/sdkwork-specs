@@ -129,7 +129,7 @@ Task matrix authority: `ROLLBACK_RESTRICTION_SPEC.md`, `README.md` rollback-rest
 
 After the task is classified, language-specific specs are loaded only when it touches that language or framework:
 
-- Rust source, Cargo workspace, Tauri Rust, Rust route crate, or Rust RPC work loads `RUST_CODE_SPEC.md`.
+- Rust source, Cargo workspace, Tauri Rust, Rust route crate, or Rust RPC work loads `RUST_CODE_SPEC.md` — except in a classified independent `sdkwork-*-admin` / `sdkwork-*-portal` module, where Rust backend work is refused outright and `RUST_CODE_SPEC.md` is never loaded to authorize it (`MODULE_SPEC.md` §4.3; the classification applies only to `sdkwork-` projects).
 - Java source, Spring backend, Maven module, or Java SDK work loads `JAVA_CODE_SPEC.md`.
 - TypeScript, JavaScript, Node tooling, generated TypeScript SDK facade, or package export work loads `TYPESCRIPT_CODE_SPEC.md`.
 - React, Flutter, mobile UI, PC UI, desktop renderer, or backend/admin UI work loads `FRONTEND_CODE_SPEC.md` plus the relevant UI architecture spec.
@@ -152,6 +152,7 @@ Agents must stop rather than continue when:
 - The task would fix a defect by moving version-control state — a `git reset`, `git checkout -f`, `git switch -f`, `git restore` toward an earlier state, a reflex `git revert`, a stash discard, a ref deletion, a `git rebase`, or a force push — and no explicit human instruction names the operation, the target ref, and the span to be discarded.
 - A request to "fix", "clean up", "undo", "go back", or "restore the old version" could mean discarding the current work or restoring lost work, and the requester has not disambiguated which.
 - A pre-existing gate failure would be claimed without evidence from the prior revision, or a repair is about to be landed with `--force`, `--no-verify`, or `--no-gpg-sign` instead of by fixing the cause.
+- The task asks for Rust backend work (a Cargo workspace, `crates/`/`services/` trees, route/assembly/service/repository crates, or a backend API implementation) inside an independent module classified `sdkwork-*-admin` / `sdkwork-*-portal` (`MODULE_SPEC.md` §4.3) and the target path is not covered by a written-reason entry in that module's `specs/frontend-only-no-rust-backend.allow.json`. Stop and redirect the backend work to the owning domain repository; the classified module consumes it through generated SDKs.
 
 ## 8. Long-Running Stability
 

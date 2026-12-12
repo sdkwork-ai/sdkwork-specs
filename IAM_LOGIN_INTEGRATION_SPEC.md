@@ -262,6 +262,53 @@ appbaseAppClient.auth.sessions.current.delete()
   -> navigate to /auth/login or configured login entry
 ```
 
+### 5.0 Application Login Modes
+
+Every deployed application operates in exactly one login mode per tenant —
+`PERSONAL_ONLY`, `ENTERPRISE_ONLY`, or `BOTH` — determined by the effective
+account-scope policy (`IAM_SPEC.md` section 5.1). The backend outcome matrix is
+normative there; this section adds the frontend and deployment obligations that make
+the mode real end to end. A mode that exists only in frontend configuration is not
+enforced: `requiredLoginScope` is a client-side gate and declaration, never the
+authority.
+
+Frontend obligations:
+
+- The frontend gate, the wire declaration, and the backend policy row `MUST` agree on
+  the same mode. A surface whose gate requires `ORGANIZATION` `MUST` send the explicit
+  enterprise declaration (`loginScope: "ORGANIZATION"` or `accountType: "enterprise"`)
+  on every credential-entry grant it uses (password, verification code, OAuth
+  exchange, QR completion, mini-program exchange, session bridge where the input
+  supports it); it `MUST NOT` rely on "a single open channel is resolved by the
+  server" unless the saved per-application policy row was verified present. A surface
+  whose gate requires `TENANT` `MUST NOT` send an enterprise declaration.
+- The login-context UI `MUST` follow the mode: `ENTERPRISE_ONLY` shows organizations
+  only (no personal option, no tenant-administration shortcut); `BOTH` shows the
+  personal option plus the organizations returned by appbase; `PERSONAL_ONLY` never
+  shows a picker.
+- A backend `403 iam_enterprise_membership_required` rejection `MUST` surface as its
+  own localized prompt stating the account belongs to no active organization and
+  naming the remediation paths (enterprise certification where the product offers it,
+  or an organization administrator adding the account). Clients `MUST` map this code
+  explicitly; it `MUST NOT` collapse into the invalid-credentials message, retry as a
+  personal login, or offer personal registration as the recovery path in
+  `ENTERPRISE_ONLY` mode. The client-side organization gate rejecting a personal
+  session `MUST` present the same prompt.
+
+Deployment obligations:
+
+- The operator `MUST` write the per-application policy row for dedicated-mode
+  applications in every served tenant (`personalLoginEnabled` /
+  `enterpriseLoginEnabled`, with registration channels aligned per `IAM_SPEC.md`
+  section 5.1), keyed by the runtime application anchor resolved from the bootstrap
+  credential. Absence of the row silently means `BOTH`.
+- Before release, the deployment `MUST` be probed per mode: an implicit login, an
+  explicit-personal login, and an explicit-enterprise login (against accounts with
+  zero, one, and several eligible organizations) produce exactly the outcomes in the
+  `IAM_SPEC.md` section 5.1 table — in particular, an `ENTERPRISE_ONLY` application
+  never returns `organizationId: "0"` session data, and a `0`-organization enterprise
+  login returns the error with no tokens.
+
 ### 5.1 Login Context Selection Protocol
 
 The standard login endpoint may complete immediately or return a continuation state when the verified user belongs to one or more organizations in the resolved tenant.
@@ -275,11 +322,11 @@ pre-session credential-entry request with bootstrap Access-Token tenant isolatio
   -> appbase resolves real user_id from IAM data
   -> appbase reads active iam_organization_membership rows
   -> appbase excludes platform sentinel organization id "0" from login-eligible memberships
-  -> explicit personal request, or no account type requested (implicit login): return TENANT-scoped dual-token session with organizationId "0" directly (no picker)
-  -> explicit enterprise request with exactly one login-eligible organization: return ORGANIZATION-scoped dual-token session for that organization directly (no picker)
-  -> explicit enterprise request with more than one login-eligible organizations: return LOGIN_CONTEXT_SELECTION challenge
-  -> app UI shows personal vs organization login choices
-  -> user selects personal login (TENANT + organizationId "0") or an organization (ORGANIZATION + non-zero organizationId)
+  -> explicit personal request: BOTH/PERSONAL_ONLY return TENANT-scoped dual-token session with organizationId "0" directly (no picker); ENTERPRISE_ONLY returns 403 iam_personal_login_disabled with no session
+  -> explicit enterprise request (or implicit login resolved to enterprise in ENTERPRISE_ONLY mode): zero login-eligible organizations return 403 iam_enterprise_membership_required with no session and the no-organization prompt; exactly one returns ORGANIZATION-scoped dual-token session for that organization directly (no picker); more than one returns LOGIN_CONTEXT_SELECTION challenge
+  -> no account type requested (implicit login): BOTH/PERSONAL_ONLY return TENANT-scoped dual-token session directly (no picker); ENTERPRISE_ONLY follows the explicit-enterprise outcomes above
+  -> app UI shows the choices the application login mode allows (section 5.0)
+  -> user selects personal login (TENANT + organizationId "0", BOTH mode only) or an organization (ORGANIZATION + non-zero organizationId)
   -> appbase validates the choice and returns final dual-token session
 ```
 
@@ -287,10 +334,10 @@ Rules:
 
 - Consuming applications `MUST` treat a login-context challenge as an authenticated-login continuation, not as a normal authenticated session. They `MUST NOT` update the global token manager, protected SDK clients, or route guard as authenticated until appbase returns the final dual-token session.
 - Credential-entry login and registration `MUST` send bootstrap `Access-Token` through the SDK credential hook. Applications `MUST NOT` present tenant-selection UI for these flows; tenant scope is fixed before credential verification.
-- The login-context UI may be a modal, route, or equivalent focused surface. It `MUST` display the personal-login option and only the safe organization choices returned by appbase, then submit the selected context through the generated appbase app SDK continuation method.
+- The login-context UI may be a modal, route, or equivalent focused surface. It `MUST` display only the safe organization choices returned by appbase, plus the personal-login option only in `BOTH` mode (section 5.0), then submit the selected context through the generated appbase app SDK continuation method. In `ENTERPRISE_ONLY` mode a personal continuation request `MUST` be refused server-side even if a stale UI offers it.
 - Login-context continuation credentials `MUST NOT` be used as `authToken` or `accessToken` for application/dependency APIs. They are short-lived, single-purpose credentials for the continuation endpoint only.
 - Consuming applications `MUST NOT` choose the first organization client-side, cache a login-context choice across users, or derive organization id from route/query/local storage without appbase validation.
-- Personal login (`loginScope = "TENANT"`, `organizationId = "0"`) and organization login (`loginScope = "ORGANIZATION"`, non-zero `organizationId`) are both first-class outcomes. UI `MAY` highlight a primary organization, but `MUST NOT` auto-complete organization login without explicit user action.
+- Personal login (`loginScope = "TENANT"`, `organizationId = "0"`) and organization login (`loginScope = "ORGANIZATION"`, non-zero `organizationId`) are first-class outcomes only where the application login mode allows them (section 5.0). UI `MAY` highlight a primary organization, but `MUST NOT` auto-complete organization login without explicit user action; the single-organization direct login in the section 5.1 flow is a server outcome, not a client auto-selection.
 - A login-context continuation that allows exactly one organization fixes the target by itself: a consuming application `MAY` omit `organizationId` for `loginScope = "ORGANIZATION"`, and appbase `MUST` complete the selection from that continuation's only allowed organization. With more than one allowed organization the choice `MUST` still come from an explicit user action, and a missing `organizationId` stays a validation error (`iam_organization_required`); appbase `MUST NOT` pick an organization on the caller's behalf.
 - Organization id `"0"` is the platform personal-login sentinel. It `MUST NOT` appear in login-context `organizations[]`, `MUST NOT` be accepted by legacy organization-selection continuation with `loginScope = "ORGANIZATION"`, and `MUST` be serialized consistently in session `AppContext`, JWT claims, and token coherence checks for TENANT sessions.
 - Login-eligible organization membership excludes sentinel `"0"` even when bootstrap data retains a root-organization row for directory seeding.
@@ -474,6 +521,7 @@ Required checks for IAM login integration:
 | Session persistence | Tests prove login/refresh/current-session calls do not resolve before `commitSession` finishes, token persistence failure does not update the global token manager, new sessions do not inherit old refresh tokens, refresh/current-session continuation passes the already-merged committed session to `commitSession`, context propagation failure rolls back token/context stores, and sessions without AppContext clear stale AppContext. |
 | Session recovery | Tests prove concurrent SDK and realtime `401` responses share one refresh operation, safe reads replay at most once, mutations do not replay without an approved idempotency/precondition contract, refresh failure clears once, and deterministic non-auth `4xx` responses stop retry/reconnect. |
 | Login protocol | Tests prove login requests do not send or trust inbound auth/context headers, appbase returns tenant/organization/login-scope context in both tokens, and multi-organization login returns a continuation challenge instead of a normal session. |
+| Login modes | Backend integration tests cover all three modes × explicit-personal / explicit-enterprise / implicit requests × zero/one/many eligible organizations and assert the `IAM_SPEC.md` section 5.1 outcome table (including: enterprise-only never issues a `TENANT` session and returns no tokens on the membership-required rejection; personal-only never issues an `ORGANIZATION` session or a challenge), plus at least one non-password grant (code, OAuth, QR, or mini-program) per mode. Frontend tests prove each surface sends its mode's wire declaration on every grant it uses and maps `iam_enterprise_membership_required` to the localized no-organization prompt. |
 | Organization selection | Tests prove organization-selection continuation credentials cannot authenticate product APIs, client code does not auto-select the first organization, and final token issuance validates membership before committing session state. |
 | API boundary | Contract scan proves product IM/backend/Rust services do not expose appbase-owned `/app/v3/api/auth/*` routes. |
 | Current user boundary | Static scan shows current-user profile/self-service calls use `appbaseApp.iam.users.current.*` and do not inject legacy `user.*` clients. |
@@ -505,6 +553,8 @@ rg -n "/app/v3/api/auth|/api/.*/auth|user-center/session" services crates
 - [ ] Credential-entry requests have no user session, carry only the validated bootstrap `Access-Token`, and receive user/organization context only after real IAM credential and membership lookup.
 - [ ] Credential-entry OpenAPI operations use `security: [{ AccessToken: [] }]`, `x-sdkwork-auth-mode: credential-entry-bootstrap`, and `x-sdkwork-forbid-credential-headers: true`; generated SDKs fail before dispatch when bootstrap is missing, and backends reject every non-profile credential/context header.
 - [ ] Multi-organization login uses the appbase organization-selection continuation protocol and does not commit normal session state until final dual tokens are returned.
+- [ ] The application's login mode (`PERSONAL_ONLY` / `ENTERPRISE_ONLY` / `BOTH`) is written as a saved per-application policy row for every served tenant, the frontend gate and wire declaration agree with it, and a pre-release probe reproduces the `IAM_SPEC.md` section 5.1 outcome table (enterprise-only: no `organizationId: "0"` session is ever issued; zero-organization enterprise login returns `iam_enterprise_membership_required` with no tokens and shows the localized no-organization prompt with certification/admin remediation).
+- [ ] Registration channels align with login channels for dedicated-mode applications, or an explicit register-then-convert flow is recorded in the policy row `extensions`.
 - [ ] Runtime env, tracked `.env.example`, bootstrap overlays, and public runtime config do not inject fixed tenant, organization, user, owner, or session scope through `SDKWORK_IAM_BOOTSTRAP_*`, runtime `SDKWORK_APP_ID`, `VITE_SDKWORK_APP_ID`, or equivalent bootstrap variables.
 - [ ] Both tokens and persisted AppContext agree on tenant, organization, login scope, user, session, app, environment, and deployment mode; deployment profile and runtime target agree when they are signed.
 - [ ] Reusable auth packages use `commitSession(session, options?)`, never `persistSession`, and controller logout clears local authenticated state in a `finally` path.

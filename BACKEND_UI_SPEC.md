@@ -45,6 +45,7 @@ Rules:
 - App login, registration, session creation, OAuth callback, verification-code login, password reset, and user-facing QR login flows `MUST NOT` be implemented as backend UI capabilities. They belong to app-api and app UI.
 - Backend UI may manage internal configuration, templates, audit records, provider bindings, feature flags, moderation, support, and operational resources through backend-api only.
 - Backend UI `MUST` use `/backend/v3/api` through the generated backend SDK or approved backend service wrapper. It `MUST NOT` call `/app/v3/api` for operator features.
+- A standalone independent `sdkwork-*-admin` module (and, by the same classification, a `sdkwork-*-portal` module) is a **frontend-only consumer**, never a backend host: it `MUST NOT` author a Rust backend — no Cargo workspace, no `crates/`/`services/` trees, no route/assembly/service crates, no backend API implementation (`MODULE_SPEC.md` §4.3; classification applies only to `sdkwork-` projects). Missing backend operations are fixed in the owning domain repository and the SDK is regenerated; an agent asked to add Rust backend work to such a module `MUST` refuse and redirect (`SOUL.md` §7).
 
 ## 2. Package Split Rule
 

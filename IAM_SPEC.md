@@ -226,6 +226,42 @@ tenant-level access token and organization login issues an organization-level ac
 Protected app-api/backend-api organization context projection, organization-bound queries,
 cache and audit scope, and database initialization follow `API_SPEC.md` section 10.4.
 
+Every deployed application in every tenant operates in exactly one **application login
+mode**, derived from its effective account-scope policy (per-application row, then
+deployment policy, then all-channels-open; see the policy rule below):
+
+| Mode | Explicit personal request | Explicit enterprise request: 0 eligible organizations | Explicit enterprise request: 1 eligible organization | Explicit enterprise request: more than 1 eligible organization | Implicit login (no account type named) |
+| --- | --- | --- | --- | --- | --- |
+| `PERSONAL_ONLY` (enterprise login disabled) | `TENANT` session directly | `403 iam_enterprise_login_disabled`, no session | `403 iam_enterprise_login_disabled`, no session | `403 iam_enterprise_login_disabled`, no session | `TENANT` session directly |
+| `ENTERPRISE_ONLY` (personal login disabled) | `403 iam_personal_login_disabled`, no session | `403 iam_enterprise_membership_required`, no session | `ORGANIZATION` session for that organization directly | `LOGIN_CONTEXT_SELECTION` challenge listing organizations only (no personal option) | Resolved as explicit enterprise (same 0/1/many outcomes) |
+| `BOTH` (both channels enabled) | `TENANT` session directly | `403 iam_enterprise_membership_required`, no session (MUST NOT downgrade to personal) | `ORGANIZATION` session directly | `LOGIN_CONTEXT_SELECTION` challenge including the personal option and each organization | `TENANT` session directly (no picker) |
+
+Rules:
+
+- The mode table applies to **every** credential-entry grant (password, verification
+  code, OAuth exchange, QR password completion, mini-program code exchange, session
+  bridge): all paths `MUST` funnel through the same account-type decision, and no path
+  `MAY` downgrade an enterprise request to a personal session or issue a session of the
+  forbidden scope for the mode. An unknown account-type value `MUST` fail closed with
+  `400 iam_account_type_invalid`.
+- `ENTERPRISE_ONLY` applications `MUST NOT` ever receive a `TENANT` session, and
+  `PERSONAL_ONLY` applications `MUST NOT` ever receive an `ORGANIZATION` session.
+  Issuing either is a contract violation, not a login outcome; frontend gates
+  (`requiredLoginScope`) are defense-in-depth only and never substitute for the
+  server-side mode decision.
+- A `403 iam_enterprise_membership_required` outcome `MUST NOT` return tokens or any
+  session payload. Its message `MUST` tell the user they belong to no active
+  organization and name the remediation paths (complete enterprise certification where
+  the product offers it, or ask an organization administrator to add them). Clients
+  `MUST` map this code to that localized prompt and `MUST NOT` retry it as a personal
+  login or collapse it into an invalid-credentials message.
+- Mode enforcement `MUST` be re-evaluated at login-context continuation and at
+  current-session context switch time, using the policy in effect then: a personal
+  continuation or switch into a disabled channel `MUST` be refused with the
+  corresponding `403` code, even if the challenge or session predates the policy
+  change. Refresh and rotation `MUST` preserve the existing `login_scope` and
+  `organization_id` and `MUST NOT` change mode.
+
 Rules:
 
 - Login/session-creation requests `MUST NOT` require or trust inbound credentials or SDKWork context-projection headers to choose tenant, organization, user, data scope, or permission scope. Implementations `SHOULD` reject credential/context headers on login creation endpoints unless an explicit reauthentication or continuation endpoint documents them.
@@ -233,10 +269,8 @@ Rules:
 - Credential-entry routes that require bootstrap `Access-Token` for tenant isolation `MUST` scope credential verification to the resolved bootstrap `tenant_id`. Cross-tenant credential matches outside that tenant `MUST` fail closed with invalid credentials. These routes `MUST NOT` emit `TENANT_SELECTION` challenges.
 - Credential-entry routes without a valid bootstrap `Access-Token` `MUST` fail closed. They `MUST NOT` emit `TENANT_SELECTION` challenges or silently choose a default tenant.
 - After resolving `tenant_id` and `user_id`, login `MUST` query active `iam_organization_membership` rows for that tenant and user.
-- If no active organization membership exists, login `MUST` issue a personal session with `organization_id = 0` or no organization claim and `login_scope = "TENANT"`.
-- An explicit personal request `MUST` issue a personal session directly. An implicit login that named no account type (OAuth, QR completion, code login, session bridge) `MUST` also land in the personal context directly, regardless of organization memberships — a personal login never presents an enterprise picker; entering an organization is always an explicit enterprise login or a post-login context switch. An explicit enterprise request with exactly one eligible organization `MUST` issue that organization session directly. Only an explicit enterprise request with more than one eligible organization returns a login-context challenge that includes at least:
-  - one personal-login option (`login_scope = "TENANT"`, `organization_id = "0"`)
-  - one organization-login option for each allowed organization (`login_scope = "ORGANIZATION"`, non-zero `organization_id`)
+- Login outcomes `MUST` follow the application login mode table above. In `BOTH` mode only: if no active organization membership exists, an explicit personal request `MUST` issue a personal session with `organization_id = 0` or no organization claim and `login_scope = "TENANT"`; an implicit login that named no account type (OAuth, QR completion, code login, session bridge) `MUST` also land in the personal context directly, regardless of organization memberships — a personal login never presents an enterprise picker; entering an organization is always an explicit enterprise login or a post-login context switch; and an explicit enterprise request with exactly one eligible organization `MUST` issue that organization session directly. In `ENTERPRISE_ONLY` mode there is no personal outcome at any membership count (see the table). In `PERSONAL_ONLY` mode there is no organization outcome at any membership count.
+- Only an explicit enterprise request (or an implicit request resolved to enterprise in `ENTERPRISE_ONLY` mode) with more than one eligible organization returns a login-context challenge. The challenge `MUST` include one organization-login option for each allowed organization (`login_scope = "ORGANIZATION"`, non-zero `organization_id`), and `MUST` include the personal-login option (`login_scope = "TENANT"`, `organization_id = "0"`) only in `BOTH` mode. `PERSONAL_ONLY` applications `MUST NOT` receive a login-context challenge.
 - Login continuation credentials are not business API credentials. They may call only the documented login-context continuation endpoints, must expire quickly, and must bind to the verified user, tenant, login attempt, and allowed organization ids.
 - The final login-context continuation request `MUST` verify:
   - `login_scope = "TENANT"` issues a personal session with `organization_id = 0` or absent and `login_scope = "TENANT"`
@@ -244,6 +278,7 @@ Rules:
 - `user_surface.organizationMember` reflects persistent membership and `MAY` remain `true` while `login_scope = "TENANT"`. Data access and backend-api authorization `MUST` use `login_scope` and `organization_id`, not `user_surface` alone.
 - Backend APIs `MUST` accept personal tenant sessions (`login_scope = "TENANT"` with `organization_id = 0` or absent) for tenant/platform operations, subject to per-route permission checks (or an equivalent host-level admin boundary). Organization-scoped operations — routes nested under an organization or carrying organization-domain write permissions — `MUST` require an `ORGANIZATION` session (or a platform wildcard grant); a personal tenant session alone does not grant organization-scoped backend access.
 - Whether an application offers personal/enterprise login and registration channels is a per-application configuration (`iam_application_login_policy`, keyed by tenant + deploy application anchor). Resolution precedence `MUST` be: the application's saved row, then the deployment-level policy (environment/injected), then all-channels-open. At least one login channel `MUST` remain enabled per application. The login surface reads the resolved switches from runtime metadata (`accountScopePolicy`), and every credential-entry, continuation, and context-switch path `MUST` re-enforce them server-side for the target application. The `extensions` object of the row is the reserved extension point for future application-configuration sections; unknown keys `MUST` be preserved verbatim.
+- Deployment alignment is normative: a dedicated-mode application (`PERSONAL_ONLY` or `ENTERPRISE_ONLY`) `MUST` have its mode written as a saved per-application policy row for every tenant it serves (keyed by tenant, organization `"0"`, and the runtime application anchor resolved from the bootstrap credential — never assumed from the application slug); the frontend wire declaration, the frontend `requiredLoginScope` gate, and the backend policy row `MUST` all agree on the same mode. A dedicated frontend with no saved row (silently `BOTH`) is a deployment defect: implicit logins fall back to personal sessions that the frontend gate then rejects. Registration channels `MUST` align with login channels for dedicated-mode applications (a registration channel whose login channel is disabled `MUST` also be disabled), unless the product records an explicit register-then-convert flow in the row `extensions`.
 - Refresh and session rotation `MUST` preserve the active `login_scope` and `organization_id` unless the user explicitly switches context through the documented current-session update flow.
 - Login, registration, OAuth, QR, session-bridge, and refresh flows `MUST NOT` synthesize tenant, organization, user, chat id, display name, or relationship state from the submitted account string, email normalization, demo defaults, or mock profile objects.
 - Login output `MUST` map the session into exactly one actor/surface/scope row from `PERMISSION_STANDARD_SPEC.md`. C-end app users, organization admin users, platform system admins, platform super admins, and service principals must follow the actor initialization and default grant matrix in `PERMISSION_STANDARD_SPEC.md`; they must not share implicit permission initialization logic.

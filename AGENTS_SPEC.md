@@ -131,6 +131,8 @@ Existing managed blocks include `SDKWORK-NAMING-STANDARD` (Rust naming and depen
 
 Every repository and application root `AGENTS.md` `MUST` also carry the `SDKWORK-TENANT-IDENTITY-STANDARD` managed sync block defined by `API_SPEC.md` section 10. It states that the caller's tenant and organization are server-resolved from the verified credential, that a client `MUST NOT` decode a JWT to obtain them or pass its own tenant id as an ambient selector, and that the only permitted client-supplied tenant and organization ids are *target* ids of a `backend-admin` or platform-scoped administration operation (tenant and organization CRUD, cross-tenant membership, installation or application provisioning) verified server-side. This discipline is propagated mechanically because per-repository hand-written guidance repeatedly lost it, and the failure it prevents is a request aborted before dispatch that makes routing, account-group selection, and mock accounts unreachable. It is tool-owned on the same terms as the other managed blocks: do not hand-edit it, do not restate its rules in an authored section, and re-run `node ../sdkwork-specs/tools/sync-agent-tenant-identity-standard.mjs --root . --apply` to refresh it.
 
+Every classified independent module `AGENTS.md` — repository root name matching `^sdkwork-(?:.+-)?(admin|portal)$`, for example `sdkwork-enterprise-admin` or `sdkwork-birdcoder2-portal` — `MUST` additionally carry the conditional `SDKWORK-FRONTEND-ONLY-NO-RUST-BACKEND-STANDARD` managed sync block defined by `MODULE_SPEC.md` section 4.3. It states that the module is frontend-only, that it `MUST NOT` author a Rust backend (no Cargo workspace, no `crates/`/`services/` trees, no route/assembly/service/repository crates, no backend API owned here), that it consumes backend-api/app-api through generated SDKs with missing operations fixed in the owning domain repository, and that pre-existing Rust surface is lawful only through a written-reason entry in `specs/frontend-only-no-rust-backend.allow.json`. Unlike the unconditional blocks, this one is classification-conditional: the sync tool writes it **only** into classified `sdkwork-` modules and skips every other root untouched, because a domain repository that legitimately owns Rust crates must never carry a false frontend-only claim — and the standard applies only to `sdkwork-` projects, so a non-prefixed `foo-admin` root is never a target. It is tool-owned on the same terms: do not hand-edit it, do not restate its rules in an authored section, and re-run `node ../sdkwork-specs/tools/sync-agent-frontend-only-no-rust-backend-standard.mjs --root . --apply` to refresh it. Verify with `node ../sdkwork-specs/tools/check-frontend-only-no-rust-backend.mjs --root .`.
+
 ## 5. Required Specs By Task Type
 
 `AGENTS.md` must map common task types to the minimum specs agents read before editing.
@@ -156,6 +158,7 @@ Every repository and application root `AGENTS.md` `MUST` also carry the `SDKWORK
 | SDK generation/consumption | `COMPOSABLE_ARCHITECTURE_SPEC.md` when dependency SDKs, runtime surfaces, or component ports are touched, `SDK_SPEC.md`, `SDK_WORKSPACE_GENERATION_SPEC.md`, `RPC_SDK_WORKSPACE_SPEC.md` when RPC SDKs are touched, `API_SPEC.md`, `TEST_SPEC.md` |
 | Read-only upstream source under `external/`, `third_party/`, or `vendor/` | `DEPENDENCY_MANAGEMENT_SPEC.md`, `INTEGRATION_SPEC.md`, `SUPPLY_CHAIN_SECURITY_SPEC.md`, `TEST_SPEC.md`, plus only the touched language/framework spec |
 | Composable module or dependency integration | `COMPOSABLE_ARCHITECTURE_SPEC.md`, `COMPONENT_SPEC.md`, `MODULE_SPEC.md`, `APP_COMPOSITION_SPEC.md`, `APP_SDK_INTEGRATION_SPEC.md`, `APP_PERMISSION_COMPOSITION_SPEC.md`, `DEPENDENCY_MANAGEMENT_SPEC.md`, `TEST_SPEC.md`, plus the touched frontend/Rust/API specs |
+| Independent `sdkwork-*-admin` / `sdkwork-*-portal` module (frontend-only), or any request for Rust backend work inside one | `MODULE_SPEC.md` §4.3 first, then `BACKEND_UI_SPEC.md` for the `backend-admin` surface or `APP_SDK_INTEGRATION_SPEC.md` for SDK consumption | Refuse the Rust backend work and redirect it to the owning domain repository (`SOUL.md` §7); verify with `tools/check-frontend-only-no-rust-backend.mjs` and `tools/sync-agent-frontend-only-no-rust-backend-standard.mjs --check`. Classification applies only to `sdkwork-` projects |
 | RPC contracts / gRPC services | `RPC_SPEC.md`, `RPC_SDK_WORKSPACE_SPEC.md`, `RPC_FRAMEWORK_SPEC.md`, `DISCOVERY_SPEC.md`, `RPC_RESILIENCE_SPEC.md`, `SECURITY_SPEC.md`, `OBSERVABILITY_SPEC.md`, `TEST_SPEC.md` |
 | Service discovery / dynamic RPC resolution | `DISCOVERY_SPEC.md`, `RPC_FRAMEWORK_SPEC.md`, `APP_RUNTIME_TOPOLOGY_SPEC.md`, `ENVIRONMENT_SPEC.md`, `DEPLOYMENT_SPEC.md`, `TEST_SPEC.md` |
 | App identity/release | `APP_MANIFEST_SPEC.md`, `CONFIG_SPEC.md`, `DEPLOYMENT_SPEC.md` |
@@ -230,7 +233,7 @@ Use this repository's package manifest scripts. Record commands and outputs. Del
 
 ## Task-Specific Standards
 
-Keep task triggers concise. API work loads `API_SPEC.md`; list/search work loads `PAGINATION_SPEC.md`; source config work loads `SOURCE_CONFIG_SPEC.md`. Client root work loads `APP_CLIENT_ARCHITECTURE_ALIGNMENT_SPEC.md` plus the matching root architecture standard, and `DESKTOP_APP_ARCHITECTURE_SPEC.md` for any Tauri, Electron, or Capacitor desktop host. Link the authority and validator instead of copying its normative body into `AGENTS.md`.
+Keep task triggers concise. API work loads `API_SPEC.md`; list/search work loads `PAGINATION_SPEC.md`; source config work loads `SOURCE_CONFIG_SPEC.md`. An independent `sdkwork-*-admin` / `sdkwork-*-portal` module is frontend-only (`MODULE_SPEC.md` §4.3): never author Rust backend work there — consume the owning domain backend through generated SDKs and verify with `check-frontend-only-no-rust-backend.mjs`. Client root work loads `APP_CLIENT_ARCHITECTURE_ALIGNMENT_SPEC.md` plus the matching root architecture standard, and `DESKTOP_APP_ARCHITECTURE_SPEC.md` for any Tauri, Electron, or Capacitor desktop host. Link the authority and validator instead of copying its normative body into `AGENTS.md`.
 ```
 
 ## 8. Compatibility Shim Templates
@@ -279,6 +282,14 @@ Validation should check:
 - `AGENTS.md` carries the current `SDKWORK-ROLLBACK-RESTRICTION-STANDARD`
   managed block; verify with
   `node ../sdkwork-specs/tools/sync-agent-rollback-restriction-standard.mjs --root . --check`.
+- A classified `sdkwork-*-admin` / `sdkwork-*-portal` independent module
+  carries the current `SDKWORK-FRONTEND-ONLY-NO-RUST-BACKEND-STANDARD`
+  managed block and contains no authored Rust backend surface outside a
+  written-reason allowlist entry; verify with
+  `node ../sdkwork-specs/tools/sync-agent-frontend-only-no-rust-backend-standard.mjs --root . --check`
+  and `node ../sdkwork-specs/tools/check-frontend-only-no-rust-backend.mjs --root .`.
+  Non-classified roots (including every non-`sdkwork-` project) must not
+  carry the block.
 - `AGENTS.md` and repository scripts contain no `git rm -r`, no `git rm` over a
   directory or pattern, no `git clean -f*`, and no wildcard in a mutating
   deletion argument position; audit with
