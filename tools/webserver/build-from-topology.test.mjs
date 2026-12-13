@@ -6,6 +6,8 @@ import {
   hostsForSurface,
   buildWebserverDocs,
   webserverSurfaces,
+  certNameFromHost,
+  productionHostsForSurface,
 } from './build-from-topology.mjs';
 
 import {
@@ -13,6 +15,7 @@ import {
   hostsForRoleAcrossBases,
   expandSurfaceMultiBase,
   isPublicHostCompliant,
+  isPublicHostSyntaxCompliant,
 } from './host-registry.mjs';
 
 test('hostsForRoleAcrossBases covers every registered base domain', () => {
@@ -131,4 +134,28 @@ test('buildWebserverDocs splits production TLS by base domain', () => {
       'application.public-ingress': { httpHost: 'ignored.sdkwork.com' },
     },
   }), ['platform.api-gateway']);
+});
+
+test('customer-managed domains pass the public-host syntax check', () => {
+  assert.equal(isPublicHostSyntaxCompliant('shop.customer.example'), true);
+  assert.equal(isPublicHostSyntaxCompliant('app.customer.example.co.uk'), true);
+  assert.equal(isPublicHostSyntaxCompliant('shop-prod.customer.example'), true);
+  assert.equal(isPublicHostSyntaxCompliant('dev-shop.customer.example'), true);
+  assert.equal(isPublicHostSyntaxCompliant('xn--fsq.xn--0zwm56d'), true);
+  assert.equal(isPublicHostSyntaxCompliant('Shop.customer.example'), false);
+  assert.equal(isPublicHostSyntaxCompliant('shop_customer.example'), false);
+  assert.equal(isPublicHostSyntaxCompliant('shop.customer.example.'), false);
+  assert.equal(isPublicHostSyntaxCompliant('shop..customer.example'), false);
+  assert.equal(isPublicHostSyntaxCompliant('shop.internal.example'), false);
+  assert.equal(isPublicHostSyntaxCompliant('localhost'), false);
+  assert.equal(isPublicHostCompliant('shop.customer.example'), false);
+});
+
+test('customer-managed hosts keep their own certificate coverage key', () => {
+  assert.equal(certNameFromHost('im.sdkwork.com'), 'sdkwork.com');
+  assert.equal(certNameFromHost('shop.customer.example'), 'shop.customer.example');
+  assert.deepEqual(
+    productionHostsForSurface({ httpHost: 'shop.customer.example' }),
+    ['shop.customer.example'],
+  );
 });

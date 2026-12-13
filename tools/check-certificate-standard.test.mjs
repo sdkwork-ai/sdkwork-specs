@@ -30,6 +30,17 @@ function cleanup(root) {
   }
 }
 
+function linkFixedNames(domainDir, versionDir) {
+  for (const name of ['cert.pem', 'chain.pem', 'fullchain.pem', 'privkey.pem']) {
+    const link = path.join(domainDir, name);
+    if (process.platform === 'win32') {
+      fs.copyFileSync(path.join(versionDir, name), link);
+    } else {
+      fs.symlinkSync(`current/${name}`, link);
+    }
+  }
+}
+
 const CANONICAL_TOML = `[http.certificates."im.sdkwork.com"]
 certFile = "/etc/sdkwork/certs/im.sdkwork.com/fullchain.pem"
 certKeyFile = "/etc/sdkwork/certs/im.sdkwork.com/privkey.pem"
@@ -137,6 +148,48 @@ test('certs:// references are accepted', () => {
       '"/etc/sdkwork/certs/im.sdkwork.com/chain.pem"',
       '"certs://im.sdkwork.com/chain.pem"',
     ),
+  );
+  const result = run(root);
+  cleanup(root);
+  assert.equal(result.status, 0, result.stderr);
+});
+
+test('acme shorthand must be a coverage key matching the certificate name', () => {
+  const root = makeRoot();
+  const toml = (value) => `[http.certificates."shop.customer.example"]
+acme = "${value}"
+`;
+  write(root, 'deployments/webserver/server.common.toml', toml('shop.customer.example'));
+  const ok = run(root);
+  assert.equal(ok.status, 0, ok.stderr);
+
+  write(root, 'deployments/webserver/server.common.toml', toml('other.customer.example'));
+  const mismatch = run(root);
+  assert.equal(mismatch.status, 1);
+  assert.match(mismatch.stderr, /cert\.name-mismatch/u);
+
+  write(root, 'deployments/webserver/server.common.toml', toml('*.customer.example'));
+  const invalid = run(root);
+  assert.equal(invalid.status, 1);
+  assert.match(invalid.stderr, /cert\.acme-key/u);
+
+  write(
+    root,
+    'deployments/webserver/server.common.toml',
+    '[http.certificates."shop.customer.example"]\ncertFile = "certs://letsencrypt/fullchain.pem"\n',
+  );
+  const retired = run(root);
+  cleanup(root);
+  assert.equal(retired.status, 1);
+  assert.match(retired.stderr, /cert\.key-retired/u);
+});
+
+test('private CA trust references are accepted without a coverage-key match', () => {
+  const root = makeRoot();
+  write(
+    root,
+    'deployments/webserver/server.common.toml',
+    '[http.certificates."im.sdkwork.com"]\nchainFile = "certs://_ca/clients.pem"\n',
   );
   const result = run(root);
   cleanup(root);
@@ -288,6 +341,14 @@ test('inventory validates meta, current, and key mode', () => {
       wildcards: ['*.app.sdkwork.com'],
       generation,
       fingerprintSha256: 'a'.repeat(64),
+      source: 'acme',
+      ca: 'letsencrypt',
+      keyAlgorithm: 'ecdsa-p256',
+      notBefore: '2026-12-13T00:00:00Z',
+      notAfter: '2027-03-13T00:00:00Z',
+      issuedAt: '2026-12-13T00:00:00Z',
+      renewAfter: '2027-02-11T00:00:00Z',
+      owner: 'platform-edge',
     }),
   );
   if (process.platform === 'win32') {
@@ -295,6 +356,7 @@ test('inventory validates meta, current, and key mode', () => {
   } else {
     fs.symlinkSync(path.join('versions', generation), path.join(domainDir, 'current'));
   }
+  linkFixedNames(domainDir, versionDir);
 
   const ok = run(root, '--certs-root', certsRoot);
   assert.equal(ok.status, 0, ok.stderr);
@@ -309,6 +371,14 @@ test('inventory validates meta, current, and key mode', () => {
       wildcards: ['*.wrong.sdkwork.com'],
       generation,
       fingerprintSha256: 'a'.repeat(64),
+      source: 'acme',
+      ca: 'letsencrypt',
+      keyAlgorithm: 'ecdsa-p256',
+      notBefore: '2026-12-13T00:00:00Z',
+      notAfter: '2027-03-13T00:00:00Z',
+      issuedAt: '2026-12-13T00:00:00Z',
+      renewAfter: '2027-02-11T00:00:00Z',
+      owner: 'platform-edge',
     }),
   );
   const broken = run(root, '--certs-root', certsRoot);
@@ -316,4 +386,46 @@ test('inventory validates meta, current, and key mode', () => {
   assert.equal(broken.status, 1);
   assert.match(broken.stderr, /inventory\.meta-key/u);
   assert.match(broken.stderr, /inventory\.wildcard-key/u);
+});
+
+test('inventory requires the fixed symlinks through current', () => {
+  const root = makeRoot();
+  const certsRoot = path.join(root, 'certs');
+  const generation = '20261213T143000Z-3f9a1c2b';
+  const domainDir = path.join(certsRoot, 'shop.customer.example');
+  const versionDir = path.join(domainDir, 'versions', generation);
+  fs.mkdirSync(versionDir, { recursive: true });
+  for (const name of ['cert.pem', 'chain.pem', 'fullchain.pem', 'privkey.pem']) {
+    fs.writeFileSync(path.join(versionDir, name), 'placeholder\n');
+  }
+  fs.writeFileSync(
+    path.join(domainDir, 'meta.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      coverageKey: 'shop.customer.example',
+      sans: ['shop.customer.example'],
+      wildcards: [],
+      generation,
+      fingerprintSha256: 'b'.repeat(64),
+      source: 'operator',
+      ca: 'customer-ca',
+      keyAlgorithm: 'rsa-2048',
+      notBefore: '2026-12-13T00:00:00Z',
+      notAfter: '2027-12-13T00:00:00Z',
+      issuedAt: '2026-12-13T00:00:00Z',
+      renewAfter: '2027-11-13T00:00:00Z',
+      owner: 'customer-ops',
+    }),
+  );
+  if (process.platform === 'win32') {
+    fs.symlinkSync(versionDir, path.join(domainDir, 'current'), 'junction');
+  } else {
+    fs.symlinkSync(path.join('versions', generation), path.join(domainDir, 'current'));
+  }
+
+  const result = run(root, '--certs-root', certsRoot);
+  cleanup(root);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /inventory\.link-missing/u);
+  assert.match(result.stderr, /shop\.customer\.example/u);
 });

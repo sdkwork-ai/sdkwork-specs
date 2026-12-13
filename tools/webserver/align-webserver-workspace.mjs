@@ -19,7 +19,8 @@ import { DEFAULT_WORKSPACE_ROOT } from '../lib/workspace-root.mjs';
 
 let yaml = null;
 try {
-  ({ default: yaml } = await import('js-yaml'));
+  const mod = await import('js-yaml');
+  yaml = mod?.load ? mod : (mod?.default?.load ? mod.default : null);
 } catch {
   yaml = null;
 }

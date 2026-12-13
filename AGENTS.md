@@ -162,7 +162,7 @@ Choose only the narrowest commands selected by the changed standard; this is not
 | Repository/generated-state layout | `node tools/check-workspace-layout.mjs --root .` and `node --test tools/check-workspace-layout.test.mjs` |
 | Validator or tool implementation | The matching `node --test tools/<tool>.test.mjs` and the tool's narrow `--root .` check |
 | Application assets standard or asset tool change | `node tools/check-app-assets-standard.mjs --root .`, `node --test tools/check-app-assets-standard.test.mjs`, `node --test tools/bootstrap-app-assets.test.mjs`, and `node --test tools/check-app-manifest-standard.test.mjs` |
-| Certificate inventory, TLS policy, or certificate tool change | `node tools/check-certificate-standard.mjs --root .`, `node --test tools/check-certificate-standard.test.mjs`, `node --test tools/webserver/cert-paths.test.mjs`, and `node --test tools/check-webserver-toml-standard.test.mjs` |
+| Certificate inventory, TLS policy, or certificate tool change | `node tools/check-certificate-standard.mjs --root .`, `node --test tools/check-certificate-standard.test.mjs`, `node --test tools/webserver/cert-paths.test.mjs`, `node --test tools/webserver/build-from-topology.test.mjs`, and `node --test tools/check-webserver-toml-standard.test.mjs` |
 | Pad application standard or tablet adaptation tool change | `node tools/check-tablet-adaptation.mjs --root .`, `node --test tools/check-tablet-adaptation.test.mjs`, `node tools/check-client-host-packages.mjs --root .`, and `node --test tools/check-client-host-packages.test.mjs` |
 | API, SDK, composition, workspace, runtime, or other domain standard | The validator and test command required by the affected authority and `TEST_SPEC.md`; use `--workspace ..` only when the change actually crosses repository roots |
 | Broad cross-contract change | `node tools/verify-repo.mjs --root .` after the narrow checks pass |
@@ -199,6 +199,45 @@ Those authorities define the permission-inheritance and normalized route-collisi
 ## Task-Specific Standards
 
 API work loads `API_SPEC.md` and its validators. List/search work loads `PAGINATION_SPEC.md` and `check-pagination.mjs`. Source configuration work loads `SOURCE_CONFIG_SPEC.md` and `check-source-config-standard.mjs`. Web server configuration work loads `SDKWORK_WEBSERVER_SPEC.md` and `check-webserver-toml-standard.mjs`. Certificate inventory, TLS policy, HTTPS ingress, renewal, or certificate migration work loads `CERTIFICATE_SPEC.md` and `check-certificate-standard.mjs`; the web server spec references that layout instead of restating it. Upload, file-storage, download, Drive Uploader, or app-upload work loads `DRIVE_SPEC.md`; an application upload declaration is authored at `<application-root>/specs/upload.declaration.json` per `DRIVE_SPEC.md` section 18, and `MEDIA_RESOURCE_SPEC.md` is added when a media representation contract is touched. Rollback, restore, and defect-repair work loads `ROLLBACK_RESTRICTION_SPEC.md` and `sync-agent-rollback-restriction-standard.mjs`. Client application root work loads `APP_CLIENT_ARCHITECTURE_ALIGNMENT_SPEC.md` plus the matching root architecture standard, and loads `APP_PAD_ARCHITECTURE_SPEC.md` for a tablet-first pad root, `DESKTOP_APP_ARCHITECTURE_SPEC.md` for any Tauri, Electron, or Capacitor desktop host or `APP_H5_ARCHITECTURE_SPEC.md` §8 for the one H5 Capacitor mobile host. UI iconography, tab-bar icon, sidebar/navigation-rail icon, stateful toggle glyph, or icon-set work loads `ICON_SPEC.md`. Independent `sdkwork-*-admin` / `sdkwork-*-portal` module work loads `MODULE_SPEC.md` §4.3: classified modules are frontend-only and must never receive Rust backend work (no Cargo workspace, no `crates/`/`services/` trees) — consume the owning domain backend through generated SDKs instead, and verify with `tools/check-frontend-only-no-rust-backend.mjs`. Desktop host package naming is owned by `NAMING_SPEC.md` §3 and the `desktop:*` command family by `PNPM_SCRIPT_SPEC.md` §4.1.1. Link these authorities instead of copying their normative bodies into `AGENTS.md`.
+
+## Certificate And HTTPS Deployment
+
+Authority: `CERTIFICATE_SPEC.md`. This section is the deployment summary; the
+spec wins on detail.
+
+- **Inventory.** Certificates live on the host under
+  `/etc/sdkwork/certs/<coverage-key>/`. One directory per certificate, named by
+  the exact host or the wildcard suffix; the retired `letsencrypt/` segment is
+  not used. `SDKWORK_CERTS_DIR` overrides the root only for containers/tests.
+- **Files.** `fullchain.pem`, `privkey.pem`, `chain.pem`, and `cert.pem` are
+  symlinks through `current` -> `versions/<generation>/`; `meta.json` records
+  the generation. `privkey.pem` is `0640 root:sdkwork`; directories are `0750`.
+- **Any domain.** Platform hosts, customer-owned domains, deep subdomains, and
+  IDN A-labels all use the same layout. Declare the host in
+  `deployments/deploy.yaml` (`expose.domain`/`aliases`) or
+  `specs/topology.spec.json` (`cloudPublicHosts`), then point `expose.tls` at
+  the coverage key. A custom host needs no base-domain code change and does not
+  join the brand-domain family (`APP_RUNTIME_TOPOLOGY_NAMING.md` §9.3).
+- **Issuance.** ACME v2 from the host worker: `http-01` for exact hosts,
+  `dns-01` for wildcards; Let's Encrypt staging outside production; CAA must
+  authorize the CA. The webserver never runs ACME.
+- **Update.** Renew at `max(30 days, 1/3 lifetime)`; publish with one atomic
+  rename of `current`; reload the edge (`sdkwork-webserver tls reload
+  --coverage-key <key>`) and verify with an SNI probe; roll back on failure.
+- **Edge and containers.** TLS terminates once at `sdkwork-webserver`; PC, H5,
+  and static surfaces reuse the site certificate. Containers mount
+  `/etc/sdkwork/certs:/etc/sdkwork/certs:ro` and receive the inventory group;
+  certificates are never baked into images or bundles.
+- **TLS policy.** TLS 1.2/1.3 only, HSTS in production, no HPKP, no TLS
+  1.0/1.1, session tickets off; see `CERTIFICATE_SPEC.md` §7.
+- **Forbidden.** Private keys or certificate material in git, images, or
+  bundles; `/opt/certs/letsencrypt/live/`; hard-coded base domains; in-place
+  overwrite of the fixed certificate files.
+- **Verify.** `node tools/check-certificate-standard.mjs --root .`,
+  `node --test tools/check-certificate-standard.test.mjs`,
+  `node --test tools/webserver/cert-paths.test.mjs`,
+  `node --test tools/webserver/build-from-topology.test.mjs`, and
+  `node --test tools/check-webserver-toml-standard.test.mjs`.
 
 ## Rollback Restriction And Fix-Forward
 

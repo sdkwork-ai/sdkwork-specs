@@ -19,7 +19,13 @@ import { GATEWAY_SNIPPET_PATHS } from './gateway-snippets.mjs';
 import { ADAPTIVE_SNIPPET_PATHS } from './adaptive-web-snippets.mjs';
 import { moduleUsesAdaptiveWebEdge, isEdgeProxyOnlyModule } from './expose-mode.mjs';
 import { retiredNginxDiagnostics, retiredNginxKeys } from './retired-nginx.mjs';
-import { isPublicHostCompliant, normalizeHost, PLATFORM_GATEWAY_ROLE, baseDomainFromHost } from './host-registry.mjs';
+import {
+  isPublicHostCompliant,
+  isPublicHostSyntaxCompliant,
+  normalizeHost,
+  PLATFORM_GATEWAY_ROLE,
+  baseDomainFromHost,
+} from './host-registry.mjs';
 import {
   CANONICAL_CERT_FILES,
   SDKWORK_CERT_ROOT,
@@ -33,7 +39,8 @@ export { TomlSubsetError };
 
 let yaml = null;
 try {
-  ({ default: yaml } = await import('js-yaml'));
+  const mod = await import('js-yaml');
+  yaml = mod?.load ? mod : (mod?.default?.load ? mod.default : null);
 } catch {
   yaml = null;
 }
@@ -124,6 +131,64 @@ function isPlainObject(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/**
+ * Public hosts a deployment declares outside the framework base-domain registry:
+ * `deployments/deploy.yaml` expose items and `specs/topology.spec.json`
+ * `cloudPublicHosts`. W24 uses this set to accept customer-managed domains
+ * (`CERTIFICATE_SPEC.md` section 3.4) while still rejecting undeclared hosts.
+ * @param {string} moduleRoot - Module repository root.
+ * @returns {Set<string>} Normalized declared hosts.
+ */
+function collectDeclaredPublicHosts(moduleRoot) {
+  const hosts = new Set();
+  const add = (value) => {
+    const normalized = normalizeHost(value);
+    if (normalized) hosts.add(normalized);
+  };
+
+  const deployYaml = path.join(moduleRoot, 'deployments', 'deploy.yaml');
+  if (yaml && fs.existsSync(deployYaml)) {
+    try {
+      const parsed = yaml.load(fs.readFileSync(deployYaml, 'utf8'));
+      const blocks = parsed?.profiles && typeof parsed.profiles === 'object'
+        ? Object.values(parsed.profiles)
+        : parsed?.expose
+          ? [parsed]
+          : [];
+      for (const block of blocks) {
+        for (const item of block?.expose ?? []) {
+          if (typeof item === 'string') {
+            add(item);
+            continue;
+          }
+          add(item?.domain);
+          for (const alias of item?.aliases ?? []) add(alias);
+        }
+      }
+    } catch {
+      // Unparseable deploy.yaml is reported by check-deploy-standard.
+    }
+  }
+
+  const topologyPath = path.join(moduleRoot, 'specs', 'topology.spec.json');
+  if (fs.existsSync(topologyPath)) {
+    try {
+      const topology = JSON.parse(fs.readFileSync(topologyPath, 'utf8'));
+      for (const surface of Object.values(topology?.cloudPublicHosts ?? {})) {
+        add(surface?.httpHost);
+        for (const host of surface?.httpHosts ?? []) add(host);
+        for (const environment of Object.values(surface?.environments ?? {})) {
+          add(environment?.httpHost);
+          for (const host of environment?.httpHosts ?? []) add(host);
+        }
+      }
+    } catch {
+      // Topology schema errors belong to the topology gate.
+    }
+  }
+  return hosts;
+}
+
 function validateTls(tls, http, pathText, errors, warnings, ctx) {
   if (!isPlainObject(tls)) {
     push(errors, pathText, 'must be a table');
@@ -157,6 +222,9 @@ function validateCertificate(cert, pathText, errors, warnings, ctx) {
     return;
   }
   checkUnknownKeys(CERT_KEYS, cert, pathText, errors, warnings, ctx);
+  const certificateName = pathText.startsWith('http.certificates.')
+    ? pathText.slice('http.certificates.'.length)
+    : null;
   const hasAcme = cert.acme !== undefined;
   const hasFiles = cert.certFile !== undefined || cert.certKeyFile !== undefined;
   if (hasAcme && hasFiles) {
@@ -164,6 +232,21 @@ function validateCertificate(cert, pathText, errors, warnings, ctx) {
   }
   if (!hasAcme && (!cert.certFile || !cert.certKeyFile)) {
     push(errors, pathText, 'requires certFile and certKeyFile, or acme');
+  }
+  if (hasAcme) {
+    if (typeof cert.acme !== 'string' || !isCoverageKey(cert.acme)) {
+      push(
+        errors,
+        `${pathText}.acme`,
+        'must be a coverage key (lowercase DNS name) that resolves to the canonical inventory files (CERTIFICATE_SPEC section 4.2)',
+      );
+    } else if (certificateName && cert.acme !== certificateName) {
+      push(
+        errors,
+        pathText,
+        `certificate name "${certificateName}" must equal its coverage key "${cert.acme}" (CERTIFICATE_SPEC section 4.2)`,
+      );
+    }
   }
   let nameMismatchReported = false;
   for (const fileKey of ['certFile', 'certKeyFile', 'chainFile']) {
@@ -189,7 +272,14 @@ function validateCertificate(cert, pathText, errors, warnings, ctx) {
     let referenceKey = null;
     if (value.startsWith('certs://')) {
       const parts = value.slice('certs://'.length).split('/');
-      if (parts.length !== 2 || !isCoverageKey(parts[0]) || !CANONICAL_CERT_FILES.includes(parts[1])) {
+      const reservedFile = parts.length === 2
+        && parts[0].startsWith('_')
+        && (parts[1] === 'crl.pem' || parts[1] === 'clients.pem');
+      if (
+        parts.length !== 2
+        || !(isCoverageKey(parts[0]) || /^_[a-z0-9]+$/u.test(parts[0]))
+        || !(CANONICAL_CERT_FILES.includes(parts[1]) || reservedFile)
+      ) {
         push(
           errors,
           `${pathText}.${fileKey}`,
@@ -226,10 +316,13 @@ function validateCertificate(cert, pathText, errors, warnings, ctx) {
       continue;
     }
 
-    const certificateName = pathText.startsWith('http.certificates.')
-      ? pathText.slice('http.certificates.'.length)
-      : null;
-    if (certificateName && referenceKey && referenceKey !== certificateName && !nameMismatchReported) {
+    if (
+      certificateName
+      && referenceKey
+      && !referenceKey.startsWith('_')
+      && referenceKey !== certificateName
+      && !nameMismatchReported
+    ) {
       nameMismatchReported = true;
       push(
         errors,
@@ -910,6 +1003,7 @@ function validateWebserverSurface(moduleRoot, options) {
       docs[ENVIRONMENT_FILE_NAMES[environment]],
     ]),
   );
+  const declaredPublicHosts = collectDeclaredPublicHosts(moduleRoot);
 
   // W20: role keys and inherited identity.
   if (common.profile !== undefined) {
@@ -1006,9 +1100,11 @@ function validateWebserverSurface(moduleRoot, options) {
       const envDoc = environmentDocs[environment];
       for (const server of envDoc?.http?.server ?? []) {
         for (const host of server.serverName ?? []) {
-          if (!isPublicHostCompliant(host)) {
+          const declaredCustomHost = declaredPublicHosts.has(normalizeHost(host))
+            && isPublicHostSyntaxCompliant(host);
+          if (!isPublicHostCompliant(host) && !declaredCustomHost) {
             errors.push(
-              `server.${environment}.toml serverName "${host}": not a registered public host per APP_RUNTIME_TOPOLOGY_NAMING.md §9 (W24)`,
+              `server.${environment}.toml serverName "${host}": not a registered public host and not declared by deployments/deploy.yaml or cloudPublicHosts per APP_RUNTIME_TOPOLOGY_NAMING.md §9 (W24)`,
             );
           }
           if (

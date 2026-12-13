@@ -298,7 +298,9 @@ role and the base domain; production hosts carry no suffix.
 ```text
 <public-host> = <host-role>[-<environment-suffix>].<base-domain>   (non-production)
 <public-host> = <host-role>.<base-domain>                          (production)
-<base-domain> ∈ the product's registered base domain set
+<base-domain> ∈ the product's registered base domain set,
+                or a customer-managed base declared for that deployment
+                in cloudPublicHosts / deploy.yaml
 ```
 
 | environment   | environment-suffix | `<application-code>` role example (IM) | `api` role example        |
@@ -348,6 +350,11 @@ Rules:
 
 * Customer-managed deployments may substitute their own base domain set with
   the same formula and `MUST` record the substitution in release metadata.
+  A customer domain whose base is outside the framework registry is a
+  deployment-level host: it is declared in `cloudPublicHosts` /
+  `deploy.yaml`, validated by W24 (`SDKWORK_WEBSERVER_SPEC.md`) after a public
+  host syntax check, covered by a certificate per `CERTIFICATE_SPEC.md`, and
+  `MUST NOT` be added to the brand-domain family.
 
 * Hosts `MUST` be registered per environment in `cloudPublicHosts.environments`
   (`APP_RUNTIME_TOPOLOGY_SPEC.md` section 4) or derivable from the
@@ -454,7 +461,9 @@ Rules:
 
 * This table and `tools/webserver/host-registry.mjs`
   `DEFAULT_PRODUCT_BASE_DOMAINS` are one registry: a base domain exists only
-  when both list it, and a host on an unregistered base is refused.
+  when both list it. A host on an unregistered base is refused unless the
+  deployment declares it as a customer-managed host in `cloudPublicHosts` /
+  `deploy.yaml`; that declaration never adds the base to this registry.
 
 * A repository `MUST NOT` introduce a base domain here. It orders and selects
   from this registry in `etc/brand-domains.json`, which puts its own brand

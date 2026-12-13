@@ -6,7 +6,12 @@ import path from 'node:path';
 
 import { LIFECYCLE_ENVIRONMENTS } from './layout-v3.mjs';
 import { serializeToml } from './serialize.mjs';
-import { filterCompliantHosts, isPublicHostCompliant, normalizeHost } from './host-registry.mjs';
+import {
+  filterCompliantHosts,
+  isPublicHostCompliant,
+  isRegisteredBaseDomain,
+  normalizeHost,
+} from './host-registry.mjs';
 import { platformCertificateRegistry } from './platform-certificates.mjs';
 import {
   gatewaySnippetInclude,
@@ -24,6 +29,10 @@ export const DEFAULT_STANDALONE_BIND = '127.0.0.1:3900';
 export function certNameFromHost(host) {
   const parts = host.split('.');
   if (parts.length < 2) return host;
+  // Platform hosts share the registered base-domain certificate; a
+  // customer-managed host uses its own name as the coverage key
+  // (CERTIFICATE_SPEC.md section 3.2).
+  if (!isRegisteredBaseDomain(host)) return host;
   return parts.slice(-2).join('.');
 }
 

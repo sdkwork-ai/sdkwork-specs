@@ -19,8 +19,10 @@ const CANONICAL_ROOT = '/etc/sdkwork/certs';
 const LEGACY_ROOT = '/etc/sdkwork/certs/letsencrypt';
 const RETIRED_ROOTS = ['/opt/certs/letsencrypt/live', '/opt/certs'];
 const CANONICAL_FILES = new Set(['cert.pem', 'chain.pem', 'fullchain.pem', 'privkey.pem']);
-const RESERVED_FILES = new Set(['crl.pem']);
+const RESERVED_FILES = new Set(['crl.pem', 'clients.pem']);
 const LEGACY_FILES = new Set(['key.pem', 'server.pem']);
+const META_SOURCES = new Set(['acme', 'operator', 'private-ca']);
+const META_KEY_ALGORITHMS = new Set(['ecdsa-p256', 'rsa-2048', 'rsa-3072']);
 const COVERAGE_KEY_RE = /^(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/;
 const WILDCARD_RE = /^\*\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/;
 const GENERATION_RE = /^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{8}$/;
@@ -101,6 +103,15 @@ function createReport(strict) {
 }
 
 function validateCoverageKey(key, report, file, line) {
+  if (key === 'letsencrypt') {
+    report.error(
+      'cert.key-retired',
+      file,
+      line,
+      'coverage key "letsencrypt" is a retired layout segment and MUST NOT name a certificate directory',
+    );
+    return;
+  }
   if (key.startsWith('_')) {
     if (!/^_[a-z0-9]+$/u.test(key)) {
       report.error('cert.key-reserved', file, line, `reserved inventory directory "${key}" must match ^_[a-z0-9]+$`);
@@ -237,17 +248,37 @@ function scanWebserverToml(text, rel, report) {
       continue;
     }
     const entry = /^\s*(certFile|certKeyFile|chainFile)\s*=\s*"([^"]*)"/u.exec(line);
-    if (!entry) continue;
-    const [, key, value] = entry;
-    const reference = validateReference(value, report, rel, i + 1, key);
-    if (!reference?.key || !currentCertificate || seen.has(currentCertificate)) continue;
+    if (entry) {
+      const [, key, value] = entry;
+      const reference = validateReference(value, report, rel, i + 1, key);
+      if (!reference?.key || !currentCertificate || seen.has(currentCertificate)) continue;
+      seen.add(currentCertificate);
+      if (!reference.key.startsWith('_') && reference.key !== currentCertificate) {
+        report.error(
+          'cert.name-mismatch',
+          rel,
+          i + 1,
+          `[http.certificates.${currentCertificate}] references directory "${reference.key}"; the certificate name must equal its coverage key (CERTIFICATE_SPEC section 4.2)`,
+        );
+      }
+      continue;
+    }
+    const acme = /^\s*acme\s*=\s*"([^"]*)"/u.exec(line);
+    if (!acme || !currentCertificate || seen.has(currentCertificate)) continue;
     seen.add(currentCertificate);
-    if (reference.key !== currentCertificate) {
+    if (!COVERAGE_KEY_RE.test(acme[1])) {
+      report.error(
+        'cert.acme-key',
+        rel,
+        i + 1,
+        `[http.certificates.${currentCertificate}] acme value "${acme[1]}" must be a coverage key (lowercase DNS name)`,
+      );
+    } else if (acme[1] !== currentCertificate) {
       report.error(
         'cert.name-mismatch',
         rel,
         i + 1,
-        `[http.certificates.${currentCertificate}] references directory "${reference.key}"; the certificate name must equal its coverage key (CERTIFICATE_SPEC section 4.2)`,
+        `[http.certificates.${currentCertificate}] acme value "${acme[1]}" must equal its coverage key (CERTIFICATE_SPEC section 4.2)`,
       );
     }
   }
@@ -415,6 +446,30 @@ function validateInventory(certsRoot, report) {
         }
       }
     }
+    for (const field of ['source', 'ca', 'keyAlgorithm', 'notBefore', 'notAfter', 'issuedAt', 'renewAfter', 'owner']) {
+      if (typeof meta[field] !== 'string' || meta[field].trim() === '') {
+        report.error('inventory.meta-field', metaPath, 0, `missing required string field "${field}"`);
+      }
+    }
+    if (typeof meta.source === 'string' && !META_SOURCES.has(meta.source)) {
+      report.error('inventory.meta-source', metaPath, 0, `source "${meta.source}" must be acme, operator, or private-ca`);
+    }
+    if (typeof meta.keyAlgorithm === 'string' && !META_KEY_ALGORITHMS.has(meta.keyAlgorithm)) {
+      report.error(
+        'inventory.meta-key-algorithm',
+        metaPath,
+        0,
+        `keyAlgorithm "${meta.keyAlgorithm}" must be ecdsa-p256, rsa-2048, or rsa-3072`,
+      );
+    }
+    for (const field of ['notBefore', 'notAfter', 'issuedAt', 'renewAfter']) {
+      if (typeof meta[field] === 'string' && !Number.isFinite(Date.parse(meta[field]))) {
+        report.error('inventory.meta-date', metaPath, 0, `${field} must be an ISO-8601 date-time`);
+      }
+    }
+    if (meta.renewBeforeDays !== undefined && !Number.isInteger(meta.renewBeforeDays)) {
+      report.error('inventory.meta-renew-before', metaPath, 0, 'renewBeforeDays must be an integer');
+    }
     const currentPath = path.join(domainDir, 'current');
     let currentTarget = null;
     try {
@@ -429,6 +484,31 @@ function validateInventory(certsRoot, report) {
         0,
         `current points at "${currentTarget}" but meta.json records "${meta.generation}"`,
       );
+    }
+    for (const name of CANONICAL_FILES) {
+      const link = path.join(domainDir, name);
+      let stat;
+      try {
+        stat = fs.lstatSync(link);
+      } catch {
+        report.error('inventory.link-missing', link, 0, `missing fixed ${name} link`);
+        continue;
+      }
+      if (process.platform === 'win32') continue;
+      if (!stat.isSymbolicLink()) {
+        report.error('inventory.link-type', link, 0, `fixed ${name} must be a symlink through current`);
+        continue;
+      }
+      let target;
+      try {
+        target = fs.readlinkSync(link);
+      } catch {
+        report.error('inventory.link-target', link, 0, `cannot read the fixed ${name} link`);
+        continue;
+      }
+      if (target !== `current/${name}`) {
+        report.error('inventory.link-target', link, 0, `fixed ${name} must point at current/${name}, not "${target}"`);
+      }
     }
     for (const name of CANONICAL_FILES) {
       const file = path.join(domainDir, 'versions', meta.generation, name);

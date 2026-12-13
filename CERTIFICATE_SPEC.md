@@ -1,7 +1,7 @@
 # Certificate And TLS Lifecycle Standard
 
-- Version: 1.0
-- Scope: TLS certificate inventory layout, coverage-key (domain) directory naming, ACME issuance, renewal and atomic publication, TLS serving policy, container and nginx assembly, expiry monitoring, migration from the retired `letsencrypt/` layout
+- Version: 1.1
+- Scope: TLS certificate inventory layout, coverage-key (domain) directory naming for any public or customer domain, ACME issuance, renewal and atomic publication, TLS serving policy, container and nginx assembly, expiry monitoring, migration from the retired `letsencrypt/` layout
 - Related: `RUNTIME_DIRECTORY_SPEC.md`, `NGINX_SPEC.md`, `SDKWORK_WEBSERVER_SPEC.md`, `SDKWORK_DEPLOY_SPEC.md`, `DEPLOYMENT_SPEC.md`, `DOCKER_SPEC.md`, `PACKAGING_SPEC.md`, `SECURITY_SPEC.md`, `OPERATIONS_SPEC.md`, `OBSERVABILITY_SPEC.md`, `APP_RUNTIME_TOPOLOGY_NAMING.md`, `APPLICATION_FACTORY_DEPLOYMENT_SPEC.md`, `MIGRATION_SPEC.md`, `TEST_SPEC.md`
 
 This standard is the single authority for where SDKWork stores TLS
@@ -107,7 +107,9 @@ Rules:
 | `privkey.pem` in every location | `0640` | `root:sdkwork` | Never world-readable; the edge reads through its group |
 | `cert.pem`, `chain.pem`, `fullchain.pem`, `meta.json` | `0644` | `root:sdkwork` | Public material |
 | `.lock` | `0600` | `root:root` | Worker-only |
-| `_acme/`, `_ca/` | `0700` | `root:root` | Credentials and trust material |
+| `_acme/` | `0700` | `root:root` | Account keys and DNS credentials; worker-only |
+| `_ca/` | `0750` | `root:sdkwork` | Private CA trust material the edge group must read |
+| `_ca/crl.pem`, `_ca/clients.pem` | `0644` | `root:sdkwork` | Public trust and revocation material |
 
 Rules:
 
@@ -138,7 +140,7 @@ collide):
 | Directory | Purpose | Contents |
 | --- | --- | --- |
 | `_acme/` | ACME account and challenge credentials | `accounts/<ca>/account.key` (`0600`), `dns/<provider>.secret` (`0600`), staging state |
-| `_ca/` | Private CA and mTLS trust material | `chain.pem`, `crl.pem`, client trust bundles |
+| `_ca/` | Private CA and mTLS trust material, group-readable by the edge | `chain.pem`, `crl.pem`, `clients.pem` |
 | `_legacy/` | Optional read-only archive during migration | Never referenced by a live configuration |
 
 ## 3. Coverage Key And Directory Naming
@@ -169,6 +171,8 @@ One certificate is one coverage key:
 | Wildcard `*.sdkwork.com` | `sdkwork.com` |
 | Wildcard `*.app.sdkwork.com` | `app.sdkwork.com` |
 | SAN certificate bound to a multi-base-domain site whose primary host is `router.sdkwork.com` | `router.sdkwork.com` |
+| Customer-owned domain `shop.customer.example` | `shop.customer.example` |
+| Wildcard for a customer suffix `*.shop.customer.example` | `shop.customer.example` |
 
 Rules:
 
@@ -202,6 +206,35 @@ When a host resolves its certificate, exactly one coverage key `MUST` win:
 An explicit certificate reference (the site's `tls` value or a
 `[http.certificates]` name) is authoritative; the ordering above applies when
 a host is resolved without one.
+
+### 3.4 Any Domain And Customer Domains
+
+The certificate layer is domain-agnostic: any syntactically valid DNS name is a
+valid coverage key. Serving a new host `MUST NOT` require a code change, a
+framework release, or a hard-coded base domain.
+
+Rules:
+
+- Customer-owned domains, deep subdomains (`app.eu.customer.example`), and
+  internationalized names stored as A-labels are supported exactly like
+  platform hosts. The directory name is the coverage key.
+- The host `MUST` still be registered for the deployment: it appears in
+  `deployments/deploy.yaml` `expose[].domain`/`aliases` or in
+  `specs/topology.spec.json` `cloudPublicHosts`. That declaration is what
+  `SDKWORK_WEBSERVER_SPEC.md` W24 accepts; an undeclared host is refused.
+- A customer domain whose base is outside the framework base-domain registry
+  is a deployment-level host, not a new brand-family base
+  (`APP_RUNTIME_TOPOLOGY_NAMING.md` section 9.3). It `MUST NOT` be added to the
+  brand family.
+- Wildcard coverage for customer subdomains follows section 3.2 and requires
+  `dns-01`; use one wildcard per customer suffix.
+- The browser CORS allowlist is a separate authority: a custom host `MUST` also
+  be allowlisted per `CORS_SPEC.md` before browser traffic is served.
+- `.local`, `.internal.example`, and single-label names are not public hosts;
+  they `MAY` use a private CA for internal services but `MUST NOT` be served on
+  the public edge.
+- The certificate inventory and `check-certificate-standard.mjs` do not consult
+  a base-domain list; they validate the name grammar, coverage, and files only.
 
 ## 4. References
 
@@ -239,6 +272,13 @@ chainFile = "certs://app.sdkwork.com/chain.pem"
 
 The certificate name and the directory name `MUST` be identical. A name that
 does not equal its path directory is a validation error, not a warning.
+
+`acme = "<coverage-key>"` is a shorthand for the canonical inventory files of
+that key: it is equivalent to
+`certs://<coverage-key>/{fullchain,privkey,chain}.pem`. The value `MUST` be a
+coverage key and `MUST` equal the table name. It does not grant the webserver
+permission to run ACME; the host worker still issues and publishes
+(section 6).
 
 ## 5. Issuance
 
@@ -599,13 +639,18 @@ The checker validates:
 3. the legacy segment and `key.pem` warn, retired roots error;
 4. compose mounts are read-only and use the canonical path;
 5. HPKP, TLS 1.0/1.1, forbidden ciphers, and enabled session tickets error or warn;
-6. no private key material is committed outside `deployments/webserver/certs/`;
-7. an optional `--certs-root` inventory has a valid `meta.json`, a resolvable
-   `current`, and a key file matching the generation.
+6. no private key material is committed anywhere;
+7. every `acme = "<coverage-key>"` shorthand is a coverage key and equals its
+   table name;
+8. an optional `--certs-root` inventory has a valid `meta.json` with the
+   schema's required fields, fixed symlinks that resolve through `current`, a
+   resolvable `current`, and a key file matching the generation.
 
 Webserver configuration still runs its own gate
 (`SDKWORK_WEBSERVER_SPEC.md` section 14, tool
 `check-webserver-toml-standard.mjs`), which reuses the same path contract.
+Custom-host registration is enforced by the webserver W24 gate and the deploy
+topology gate; the certificate checker validates the certificate side only.
 
 ## 12. Acceptance Checklist
 
@@ -620,6 +665,13 @@ Webserver configuration still runs its own gate
       runs as root and the edge reads read-only.
 - [ ] Every certificate name equals its directory and every `server_name` of
       the site is COVERED by the referenced certificate.
+- [ ] Any domain is served without a code change: platform hosts, customer-owned
+      domains, deep subdomains, and IDN A-labels all use the same coverage-key
+      layout; custom hosts are declared in `deploy.yaml`/`cloudPublicHosts` and
+      allowlisted for CORS where browsers are served.
+- [ ] An `acme = "<coverage-key>"` shorthand equals its table name and resolves
+      to the canonical inventory files without granting the webserver ACME
+      execution.
 - [ ] Wildcard certificates are stored under the wildcard suffix and use
       `dns-01`; dynamic application hosts use one wildcard per environment and
       base domain.

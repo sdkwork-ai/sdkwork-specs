@@ -1554,15 +1554,19 @@ Rules:
   `server.cloud.toml` overrides: scalar override, leaf-array replacement,
   identity-key upsert, wholesale target replacement), canonical nginx conf
   rendering, per-profile sidecar equivalence, profile-key rules, and
-  workspace compliance scanning.
+  workspace compliance scanning. They also prove that a customer-managed host
+  declared in `deployments/deploy.yaml` passes W24 while an undeclared host
+  fails, and that the `acme` shorthand must equal its certificate table name.
 - Certificate standard tests run
-  `node --test tools/check-certificate-standard.test.mjs tools/webserver/cert-paths.test.mjs`
+  `node --test tools/check-certificate-standard.test.mjs tools/webserver/cert-paths.test.mjs tools/webserver/build-from-topology.test.mjs`
   and prove the canonical `/etc/sdkwork/certs/<coverage-key>/` layout and file
   set, coverage-key grammar and certificate-name/directory equality,
   `certs://` resolution, the legacy `letsencrypt/` warning and retired-root
   failure, read-only container mounts, HPKP and legacy TLS rejection,
-  committed private-key rejection, and `meta.json`/`current` inventory
-  validation (`CERTIFICATE_SPEC.md` sections 2, 3, 6, 10, and 11).
+  committed private-key rejection, any-domain/customer-domain syntax, the
+  fixed symlinks through `current`, `meta.json` required fields, and
+  `meta.json`/`current` inventory validation (`CERTIFICATE_SPEC.md` sections
+  2, 3, 6, 10, and 11).
 - App manifest tests run `node --test tools/check-app-manifest-standard.test.mjs`
   and `node --test tools/check-app-manifest-deployment-standard.test.mjs` and
   prove the v3 schema/validator, package/release references, secret rejection,

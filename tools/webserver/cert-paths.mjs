@@ -15,7 +15,7 @@ export const CANONICAL_CERT_FILES = Object.freeze(['cert.pem', 'chain.pem', 'ful
 const COVERAGE_KEY_RE = /^(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/u;
 
 export function isCoverageKey(value) {
-  return typeof value === 'string' && COVERAGE_KEY_RE.test(value);
+  return typeof value === 'string' && value !== 'letsencrypt' && COVERAGE_KEY_RE.test(value);
 }
 
 export function certPaths(coverageKey, certRoot = SDKWORK_CERT_ROOT) {
@@ -45,5 +45,8 @@ export function isCanonicalCertPath(value) {
   if (parts.length !== 2) return false;
   const [key, file] = parts;
   const keyOk = isCoverageKey(key) || /^_[a-z0-9]+$/u.test(key);
-  return keyOk && (CANONICAL_CERT_FILES.includes(file) || (key.startsWith('_') && file === 'crl.pem'));
+  return keyOk && (
+    CANONICAL_CERT_FILES.includes(file)
+    || (key.startsWith('_') && (file === 'crl.pem' || file === 'clients.pem'))
+  );
 }

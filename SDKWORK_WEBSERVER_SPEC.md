@@ -530,7 +530,7 @@ chainFile = "certs://im.sdkwork.com/chain.pem"
 | `certKeyFile` | `ssl_certificate_key` | string | Required unless `acme` is set; absolute path or `secret://` reference |
 | `chainFile` | `ssl_trusted_certificate` | string | Optional; absolute path |
 | `ocspStapling` | `ssl_stapling` | bool | — |
-| `acme` | — | string | ACME-managed certificate name issued by the SDKWork ACME service; mutually exclusive with `certFile`/`certKeyFile` |
+| `acme` | — | string | Coverage-key shorthand for `/etc/sdkwork/certs/<coverage-key>/`; it `MUST` equal the table name and resolves to the canonical files without granting webserver ACME execution; mutually exclusive with `certFile`/`certKeyFile` |
 
 Rules:
 
@@ -575,6 +575,9 @@ Rules:
 - Issuance, renewal, atomic publication, and reload are host-worker concerns
   (`CERTIFICATE_SPEC.md` section 6); the webserver process `MUST NOT` run ACME
   or write the inventory.
+- `acme = "<coverage-key>"` is a reference shorthand only: it resolves to
+  `certs://<coverage-key>/{fullchain,privkey,chain}.pem` and `MUST` equal the
+  certificate table name.
 - Certificate and key material `MUST NOT` be embedded inline; `secret://`
   references are the only allowed indirection (`SDKWORK_DEPLOY_SPEC.md`
   section 11).
@@ -1060,7 +1063,7 @@ The validator `tools/check-webserver-toml-standard.mjs` enforces:
 | W21 | Each `effective(<profile>.<environment>)` passes rules W2–W26 after three-layer merge |
 | W22 | Identity keys are unique in each effective configuration: one location `match` per server, one upstream `name`, one `serverName` across servers |
 | W23 | Public ingress servers expose `location /` as gateway `proxy_pass` only; forbidden snippet paths on product trees |
-| W24 | `serverName` hosts are registered public hosts per `APP_RUNTIME_TOPOLOGY_NAMING.md` §9; platform gateway hosts belong on `sdkwork-api-cloud-gateway` only; dispatch-edge surfaces are exempt |
+| W24 | `serverName` hosts are registered public hosts per `APP_RUNTIME_TOPOLOGY_NAMING.md` §9, or customer-managed hosts declared in `deploy.yaml`/`cloudPublicHosts` (`CERTIFICATE_SPEC.md` §3.4); platform gateway hosts belong on `sdkwork-api-cloud-gateway` only; dispatch-edge surfaces are exempt |
 | W25 | Certificate paths use `/etc/sdkwork/certs/<coverage-key>/` per `CERTIFICATE_SPEC.md`; the legacy `letsencrypt/` segment warns; `/opt/certs/letsencrypt/live/` fails validation |
 | W26 | When production declares hosts, development/test/staging `MUST` declare `[[http.server]]` with the same base-domain count; dispatch-edge surfaces are exempt |
 | W27 | `[http.certificates]` `MUST` live in `server.common.toml` only; environment files `MUST NOT` repeat certificate blocks |

@@ -116,9 +116,13 @@ Rules:
   lists every base domain the deployment serves, without duplicates.
 - Every base domain `MUST` be registered in the framework registry
   (`APP_RUNTIME_TOPOLOGY_NAMING.md` §9.3 and `tools/webserver/host-registry.mjs`
-  `DEFAULT_PRODUCT_BASE_DOMAINS`). A brand-new registrable base is a framework change — the
-  nginx/certificate registry resolves it — not a repository-local edit. A repository `MUST NOT`
-  introduce a base domain by declaring it here.
+  `DEFAULT_PRODUCT_BASE_DOMAINS`). A brand-new registrable base in the brand family is a framework
+  change — the nginx/certificate registry resolves it — not a repository-local edit. A repository
+  `MUST NOT` introduce a brand-family base by declaring it here.
+- This file does not govern customer-managed host aliases. A deployment `MAY` declare an
+  out-of-family domain in its `cloudPublicHosts` / `deploy.yaml`; the host is validated by W24 and
+  covered by `CERTIFICATE_SPEC.md` §3.4, is not a brand-family member, and `MUST NOT` be listed in
+  `bases`.
 - `environments.<lifecycle>.primary`, when declared, overrides the primary for that lifecycle only;
   the family membership does not change. This is how a deployment keeps a tier on another brand's
   base while every other lifecycle leads with its own.

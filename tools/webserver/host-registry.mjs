@@ -65,6 +65,32 @@ export function isRegisteredBaseDomain(host) {
   return base !== null && REGISTERED_BASE_DOMAINS.has(base);
 }
 
+const PUBLIC_HOST_LABEL = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/u;
+
+/**
+ * Whether a host is a syntactically valid public DNS name, without requiring
+ * membership in the framework base-domain registry.
+ *
+ * Customer-managed deployments and tenant custom domains declare their hosts
+ * in `deployments/deploy.yaml` / `cloudPublicHosts`; W24 accepts those hosts
+ * after this syntax check (`CERTIFICATE_SPEC.md` section 3.4). SDKWork role
+ * naming rules (environment prefixes/suffixes, base-domain registry) do not
+ * apply to a customer's own DNS namespace.
+ * @param {string} host - Host name.
+ * @returns {boolean} True for a valid lowercase DNS host on a registered or custom base.
+ */
+export function isPublicHostSyntaxCompliant(host) {
+  if (typeof host !== 'string') return false;
+  const normalized = normalizeHost(host);
+  if (!normalized || normalized.length > 253) return false;
+  if (normalized !== host.trim() || host !== host.toLowerCase()) return false;
+  if (normalized.includes('_') || normalized.includes('*') || normalized.endsWith('.')) return false;
+  if (PLACEHOLDER_HOST.test(normalized)) return false;
+  const labels = normalized.split('.');
+  if (labels.length < 2) return false;
+  return labels.every((label) => label.length <= 63 && PUBLIC_HOST_LABEL.test(label));
+}
+
 export function environmentSuffix(environment) {
   if (environment === 'production') return '';
   if (environment === 'development') return '-dev';
@@ -113,7 +139,9 @@ export function isPublicHostCompliant(host) {
 }
 
 export function filterCompliantHosts(hosts) {
-  return [...new Set((hosts ?? []).map(normalizeHost).filter(isPublicHostCompliant))];
+  return [...new Set((hosts ?? []).map(normalizeHost).filter(
+    (host) => isPublicHostCompliant(host) || isPublicHostSyntaxCompliant(host),
+  ))];
 }
 
 export function registeredRoleHost(appId, applicationCode) {

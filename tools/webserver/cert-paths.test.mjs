@@ -40,6 +40,8 @@ test('isCanonicalCertPath accepts exactly coverage-key directories', () => {
   assert.equal(isCanonicalCertPath(`${SDKWORK_CERT_ROOT}/app.sdkwork.com/fullchain.pem`), true);
   assert.equal(isCanonicalCertPath(`${SDKWORK_CERT_ROOT}/_ca/internal/chain.pem`), false);
   assert.equal(isCanonicalCertPath(`${SDKWORK_CERT_ROOT}/_ca/chain.pem`), true);
+  assert.equal(isCanonicalCertPath(`${SDKWORK_CERT_ROOT}/_ca/clients.pem`), true);
+  assert.equal(isCanonicalCertPath(`${SDKWORK_CERT_ROOT}/_ca/crl.pem`), true);
   assert.equal(isCanonicalCertPath(`${SDKWORK_CERT_ROOT}/app.sdkwork.com/versions/20261213T143000Z-3f9a1c2b/fullchain.pem`), false);
   assert.equal(isCanonicalCertPath(`${SDKWORK_CERT_ROOT}/app.sdkwork.com/key.pem`), false);
   assert.equal(isCanonicalCertPath('/etc/ssl/certs/app.sdkwork.com/fullchain.pem'), false);
@@ -51,4 +53,5 @@ test('isCoverageKey rejects wildcard, uppercase, underscore, and ports', () => {
   assert.equal(isCoverageKey('App.sdkwork.com'), false);
   assert.equal(isCoverageKey('_ca'), false);
   assert.equal(isCoverageKey('app.sdkwork.com:443'), false);
+  assert.equal(isCoverageKey('letsencrypt'), false);
 });

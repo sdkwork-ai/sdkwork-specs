@@ -790,6 +790,34 @@ test('validator: legacy key.pem file name warns without failing', () => {
   assert.ok(result.warnings.some((e) => e.includes('legacy certificate file name')));
 });
 
+test('validator: acme shorthand must be a coverage key matching the table', () => {
+  const acmeDoc = VALID_DOC
+    .replace('certFile = "/etc/sdkwork/certs/im.sdkwork.com/fullchain.pem"\n', 'acme = "im.sdkwork.com"\n')
+    .replace('certKeyFile = "/etc/sdkwork/certs/im.sdkwork.com/privkey.pem"\n', '')
+    .replace('chainFile = "/etc/sdkwork/certs/im.sdkwork.com/chain.pem"\n', '');
+  const ok = validateWebserverToml(parse(acmeDoc));
+  assert.equal(ok.errors.length, 0, ok.errors.join('\n'));
+
+  const mismatch = validateWebserverToml(parse(
+    acmeDoc.replace('acme = "im.sdkwork.com"', 'acme = "other.sdkwork.com"'),
+  ));
+  assert.ok(mismatch.errors.some((e) => e.includes('must equal its coverage key')));
+
+  const invalid = validateWebserverToml(parse(
+    acmeDoc.replace('acme = "im.sdkwork.com"', 'acme = "*.sdkwork.com"'),
+  ));
+  assert.ok(invalid.errors.some((e) => e.includes('must be a coverage key')));
+});
+
+test('validator: private-CA trust references do not need the certificate name', () => {
+  const doc = parse(VALID_DOC.replace(
+    'chainFile = "/etc/sdkwork/certs/im.sdkwork.com/chain.pem"',
+    'chainFile = "certs://_ca/clients.pem"',
+  ));
+  const result = validateWebserverToml(doc);
+  assert.equal(result.errors.length, 0, result.errors.join('\n'));
+});
+
 test('file validation: environment tier parity (W26)', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sdkwork-webserver-w26-'));
   const dir = path.join(tmp, 'deployments', 'webserver');
@@ -825,6 +853,49 @@ protocols = ["TLSv1.2", "TLSv1.3"]
   const result = validateWebserverDir(tmp);
   assert.equal(result.ok, false);
   assert.ok(result.errors.some((e) => e.includes('W26')));
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+test('custom domains declared in deploy.yaml pass W24', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sdkwork-webserver-custom-domain-'));
+  const dir = path.join(tmp, 'deployments', 'webserver');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'server.common.toml'), COMMON_ONLY_DOC);
+  writeLayoutV3Stubs(dir, {
+    production: `environment = "production"
+
+[[http.server]]
+listen = ["80"]
+serverName = ["shop.customer.example"]
+
+[[http.server.location]]
+match = "/"
+proxyPass = "http://gateway"
+`,
+  });
+  fs.writeFileSync(
+    path.join(tmp, 'deployments', 'deploy.yaml'),
+    `profiles:
+  standalone.production:
+    expose:
+      - domain: shop.customer.example
+      - domain: shop-dev.customer.example
+      - domain: shop-test.customer.example
+      - domain: shop-staging.customer.example
+      - domain: shop-demo.customer.example
+`,
+  );
+  writeAllSidecars(dir, validateWebserverDir(tmp).profiles);
+  const declared = validateWebserverDir(tmp);
+  assert.equal(
+    declared.errors.some((e) => e.includes('W24')),
+    false,
+    declared.errors.join('\n'),
+  );
+
+  fs.rmSync(path.join(tmp, 'deployments', 'deploy.yaml'));
+  const undeclared = validateWebserverDir(tmp);
+  assert.ok(undeclared.errors.some((e) => e.includes('W24')));
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
