@@ -2,7 +2,7 @@
 
 - Version: 1.3
 - Scope: runtime directories, server install layout, desktop private files, development layout, release configuration files, database configuration, Redis configuration, secrets, logs, cache, temporary files, cross-OS path conventions
-- Related: `SDKWORK_WORKSPACE_SPEC.md`, `ENVIRONMENT_SPEC.md`, `DEPLOYMENT_SPEC.md`, `CONFIG_SPEC.md`, `APPLICATION_DEPLOY_LAYOUT_SPEC.md`, `DATABASE_SPEC.md`, `CACHE_SPEC.md`, `SECURITY_SPEC.md`, `OBSERVABILITY_SPEC.md`, `NGINX_SPEC.md`
+- Related: `SDKWORK_WORKSPACE_SPEC.md`, `ENVIRONMENT_SPEC.md`, `DEPLOYMENT_SPEC.md`, `CONFIG_SPEC.md`, `APPLICATION_DEPLOY_LAYOUT_SPEC.md`, `DATABASE_SPEC.md`, `CACHE_SPEC.md`, `SECURITY_SPEC.md`, `OBSERVABILITY_SPEC.md`, `NGINX_SPEC.md`, `CERTIFICATE_SPEC.md`
 
 This standard is the canonical SDKWork authority for host filesystem layout and
 infrastructure runtime configuration. Application-local documents may provide
@@ -99,7 +99,7 @@ Linux service, archive, and package deployments must use these directories.
 | Runtime config file | `/etc/sdkwork/<application-code>/config.toml` | `root:sdkwork` | `SDKWORK_<APPLICATION_CODE>_CONFIG_FILE` may override. Legacy `<process>.toml` readable during migration. |
 | Process env file | `/etc/sdkwork/<application-code>/<process>.env` or `/etc/sdkwork/<application-code>/<application-code>.env` | `root:sdkwork` | Non-public process overrides only. |
 | Secret files | `/etc/sdkwork/<application-code>/secrets/*.secret` | `root:sdkwork` | Prefer `0600` or `0640`; never world-readable. |
-| Certificate inventory | `/etc/sdkwork/certs/<domain>/` | `root:sdkwork` | Canonical per-domain certificate home: `cert.pem`, `key.pem` (`0600`), optional `chain.pem`. Referenced as `certs://<domain>/<file>`. `SDKWORK_CERTS_DIR` overrides the root for containers/tests. The ACME worker writes issued/renewed material here (`SDKWORK_WEBSERVER_SPEC.md` §7.1). |
+| Certificate inventory | `/etc/sdkwork/certs/<coverage-key>/` | `root:sdkwork` | Canonical per-domain certificate home (`CERTIFICATE_SPEC.md` §2): `cert.pem`, `chain.pem`, `fullchain.pem`, `privkey.pem` (`0640`), `current` → `versions/<generation>/`, `meta.json`. Referenced as `certs://<coverage-key>/<file>`. `SDKWORK_CERTS_DIR` overrides the root for containers/tests. The host certificate worker publishes issued and renewed material here. |
 | Workspace database config | `/etc/sdkwork/database` | `root:sdkwork` | Shared unified workspace PostgreSQL profile for production/staging (`ENVIRONMENT_SPEC.md` section 7.3). One directory per host; applications must not create per-app database subdirectories. |
 | Workspace database config file | `/etc/sdkwork/database/database.toml` | `root:sdkwork` | Structured `[database]` fields; `database.env` is the env-form equivalent. Optional `<profile-id>.env` per deployment profile. |
 | Workspace database secret | `/etc/sdkwork/database/database.secret` or `/etc/sdkwork/database/*.secret` | `root:sdkwork` | PostgreSQL password material; `0600` or `0640`; referenced by `password_file`. Single-application hosts may keep it at `/etc/sdkwork/<application-code>/secrets/database.secret` (`ENVIRONMENT_SPEC.md` section 7.3 exception). |

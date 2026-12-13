@@ -15,11 +15,12 @@ export function nginxStagingFile(domain) {
 }
 
 export function certPaths(certName, overrides = {}) {
-  const certRoot = overrides?.tls?.certRoot ?? overrides?.nginx?.certRoot ?? '/etc/sdkwork/certs/letsencrypt';
+  const certRoot = overrides?.tls?.certRoot ?? overrides?.nginx?.certRoot ?? '/etc/sdkwork/certs';
   const base = `${certRoot}/${certName}`;
   return {
     fullchain: `${base}/fullchain.pem`,
     privkey: `${base}/privkey.pem`,
+    chain: `${base}/chain.pem`,
   };
 }
 

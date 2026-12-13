@@ -544,8 +544,8 @@ and `/etc/nginx/sites-enabled/...` are **not** the live public edge.
 Module configs live under `deployments/webserver/`; the webserver import plane
 reverse-proxies platform API hosts to the gateway (default sibling /
 host-mapped probe `http://127.0.0.1:3910` for development). Certificate
-material uses `/etc/sdkwork/certs/letsencrypt/<cert-name>/fullchain.pem` plus
-`/etc/sdkwork/certs/letsencrypt/<cert-name>/privkey.pem`.
+material uses the inventory of `CERTIFICATE_SPEC.md` section 2:
+`/etc/sdkwork/certs/<coverage-key>/{fullchain,privkey,chain}.pem`.
 
 ## 6. Container Install Image And Multi-Instance Deployment
 

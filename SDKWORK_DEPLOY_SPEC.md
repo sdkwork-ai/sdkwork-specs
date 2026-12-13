@@ -243,9 +243,13 @@ the public edge.
 TLS default:
 
 ```text
-/etc/sdkwork/certs/letsencrypt/{certName}/fullchain.pem
-/etc/sdkwork/certs/letsencrypt/{certName}/privkey.pem
+/etc/sdkwork/certs/{coverageKey}/fullchain.pem
+/etc/sdkwork/certs/{coverageKey}/privkey.pem
+/etc/sdkwork/certs/{coverageKey}/chain.pem
 ```
+
+`{coverageKey}` is the `expose.tls` value and is also the certificate
+directory name (`CERTIFICATE_SPEC.md` section 3).
 ### 7.2 Fields
 
 ```yaml
@@ -261,7 +265,7 @@ expose:
 | Field | Required | Default | Notes |
 | --- | --- | --- | --- |
 | `domain` | yes | — | full hostname; conf file stem; must be an element of the profile-environment host set |
-| `tls` | no | prod managed; dev `off` | certificate directory name |
+| `tls` | no | the site's primary `domain`; dev `off` | certificate coverage key and directory name (`CERTIFICATE_SPEC.md` section 3). `managed` is a retired alias for the default and warns. `off` disables TLS and is allowed in production only with `overrides.allowInsecureTls: true` |
 | `mode` | no | `web+api` | `web`, `api`, `web+api` |
 | `web` | when Web served | — | `adaptive`, `pc`, `h5`, `[pc, h5]` |
 | `aliases` | no | `[]` | extra `server_name` values; registered hosts bound to the same site |

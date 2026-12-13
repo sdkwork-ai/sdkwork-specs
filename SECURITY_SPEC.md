@@ -193,6 +193,9 @@ Rules:
   allowlist nor a CA bundle `MUST NOT` be exposed through `VITE_*` or other browser-visible config.
 - Private keys and the development certificate itself `MUST` stay outside the repository
   (`SDKWORK_WORKSPACE_SPEC.md`; section 6.1 above); only the trust layer source is committed.
+- Development certificate material follows `CERTIFICATE_SPEC.md` section 5.5: a host directory
+  selected by `SDKWORK_CERTS_DIR` (never `deployments/webserver/certs/`), excluded from release
+  artifacts, and never referenced by a production host.
 
 ## 7. Acceptance Checklist
 

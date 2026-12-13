@@ -292,8 +292,8 @@ keepalive = 32
 environment = "production"
 
 [http.certificates."sdkwork.com"]
-certFile = "/etc/sdkwork/certs/letsencrypt/sdkwork.com/fullchain.pem"
-certKeyFile = "/etc/sdkwork/certs/letsencrypt/sdkwork.com/privkey.pem"
+certFile = "/etc/sdkwork/certs/sdkwork.com/fullchain.pem"
+certKeyFile = "/etc/sdkwork/certs/sdkwork.com/privkey.pem"
 
 [[http.server]]
 listen = ["443 ssl", "80"]
@@ -518,11 +518,10 @@ least one `[[http.server]]` or one `[[stream.server]]` when `enabled = true`.
 (plain tables, so they merge recursively across profiles):
 
 ```toml
-[http.certificates.im]
-certFile = "/etc/sdkwork/certs/letsencrypt/im.sdkwork.com/fullchain.pem"
-certKeyFile = "/etc/sdkwork/certs/letsencrypt/im.sdkwork.com/privkey.pem"
-chainFile = "/etc/sdkwork/certs/letsencrypt/im.sdkwork.com/chain.pem"
-ocspStapling = true
+[http.certificates."im.sdkwork.com"]
+certFile = "certs://im.sdkwork.com/fullchain.pem"
+certKeyFile = "certs://im.sdkwork.com/privkey.pem"
+chainFile = "certs://im.sdkwork.com/chain.pem"
 ```
 
 | TOML key | nginx directive | Type | Notes |
@@ -542,51 +541,48 @@ Rules:
   base-domain names like `sdkwork.com`) `MUST` be written as quoted keys
   (`[http.certificates."sdkwork.com"]`); references (`cert = "sdkwork.com"`)
   are plain strings.
-- Certificate paths `MUST` be absolute and `MUST` follow the `NGINX_SPEC.md`
-  section 3 contract (`/etc/sdkwork/certs/letsencrypt/<cert-name>/...`) unless
-  an operator-managed root is documented in the module `deployments/webserver/README.md`.
-- The retired bootstrap path `/opt/certs/letsencrypt/live/` `MUST NOT` appear in
-  any new configuration (W25).
+- The certificate name `MUST` equal its coverage key and the directory under
+  `/etc/sdkwork/certs/` (`CERTIFICATE_SPEC.md` sections 3 and 4.2).
+- Certificate files `MUST` resolve to the inventory contract of
+  `CERTIFICATE_SPEC.md` section 2: absolute
+  `/etc/sdkwork/certs/<coverage-key>/<file>` or `certs://<coverage-key>/<file>`
+  with the canonical file set (`cert.pem`, `chain.pem`, `fullchain.pem`,
+  `privkey.pem`).
+- The legacy `/etc/sdkwork/certs/letsencrypt/<name>/` layout produces a
+  deprecation warning during the migration window; the retired bootstrap path
+  `/opt/certs/letsencrypt/live/` fails validation (W25).
+- `ocspStapling` is optional. Let's Encrypt discontinued OCSP, so stapling is
+  not a release gate (`CERTIFICATE_SPEC.md` section 7).
 
-### 7.1 Certificate Inventory (`/etc/sdkwork/certs/<domain>/`)
+### 7.1 Certificate Inventory Reference
 
-System-scope and container deployments `SHOULD` use the canonical
-certificate inventory root `/etc/sdkwork/certs/` (overridable with
-`SDKWORK_CERTS_DIR` for containers and tests). One directory per domain:
-
-| Path | Purpose |
-| --- | --- |
-| `/etc/sdkwork/certs/<domain>/cert.pem` | Leaf certificate (PEM) |
-| `/etc/sdkwork/certs/<domain>/key.pem` | Private key (PEM, `0600`) |
-| `/etc/sdkwork/certs/<domain>/chain.pem` | Optional issuer chain (PEM) |
-
-References use the `certs://<domain>/<file>` URI form anywhere a certificate
-path is accepted (`certFile`, `certKeyFile`, `chainFile`, nginx-conf
-`ssl_certificate`, `ssl_certificate_key`):
+The inventory layout, coverage-key naming, generations, `meta.json`, and
+permissions are owned by `CERTIFICATE_SPEC.md` section 2. A webserver module
+only references that inventory:
 
 ```toml
 [http.certificates."sdkwork.com"]
-certFile = "certs://sdkwork.com/cert.pem"
-certKeyFile = "certs://sdkwork.com/key.pem"
+certFile = "certs://sdkwork.com/fullchain.pem"
+certKeyFile = "certs://sdkwork.com/privkey.pem"
 chainFile = "certs://sdkwork.com/chain.pem"
 ```
 
 Rules:
 
-- `certs://<domain>/…` resolves against the inventory root; the domain
-  directory is the operator/ACME-managed certificate home. Missing
-  inventory files fail closed with a precise diagnostic.
-- The ACME certificate worker writes issued and renewed material into
-  `/etc/sdkwork/certs/<domain>/` (`cert.pem`, `key.pem`, `chain.pem`), so
-  the inventory is the single certificate home for both ACME-managed and
-  operator-uploaded certificates.
-- Domain directories `MUST` be readable by the runtime service user and
-  private keys `MUST` be `0600` (group `sdkwork` on Linux).
+- `certs://<coverage-key>/<file>` resolves against the inventory root
+  (`/etc/sdkwork/certs`, overridable with `SDKWORK_CERTS_DIR` for containers
+  and tests). Missing inventory files fail closed with a precise diagnostic.
+- Issuance, renewal, atomic publication, and reload are host-worker concerns
+  (`CERTIFICATE_SPEC.md` section 6); the webserver process `MUST NOT` run ACME
+  or write the inventory.
 - Certificate and key material `MUST NOT` be embedded inline; `secret://`
-  references are the only allowed indirection (`SDKWORK_DEPLOY_SPEC.md` section 11).
-- Development-only self-signed material may live under
-  `deployments/webserver/certs/`, is excluded from release packages by
-  `PACKAGING_SPEC.md`, and `MUST NOT` be referenced by a production host.
+  references are the only allowed indirection (`SDKWORK_DEPLOY_SPEC.md`
+  section 11).
+- Development self-signed material stays outside the repository, in a host
+  directory selected by `SDKWORK_CERTS_DIR`, and `MUST NOT` be referenced by a
+  production host (`CERTIFICATE_SPEC.md` section 5.5). The former
+  `deployments/webserver/certs/` location is retired; a committed private key
+  is forbidden.
 - Certificates shared by both profiles belong in `server.common.toml`; a
   profile-specific certificate belongs in that profile's file.
 
@@ -954,7 +950,7 @@ public stream listeners require documented approval.
 Each profile's effective configuration is a declarative source for the site
 files and upstreams defined by `NGINX_SPEC.md`: canonical site path
 `/etc/nginx/sites-enabled/sdkwork/<domain>.conf`, certificate root
-`/etc/sdkwork/certs/letsencrypt/<cert-name>/`, upstream normalization, and
+`/etc/sdkwork/certs/<coverage-key>/`, upstream normalization, and
 `nginx -t` before reload. Generated config comments `MUST` include the source
 file names (`server.common.toml`, `server.<profile>.toml`) so operators can
 trace the declarative origin.
@@ -1054,7 +1050,7 @@ The validator `tools/check-webserver-toml-standard.mjs` enforces:
 | W11 | TLS `cert` references resolve; `cert` and direct file fields are mutually exclusive; legacy `TLSv1`/`TLSv1.1` rejected |
 | W12 | Location `match` starts with `/`, `= /`, `^~ /`, `~ `, or `~* `; serving behaviors (`proxyPass`/`root`/`alias`/`returnStatus`) are mutually exclusive |
 | W13 | Raw entries are single `name args...;` statements without braces |
-| W14 | Certificate and key paths are absolute or `secret://`; no `-----BEGIN` key material inline anywhere |
+| W14 | Certificate and key paths are absolute, `certs://`, or `secret://`; no `-----BEGIN` key material inline anywhere |
 | W15 | Workspace root has no `deployments/webserver/` |
 | W16 | When `nginx.enabled = true` (default) and the module is enabled, every `nginx.<profile>.<environment>.conf` sidecar must exist and match the effective render under `strict`; when `nginx.enabled = false`, sidecars are ignored with a warning |
 | W17 | `enabled = false` effective configurations have no `[[http.server]]`/`[[stream.server]]` |
@@ -1065,7 +1061,7 @@ The validator `tools/check-webserver-toml-standard.mjs` enforces:
 | W22 | Identity keys are unique in each effective configuration: one location `match` per server, one upstream `name`, one `serverName` across servers |
 | W23 | Public ingress servers expose `location /` as gateway `proxy_pass` only; forbidden snippet paths on product trees |
 | W24 | `serverName` hosts are registered public hosts per `APP_RUNTIME_TOPOLOGY_NAMING.md` §9; platform gateway hosts belong on `sdkwork-api-cloud-gateway` only; dispatch-edge surfaces are exempt |
-| W25 | Certificate paths use `/etc/sdkwork/certs/letsencrypt/<cert-name>/`; `/opt/certs/letsencrypt/live/` is retired and fails validation |
+| W25 | Certificate paths use `/etc/sdkwork/certs/<coverage-key>/` per `CERTIFICATE_SPEC.md`; the legacy `letsencrypt/` segment warns; `/opt/certs/letsencrypt/live/` fails validation |
 | W26 | When production declares hosts, development/test/staging `MUST` declare `[[http.server]]` with the same base-domain count; dispatch-edge surfaces are exempt |
 | W27 | `[http.certificates]` `MUST` live in `server.common.toml` only; environment files `MUST NOT` repeat certificate blocks |
 | W28 | `server.include` snippet paths `MUST` exist under `deployments/webserver/` |
@@ -1442,7 +1438,7 @@ Rules:
 - [ ] Production uses TLS (`443 ssl`) with `/healthz` and `/readyz` locations.
 - [ ] `node sdkwork-specs/tools/webserver/audit-workspace.mjs` passes for the module.
 - [ ] `deploy.yaml` `expose` domains match `effective(<profile>.<environment>)` `serverName` (W18).
-- [ ] Certificate paths use `/etc/sdkwork/certs/letsencrypt/<cert-name>/` (W25).
+- [ ] Certificate paths use `/etc/sdkwork/certs/<coverage-key>/` (W25).
 - [ ] Sidecars `nginx.<profile>.<environment>.conf` exist and match effective renders (W16).
 - [ ] Public edge is `sdkwork-webserver` only — no stock nginx / `/etc/nginx` live sites
       (`NGINX_SPEC.md` §0).

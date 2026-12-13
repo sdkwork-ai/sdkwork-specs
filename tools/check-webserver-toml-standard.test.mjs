@@ -42,10 +42,10 @@ keepaliveTimeout = 75
 clientMaxBodySize = "1100m"
 serverTokens = "off"
 
-[http.certificates.im]
-certFile = "/etc/sdkwork/certs/letsencrypt/im.sdkwork.com/fullchain.pem"
-certKeyFile = "/etc/sdkwork/certs/letsencrypt/im.sdkwork.com/privkey.pem"
-chainFile = "/etc/sdkwork/certs/letsencrypt/im.sdkwork.com/chain.pem"
+[http.certificates."im.sdkwork.com"]
+certFile = "/etc/sdkwork/certs/im.sdkwork.com/fullchain.pem"
+certKeyFile = "/etc/sdkwork/certs/im.sdkwork.com/privkey.pem"
+chainFile = "/etc/sdkwork/certs/im.sdkwork.com/chain.pem"
 
 [[http.upstream]]
 name = "gateway"
@@ -64,7 +64,7 @@ serverName = ["im.sdkwork.com", "www.im.sdkwork.com"]
 http2 = true
 
 [http.server.tls]
-cert = "im"
+cert = "im.sdkwork.com"
 protocols = ["TLSv1.2", "TLSv1.3"]
 
 [[http.server.location]]
@@ -127,10 +127,10 @@ const PRODUCTION_ENV_DOC = `environment = "production"
 
 [http]
 
-[http.certificates.im]
-certFile = "/etc/sdkwork/certs/letsencrypt/im.sdkwork.com/fullchain.pem"
-certKeyFile = "/etc/sdkwork/certs/letsencrypt/im.sdkwork.com/privkey.pem"
-chainFile = "/etc/sdkwork/certs/letsencrypt/im.sdkwork.com/chain.pem"
+[http.certificates."im.sdkwork.com"]
+certFile = "/etc/sdkwork/certs/im.sdkwork.com/fullchain.pem"
+certKeyFile = "/etc/sdkwork/certs/im.sdkwork.com/privkey.pem"
+chainFile = "/etc/sdkwork/certs/im.sdkwork.com/chain.pem"
 
 [[http.server]]
 listen = ["443 ssl", "80"]
@@ -138,7 +138,7 @@ serverName = ["im.sdkwork.com", "www.im.sdkwork.com"]
 http2 = true
 
 [http.server.tls]
-cert = "im"
+cert = "im.sdkwork.com"
 protocols = ["TLSv1.2", "TLSv1.3"]
 
 [[http.server.location]]
@@ -210,13 +210,13 @@ test('toml subset parser: full valid document', () => {
   assert.equal(doc.kind, 'sdkwork.webserver.server');
   assert.equal(doc.id, 'im');
   assert.equal(doc.main.events.workerConnections, 1024);
-  assert.equal(doc.http.certificates.im.certFile, '/etc/sdkwork/certs/letsencrypt/im.sdkwork.com/fullchain.pem');
+  assert.equal(doc.http.certificates['im.sdkwork.com'].certFile, '/etc/sdkwork/certs/im.sdkwork.com/fullchain.pem');
   assert.equal(doc.http.upstream.length, 1);
   assert.equal(doc.http.upstream[0].name, 'gateway');
   assert.equal(doc.http.upstream[0].target.length, 2);
   assert.equal(doc.http.upstream[0].target[1].backup, true);
   assert.equal(doc.http.server.length, 1);
-  assert.equal(doc.http.server[0].tls.cert, 'im');
+  assert.equal(doc.http.server[0].tls.cert, 'im.sdkwork.com');
   assert.deepEqual(doc.http.server[0].tls.protocols, ['TLSv1.2', 'TLSv1.3']);
   assert.equal(doc.http.server[0].location.length, 3);
   assert.equal(doc.http.server[0].location[2].returnBody, '{"status":"ok"}');
@@ -273,8 +273,8 @@ kind = "sdkwork.webserver.server"
 id = "webserver"
 
 [http.certificates."sdkwork.com"]
-certFile = "/etc/sdkwork/certs/letsencrypt/sdkwork.com/fullchain.pem"
-certKeyFile = "/etc/sdkwork/certs/letsencrypt/sdkwork.com/privkey.pem"
+certFile = "/etc/sdkwork/certs/sdkwork.com/fullchain.pem"
+certKeyFile = "/etc/sdkwork/certs/sdkwork.com/privkey.pem"
 
 [[http.server]]
 listen = ["443 ssl"]
@@ -282,7 +282,7 @@ serverName = ["server.sdkwork.com"]
 [http.server.tls]
 cert = "sdkwork.com"
 `);
-  assert.equal(doc.http.certificates['sdkwork.com'].certFile, '/etc/sdkwork/certs/letsencrypt/sdkwork.com/fullchain.pem');
+  assert.equal(doc.http.certificates['sdkwork.com'].certFile, '/etc/sdkwork/certs/sdkwork.com/fullchain.pem');
   assert.deepEqual(errorsOf(doc), []);
 });
 
@@ -494,7 +494,7 @@ test('renderer: canonical conf matches typed keys (W16 basis)', () => {
   assert.match(conf, /    upstream gateway \{\n        least_conn;/u);
   assert.match(conf, /server 127\.0\.0\.1:3901 backup;/u);
   assert.match(conf, /server_name im\.sdkwork\.com www\.im\.sdkwork\.com;/u);
-  assert.match(conf, /ssl_certificate \/etc\/sdkwork\/certs\/letsencrypt\/im\.sdkwork\.com\/fullchain\.pem;/u);
+  assert.match(conf, /ssl_certificate \/etc\/sdkwork\/certs\/im\.sdkwork\.com\/fullchain\.pem;/u);
   assert.match(conf, /ssl_protocols TLSv1\.2 TLSv1\.3;/u);
   assert.match(conf, /location \/api\/ \{/u);
   assert.match(conf, /proxy_pass http:\/\/gateway;/u);
@@ -511,9 +511,9 @@ keepaliveTimeout = 75
 clientMaxBodySize = "1100m"
 gzipTypes = ["text/css", "application/javascript"]
 
-[http.certificates.im]
-certFile = "/etc/sdkwork/certs/letsencrypt/im.sdkwork.com/fullchain.pem"
-certKeyFile = "/etc/sdkwork/certs/letsencrypt/im.sdkwork.com/privkey.pem"
+[http.certificates."im.sdkwork.com"]
+certFile = "/etc/sdkwork/certs/im.sdkwork.com/fullchain.pem"
+certKeyFile = "/etc/sdkwork/certs/im.sdkwork.com/privkey.pem"
 
 [[http.upstream]]
 name = "gateway"
@@ -526,7 +526,7 @@ weight = 1
 listen = ["443 ssl", "80"]
 serverName = ["im.sdkwork.com"]
 [http.server.tls]
-cert = "im"
+cert = "im.sdkwork.com"
 protocols = ["TLSv1.2", "TLSv1.3"]
 
 [[http.server.location]]
@@ -560,7 +560,7 @@ proxyReadTimeout = "120s"
 listen = ["443 ssl"]
 serverName = ["api.sdkwork.com"]
 [http.server.tls]
-cert = "im"
+cert = "im.sdkwork.com"
 `);
 
   const merged = mergeConfigs(common, cloud);
@@ -579,14 +579,14 @@ cert = "im"
   const im = merged.http.server[0];
   assert.equal(im.http2, true);
   assert.deepEqual(im.listen, ['443 ssl', '80']);
-  assert.equal(im.tls.cert, 'im');
+  assert.equal(im.tls.cert, 'im.sdkwork.com');
   // Location identity upsert: proxyPass inherited, timeout overridden.
   const loc = im.location[0];
   assert.equal(loc.proxyPass, 'http://gateway');
   assert.equal(loc.proxyReadTimeout, '120s');
   assert.equal(merged.http.server[1].serverName[0], 'api.sdkwork.com');
   // Identity fields of the common baseline survive untouched.
-  assert.equal(merged.http.certificates.im.certFile, '/etc/sdkwork/certs/letsencrypt/im.sdkwork.com/fullchain.pem');
+  assert.equal(merged.http.certificates['im.sdkwork.com'].certFile, '/etc/sdkwork/certs/im.sdkwork.com/fullchain.pem');
 });
 
 test('merge: stream servers and plain-table recursion', () => {
@@ -766,11 +766,28 @@ test('retired nginx.nginxProfile fails with migration diagnostic', () => {
 
 test('validator: retired certificate paths fail (W25)', () => {
   const doc = parse(VALID_DOC.replace(
-    '/etc/sdkwork/certs/letsencrypt/im.sdkwork.com/fullchain.pem',
+    '/etc/sdkwork/certs/im.sdkwork.com/fullchain.pem',
     '/opt/certs/letsencrypt/live/im.sdkwork.com/fullchain.pem',
   ));
   const errors = errorsOf(doc);
   assert.ok(errors.some((e) => e.includes('retired certificate path') && e.includes('W25')));
+});
+
+test('validator: legacy letsencrypt layout warns without failing', () => {
+  const doc = parse(VALID_DOC.replace(
+    '/etc/sdkwork/certs/im.sdkwork.com/fullchain.pem',
+    '/etc/sdkwork/certs/letsencrypt/im.sdkwork.com/fullchain.pem',
+  ));
+  const result = validateWebserverToml(doc);
+  assert.equal(result.errors.length, 0);
+  assert.ok(result.warnings.some((e) => e.includes('legacy letsencrypt/ certificate layout')));
+});
+
+test('validator: legacy key.pem file name warns without failing', () => {
+  const doc = parse(VALID_DOC.replace('privkey.pem', 'key.pem'));
+  const result = validateWebserverToml(doc);
+  assert.equal(result.errors.length, 0);
+  assert.ok(result.warnings.some((e) => e.includes('legacy certificate file name')));
 });
 
 test('file validation: environment tier parity (W26)', () => {

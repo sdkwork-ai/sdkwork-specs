@@ -63,6 +63,12 @@ Metric naming:
   must map to the same canonical runtime metric name or to a documented
   dashboard alias.
 
+TLS inventory metrics (`CERTIFICATE_SPEC.md` section 9) use the `sdkwork_tls_`
+prefix with the low-cardinality `coverage_key` label. The edge `MUST` export the
+remaining-lifetime, expiry-timestamp, renewal-success, reload-failure, and
+handshake-error series; the issuer is a label only where one host serves more
+than one CA.
+
 Required common labels:
 
 | Label | Requirement |

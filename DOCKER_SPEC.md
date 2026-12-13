@@ -147,6 +147,9 @@ Rules:
 - The image `MUST` declare a `HEALTHCHECK` (or the compose service declares
   the equivalent healthcheck) probing the application health endpoint.
 - The runtime process `MUST` run as a non-root user.
+- The image `MUST NOT` contain certificates or private keys. TLS material is
+  mounted read-only from the host inventory
+  (`/etc/sdkwork/certs`, `CERTIFICATE_SPEC.md` section 8.3).
 - Image labels `MUST` record provenance:
   `org.opencontainers.image.version`, `.revision` (git sha), `.created`, and
   `.source` (repository URL).
@@ -367,6 +370,34 @@ Rules:
 - Upgrade = deploy the new bundle/image with the same command (idempotent);
   rollback = re-deploy the previous bundle. Data volumes and host-system
   databases are never touched by the bundle scripts.
+
+### 5.1 TLS Certificate Mount
+
+The edge container consumes the host certificate inventory read-only:
+
+```yaml
+services:
+  webserver:
+    volumes:
+      - /etc/sdkwork/certs:/etc/sdkwork/certs:ro
+    environment:
+      SDKWORK_CERTS_DIR: /etc/sdkwork/certs
+    group_add: ["${SDKWORK_CERTS_GID:-999}"]
+```
+
+Rules:
+
+- The host and container paths `MUST` both be `/etc/sdkwork/certs`
+  (`CERTIFICATE_SPEC.md` section 8.3). A domain or generation subdirectory is
+  never mounted on its own.
+- The mount `MUST` be read-only. `SDKWORK_CERTS_DIR` is a test override; a
+  public deployment `MUST` keep the canonical value.
+- The container `MUST NOT` run ACME or write the inventory. Renewal happens in
+  the host worker; the post-renewal reload runs inside the container through
+  `sdkwork-webserver tls reload --coverage-key <key>`
+  (`CERTIFICATE_SPEC.md` section 6.5).
+- If the container cannot read `privkey.pem` through its group, it `MUST` fail
+  at startup and name the group and file. Relaxing file modes is forbidden.
 
 ## 6. Dev Versus Build Origin Standard (Normative)
 

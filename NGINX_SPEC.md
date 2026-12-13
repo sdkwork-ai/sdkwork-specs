@@ -139,49 +139,37 @@ Rules:
 
 ## 3. Certificate Path Contract
 
-Certificates use a stable root and a certificate name directory:
+Certificate inventory layout, coverage-key naming, issuance, renewal, atomic
+publication, reload, and TLS policy are owned by `CERTIFICATE_SPEC.md`. This
+section states only what the nginx dialect references.
 
-```text
-/etc/sdkwork/certs/letsencrypt/<cert-name>/fullchain.pem
-/etc/sdkwork/certs/letsencrypt/<cert-name>/privkey.pem
-/etc/sdkwork/certs/letsencrypt/<cert-name>/chain.pem
+```nginx
+ssl_certificate         /etc/sdkwork/certs/<coverage-key>/fullchain.pem;
+ssl_certificate_key     /etc/sdkwork/certs/<coverage-key>/privkey.pem;
+ssl_trusted_certificate /etc/sdkwork/certs/<coverage-key>/chain.pem;
 ```
-
-For `api.sdkwork.com` and `www.sdkwork.com`, the default certificate name is
-`sdkwork.com`:
-
-```text
-/etc/sdkwork/certs/letsencrypt/sdkwork.com/fullchain.pem
-/etc/sdkwork/certs/letsencrypt/sdkwork.com/privkey.pem
-/etc/sdkwork/certs/letsencrypt/sdkwork.com/chain.pem
-```
-
-The retired bootstrap path `/opt/certs/letsencrypt/live/` `MUST NOT` appear in
-new webserver TOML, rendered sidecars, deployment scripts, or documentation
-examples. Use `/etc/sdkwork/certs/letsencrypt/` exclusively.
-
-Non-production environment hosts (`api-dev.sdkwork.com`, `im-test.sdkwork.com`,
-`im-staging.sdkwork.com`, and the application-role hosts from
-`APP_RUNTIME_TOPOLOGY_NAMING.md` section 9) SHOULD be covered by a wildcard or
-SAN certificate for `*.sdkwork.com` so one certificate serves every
-environment host. When a wildcard is not available, each environment host uses
-its own certificate directory named after the full hostname. Production hosts
-keep the bare `sdkwork.com` certificate name.
-
-Multi-base-domain sites: a site whose `aliases` span multiple registered base
-domains (for example `router.sdkwork.com` + `router.birdcoder.com` +
-`router.dtupay.com`) `MUST` use a certificate that covers every bound host —
-either one SAN certificate listing all hosts or one wildcard/SAN certificate
-per base domain (`*.sdkwork.com`, `*.birdcoder.com`, `*.dtupay.com`).
 
 Rules:
 
-- Operators may override the certificate name with `--cert-name` on render
-  tools that still accept it for staging artifacts.
-- Operators may override the certificate root with `--cert-root`.
-- The certificate name is a directory name, not an arbitrary path.
-- TLS configs should enable `TLSv1.2` and `TLSv1.3`; legacy `TLSv1.1`,
-  `TLSv1`, and broad legacy ciphers are not allowed in new generated configs.
+- `<coverage-key>` is the certificate name declared by the module
+  configuration and `MUST` be the DNS name it covers
+  (`CERTIFICATE_SPEC.md` section 3). It is a directory name, not an arbitrary
+  path.
+- `certs://<coverage-key>/<file>` is the preferred TOML reference form;
+  rendered sidecars use the absolute path form. Both resolve to the same file.
+- `api.sdkwork.com` and `www.sdkwork.com` `MAY` share `sdkwork.com` only
+  through an explicit `tls`/`cert` reference; implicit host-to-base-domain
+  inheritance is forbidden.
+- Multi-base-domain sites (for example `router.sdkwork.com` +
+  `router.birdcoder.com`) `MUST` reference a certificate that covers every
+  bound host: one SAN certificate listing all hosts, or one wildcard/SAN
+  certificate per base domain.
+- Non-production environment hosts SHOULD use one wildcard per environment
+  and base domain (`CERTIFICATE_SPEC.md` section 3.2).
+- The retired bootstrap path `/opt/certs/letsencrypt/live/` `MUST NOT` appear
+  in webserver TOML, rendered sidecars, deployment scripts, or documentation.
+- TLS protocols, ciphers, HSTS, and the forbidden list follow
+  `CERTIFICATE_SPEC.md` section 7.
 
 ## 4. Generated Command Contract
 
@@ -316,7 +304,8 @@ domain, plan validation `MUST` fail.
 - [ ] Module configs live under `deployments/webserver/` and validate with
       `SDKWORK_WEBSERVER_SPEC.md` tools.
 - [ ] Upstream name `gateway` is used for the primary API/application target.
-- [ ] TLS certificate paths use `/etc/sdkwork/certs/letsencrypt/<cert-name>/`.
+- [ ] TLS certificate paths use `/etc/sdkwork/certs/<coverage-key>/`
+      (`CERTIFICATE_SPEC.md` section 2).
 - [ ] Configs preserve forwarded headers and streaming behavior.
 - [ ] `/healthz` and `/readyz` pass through the public domain via webserver.
 - [ ] Public Adaptive Web hosts use named-location PC/H5 dispatch (or plan-time

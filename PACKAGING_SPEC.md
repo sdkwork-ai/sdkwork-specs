@@ -87,6 +87,9 @@ format, at any path:
   retired by `ENVIRONMENT_SPEC.md` §5.1.7 and `MUST NOT` exist at all.
 - Credentials: passwords, API keys, access/refresh tokens, private keys,
   signing keys, client secrets, cookie/session secrets, and their files.
+- TLS certificate material: leaf certificates, chains, private keys, and ACME
+  account keys. Certificates are host runtime state owned by
+  `CERTIFICATE_SPEC.md`; no package, image, or bundle may carry them.
 - Local configuration overrides, user-private runtime state, local test
   databases (`*.sqlite`, `*.db` produced by a run), and local logs.
 - Cloud/development endpoints, developer origins, local tunnel config, and

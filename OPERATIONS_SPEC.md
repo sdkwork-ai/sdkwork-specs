@@ -230,6 +230,7 @@ non-zero when any check is `FAIL`.
 | `logs` | last N lines, `ERROR`/`panic` frequency | error rate above threshold |
 | `resources` | disk free on the Docker root, container restart count | below floor / restart loop |
 | `image` | running image ref matches the expected tag | mismatch (drift) |
+| `certificate` | `sdkwork-webserver tls status --json` against the host inventory | missing, < 7 days remaining, or reload mismatch |
 
 ### 4.3 Output
 
@@ -299,6 +300,8 @@ Baseline alert rules (thresholds are starting values, tuned per module):
 | disk free on Docker root | < 20 % | < 10 % |
 | config drift | any | any in `production` |
 | backup age | > 26 h (`production`) | > 48 h |
+| TLS certificate remaining lifetime (`CERTIFICATE_SPEC.md` §9) | ≤ 21 days | ≤ 7 days |
+| TLS renewal or reload failure (`CERTIFICATE_SPEC.md` §9) | 1 consecutive | 2 consecutive |
 
 ## 7. Runbook Requirement
 
@@ -309,6 +312,9 @@ Every deployable module `MUST` ship, under `docs/runbooks/`:
 3. `backup-restore.md` — capture, verify, restore, drill;
 4. `log-reference.md` — what a healthy startup log looks like, and the
    signature of each known failure mode.
+5. `certificates.md` — inventory layout, `tls status`, renewal and reload,
+   rollback to the previous generation, and revocation
+   (`CERTIFICATE_SPEC.md` sections 2, 6, and 10).
 
 Each runbook `MUST` be copy-paste runnable (no placeholders that require the
 reader to invent a value) and `MUST` be published in Chinese and English

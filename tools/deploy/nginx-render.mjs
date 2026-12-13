@@ -79,8 +79,13 @@ export function renderNginxSite(plan, domain, options = {}) {
   const surfaceId = resolveDomainSurfaceId(plan.topology, domain);
   const domainUpstream = requireUpstream(upstreams, surfaceId);
   const domainApiSurfaces = filterApiSurfacesForSurface(plan.apiSurfaces, surfaceId);
+  // CERTIFICATE_SPEC.md section 3.2: the certificate name is the coverage key.
+  // An omitted `tls` (and the retired `managed` sentinel) selects the site's
+  // primary domain; a shared certificate must be referenced explicitly.
   const certName =
-    exposeItem.tls === 'off' || exposeItem.tls === 'managed' ? 'sdkwork.com' : exposeItem.tls;
+    exposeItem.tls === 'off' || exposeItem.tls === 'managed' || exposeItem.tls === undefined
+      ? exposeItem.domain
+      : exposeItem.tls;
   const certs = certPaths(certName, plan.overrides);
   const mapBase = nginxMapVariable(plan.appId);
   // Snippet paths are dialect references for rendered sidecars / webserver
@@ -200,6 +205,7 @@ server {
 
     ssl_certificate     ${certs.fullchain};
     ssl_certificate_key ${certs.privkey};
+    ssl_trusted_certificate ${certs.chain};
     ssl_protocols TLSv1.2 TLSv1.3;
 
     client_max_body_size ${clientMaxBodySize};

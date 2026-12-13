@@ -20,7 +20,14 @@ import { ADAPTIVE_SNIPPET_PATHS } from './adaptive-web-snippets.mjs';
 import { moduleUsesAdaptiveWebEdge, isEdgeProxyOnlyModule } from './expose-mode.mjs';
 import { retiredNginxDiagnostics, retiredNginxKeys } from './retired-nginx.mjs';
 import { isPublicHostCompliant, normalizeHost, PLATFORM_GATEWAY_ROLE, baseDomainFromHost } from './host-registry.mjs';
-import { isRetiredCertPath, isSdkworkLetsencryptCertPath } from './cert-paths.mjs';
+import {
+  CANONICAL_CERT_FILES,
+  SDKWORK_CERT_ROOT,
+  isCanonicalCertPath,
+  isCoverageKey,
+  isLegacyCertPath,
+  isRetiredCertPath,
+} from './cert-paths.mjs';
 
 export { TomlSubsetError };
 
@@ -63,7 +70,7 @@ const UPSTREAM_KEYS = new Set(['name', 'loadBalancing', 'hashKey', 'keepalive', 
 const TARGET_KEYS = new Set(['address', 'weight', 'maxFails', 'failTimeout', 'backup', 'down', 'resolve', 'raw']);
 const SERVER_KEYS = new Set([
   'listen', 'serverName', 'http2', 'root', 'index', 'tryFiles', 'charset', 'errorPage',
-  'returnStatus', 'returnBody', 'gzip', 'include', 'raw', 'tls', 'location', 'securityHeaders',
+  'returnStatus', 'returnBody', 'gzip', 'include', 'raw', 'tls', 'location',
 ]);
 const TLS_KEYS = new Set([
   'cert', 'certFile', 'certKeyFile', 'chainFile', 'protocols', 'ciphers', 'preferServerCiphers',
@@ -158,22 +165,77 @@ function validateCertificate(cert, pathText, errors, warnings, ctx) {
   if (!hasAcme && (!cert.certFile || !cert.certKeyFile)) {
     push(errors, pathText, 'requires certFile and certKeyFile, or acme');
   }
+  let nameMismatchReported = false;
   for (const fileKey of ['certFile', 'certKeyFile', 'chainFile']) {
     const value = cert[fileKey];
     if (value === undefined) continue;
-    if (typeof value !== 'string' || (!value.startsWith('/') && !value.startsWith('secret://'))) {
-      push(errors, `${pathText}.${fileKey}`, 'must be an absolute path or secret:// reference');
+    if (
+      typeof value !== 'string'
+      || (!value.startsWith('/') && !value.startsWith('certs://') && !value.startsWith('secret://'))
+    ) {
+      push(errors, `${pathText}.${fileKey}`, 'must be an absolute path, certs:// reference, or secret:// reference');
       continue;
     }
     if (isRetiredCertPath(value)) {
-      push(errors, `${pathText}.${fileKey}`, `retired certificate path; use /etc/sdkwork/certs/letsencrypt/<cert-name>/ (W25)`);
+      push(
+        errors,
+        `${pathText}.${fileKey}`,
+        `retired certificate path; use ${SDKWORK_CERT_ROOT}/<coverage-key>/ (W25, CERTIFICATE_SPEC section 10)`,
+      );
+      continue;
+    }
+    if (value.startsWith('secret://')) continue;
+
+    let referenceKey = null;
+    if (value.startsWith('certs://')) {
+      const parts = value.slice('certs://'.length).split('/');
+      if (parts.length !== 2 || !isCoverageKey(parts[0]) || !CANONICAL_CERT_FILES.includes(parts[1])) {
+        push(
+          errors,
+          `${pathText}.${fileKey}`,
+          'must be certs://<coverage-key>/<cert.pem|chain.pem|fullchain.pem|privkey.pem>',
+        );
+        continue;
+      }
+      referenceKey = parts[0];
+    } else if (isLegacyCertPath(value)) {
+      pushWarn(
+        warnings,
+        `${pathText}.${fileKey}`,
+        `legacy letsencrypt/ certificate layout; migrate to ${SDKWORK_CERT_ROOT}/<coverage-key>/ (CERTIFICATE_SPEC section 10)`,
+      );
+      continue;
     } else if (
-      !hasAcme
-      && !value.startsWith('secret://')
-      && value.includes('/letsencrypt/')
-      && !isSdkworkLetsencryptCertPath(value)
+      value.startsWith(`${SDKWORK_CERT_ROOT}/`)
+      && /(?:^|\/)(?:key|server)\.pem$/u.test(value)
     ) {
-      push(errors, `${pathText}.${fileKey}`, `certificate path must use /etc/sdkwork/certs/letsencrypt/<cert-name>/ (W25)`);
+      pushWarn(
+        warnings,
+        `${pathText}.${fileKey}`,
+        'legacy certificate file name; use cert.pem, chain.pem, fullchain.pem, or privkey.pem (CERTIFICATE_SPEC section 10)',
+      );
+      continue;
+    } else if (isCanonicalCertPath(value)) {
+      referenceKey = value.slice(SDKWORK_CERT_ROOT.length + 1).split('/')[0];
+    } else {
+      push(
+        errors,
+        `${pathText}.${fileKey}`,
+        `certificate path must use ${SDKWORK_CERT_ROOT}/<coverage-key>/ (CERTIFICATE_SPEC section 4)`,
+      );
+      continue;
+    }
+
+    const certificateName = pathText.startsWith('http.certificates.')
+      ? pathText.slice('http.certificates.'.length)
+      : null;
+    if (certificateName && referenceKey && referenceKey !== certificateName && !nameMismatchReported) {
+      nameMismatchReported = true;
+      push(
+        errors,
+        pathText,
+        `certificate name "${certificateName}" must equal its coverage key "${referenceKey}" (CERTIFICATE_SPEC section 4.2)`,
+      );
     }
   }
 }

@@ -252,6 +252,28 @@ Rules:
   but retain root/nested `.gitignore` protection. Enable `check-workspace-layout.mjs` in the same
   review unit so recreation fails immediately without risking accidental commits.
 
+### 6.3 Certificate Inventory Migration
+
+The certificate layout migration from `/etc/sdkwork/certs/letsencrypt/<name>/`
+to `/etc/sdkwork/certs/<coverage-key>/` follows `CERTIFICATE_SPEC.md`
+section 10.
+
+- **Owner:** platform edge maintainers.
+- **Window:** two consecutive releases starting with the release that ships
+  `CERTIFICATE_SPEC.md`.
+- **Producers:** webserver TOML, rendered sidecars, deploy manifests
+  (`expose.tls`), and certificate tooling.
+- **Consumers:** `sdkwork-webserver`, container mounts, and operator runbooks.
+- **Old path:** read-only compatibility reader with a validator warning; the
+  retired `/opt/certs/letsencrypt/live/` root is an error from day one.
+- **Cutover:** create the canonical generation, switch references, reload,
+  verify with `sdkwork-webserver tls status`, then remove the legacy directory
+  with explicitly enumerated paths.
+- **Rollback:** restore the previous configuration revision and repoint
+  `current`; a removed legacy directory is not restored.
+- **After the window:** `check-certificate-standard.mjs --strict` errors on the
+  legacy segment.
+
 ## 7. Acceptance Checklist
 
 - [ ] Producers, consumers, strategy, compatibility window, and owner are named.
