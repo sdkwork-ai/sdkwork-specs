@@ -90,3 +90,18 @@ wildcard SAN `*.<coverage-key>`. Use it for platform base-domain inventories.
 - A wildcard ACME request requires `--dns-provider`; `http-01` cannot issue a
   wildcard.
 - `--staging` uses the Let's Encrypt staging directory.
+
+## Align Module Documentation
+
+Apply the canonical certificate paths and the progressive-loading links to
+every module in a workspace:
+
+```sh
+node tools/certificates/align-module-docs.mjs --workspace ../sdkwork-space
+node tools/certificates/align-module-docs.mjs --workspace ../sdkwork-space --apply
+```
+
+It rewrites `deployments/`, `docs/`, and `bin/` legacy cert paths, adds the
+`deployments/webserver/README.md` Certificates section, adds one routing bullet
+to `AGENTS.md`, and adds `CERTIFICATE_SPEC.md` to
+`specs/component.spec.json` `canonicalSpecs` when that array exists.

@@ -1556,7 +1556,9 @@ Rules:
   rendering, per-profile sidecar equivalence, profile-key rules, and
   workspace compliance scanning. They also prove that a customer-managed host
   declared in `deployments/deploy.yaml` passes W24 while an undeclared host
-  fails, and that the `acme` shorthand must equal its certificate table name.
+  fails, that the `acme` shorthand must equal its certificate table name, and
+  that typed `securityHeaders` render as `add_header` directives only for the
+  listeners they apply to.
 - Certificate standard tests run
   `node --test tools/check-certificate-standard.test.mjs tools/webserver/cert-paths.test.mjs tools/webserver/build-from-topology.test.mjs`
   and prove the canonical `/etc/sdkwork/certs/<coverage-key>/` layout and file
@@ -1567,6 +1569,11 @@ Rules:
   fixed symlinks through `current`, `meta.json` required fields, and
   `meta.json`/`current` inventory validation (`CERTIFICATE_SPEC.md` sections
   2, 3, 6, 10, and 11).
+- Module certificate-docs alignment tests run
+  `node --test tools/certificates/align-module-docs.test.mjs` and prove legacy
+  path migration, the `deployments/webserver/README.md` Certificates section,
+  one `AGENTS.md` routing bullet, `canonicalSpecs` insertion, mismatch
+  reporting, and idempotent re-application.
 - Certificate generation tests run `node --test tools/certificates/generate.test.mjs`
   and prove wildcard self-signed publication with `meta.json`/fixed links,
   exact-host inventories failing `--require-wildcard`, a `--dry-run` that

@@ -77,7 +77,7 @@ const UPSTREAM_KEYS = new Set(['name', 'loadBalancing', 'hashKey', 'keepalive', 
 const TARGET_KEYS = new Set(['address', 'weight', 'maxFails', 'failTimeout', 'backup', 'down', 'resolve', 'raw']);
 const SERVER_KEYS = new Set([
   'listen', 'serverName', 'http2', 'root', 'index', 'tryFiles', 'charset', 'errorPage',
-  'returnStatus', 'returnBody', 'gzip', 'include', 'raw', 'tls', 'location',
+  'returnStatus', 'returnBody', 'gzip', 'include', 'raw', 'tls', 'securityHeaders', 'location',
 ]);
 const TLS_KEYS = new Set([
   'cert', 'certFile', 'certKeyFile', 'chainFile', 'protocols', 'ciphers', 'preferServerCiphers',
@@ -95,6 +95,12 @@ const LOCATION_KEYS = new Set([
 ]);
 const STREAM_KEYS = new Set(['raw', 'server']);
 const STREAM_SERVER_KEYS = new Set(['listen', 'proxyPass', 'proxyTimeout', 'proxyProtocol', 'raw']);
+const SECURITY_HEADER_KEYS = new Set([
+  'xFrameOptions', 'xContentTypeOptions', 'referrerPolicy', 'contentSecurityPolicy',
+  'permissionsPolicy', 'crossOriginOpenerPolicy', 'crossOriginEmbedderPolicy',
+  'strictTransportSecurity',
+]);
+const HSTS_KEYS = new Set(['maxAgeSeconds', 'includeSubDomains', 'preload']);
 
 const LISTEN_PATTERN = /^(unix:.+|\[[0-9A-Fa-f:]+\]:\d+|[0-9A-Za-z.-]+:\d+|\d+)(\s+(ssl|http2|proxy_protocol|reuseport|default_server|so_keepalive))*$/u;
 const SERVER_NAME_PATTERN = /^(\*\.)?[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)*$/u;
@@ -483,6 +489,16 @@ function validateServers(http, errors, warnings, upstreamNames, ctx) {
     if (server.tls !== undefined) {
       validateTls(server.tls, http, `${pathText}.tls`, errors, warnings, ctx);
     }
+    if (server.securityHeaders !== undefined) {
+      validateSecurityHeaders(
+        server.securityHeaders,
+        hasSslListen,
+        `${pathText}.securityHeaders`,
+        errors,
+        warnings,
+        ctx,
+      );
+    }
     if (server.include !== undefined) {
       if (!Array.isArray(server.include) || server.include.length === 0) {
         push(errors, `${pathText}.include`, 'must be a non-empty string array');
@@ -509,6 +525,59 @@ function validateServers(http, errors, warnings, upstreamNames, ctx) {
           }
         }
       }
+    }
+  }
+}
+
+function validateSecurityHeaders(headers, hasSslListen, pathText, errors, warnings, ctx) {
+  if (!isPlainObject(headers)) {
+    push(errors, pathText, 'must be a table');
+    return;
+  }
+  checkUnknownKeys(SECURITY_HEADER_KEYS, headers, pathText, errors, warnings, ctx);
+  for (const key of [
+    'referrerPolicy',
+    'contentSecurityPolicy',
+    'permissionsPolicy',
+    'crossOriginOpenerPolicy',
+    'crossOriginEmbedderPolicy',
+  ]) {
+    const value = headers[key];
+    if (value !== undefined && (typeof value !== 'string' || value.trim() === '')) {
+      push(errors, `${pathText}.${key}`, 'must be a non-empty string');
+    }
+  }
+  if (headers.xFrameOptions !== undefined && !['DENY', 'SAMEORIGIN'].includes(headers.xFrameOptions)) {
+    push(errors, `${pathText}.xFrameOptions`, 'must be DENY or SAMEORIGIN');
+  }
+  if (headers.xContentTypeOptions !== undefined && typeof headers.xContentTypeOptions !== 'boolean') {
+    push(errors, `${pathText}.xContentTypeOptions`, 'must be a boolean');
+  }
+  const hsts = headers.strictTransportSecurity;
+  if (hsts !== undefined) {
+    if (!isPlainObject(hsts)) {
+      push(errors, `${pathText}.strictTransportSecurity`, 'must be a table');
+    } else {
+      checkUnknownKeys(HSTS_KEYS, hsts, `${pathText}.strictTransportSecurity`, errors, warnings, ctx);
+      if (hsts.maxAgeSeconds !== undefined
+        && (!Number.isInteger(hsts.maxAgeSeconds) || hsts.maxAgeSeconds < 0)) {
+        push(errors, `${pathText}.strictTransportSecurity.maxAgeSeconds`, 'must be a non-negative integer');
+      }
+      for (const key of ['includeSubDomains', 'preload']) {
+        if (hsts[key] !== undefined && typeof hsts[key] !== 'boolean') {
+          push(errors, `${pathText}.strictTransportSecurity.${key}`, 'must be a boolean');
+        }
+      }
+      if (hsts.preload === true && hsts.includeSubDomains !== true) {
+        push(errors, `${pathText}.strictTransportSecurity.preload`, 'requires includeSubDomains = true');
+      }
+    }
+    if (!hasSslListen) {
+      pushWarn(
+        warnings,
+        `${pathText}.strictTransportSecurity`,
+        'HSTS is emitted only for SSL listeners; this server listens on plaintext only',
+      );
     }
   }
 }
@@ -842,6 +911,39 @@ export function renderNginxConf(doc, options = {}) {
         if (tls.dhparam !== undefined) lines.push(`        ssl_dhparam ${tls.dhparam};`);
         if (tls.ecdhCurve !== undefined) lines.push(`        ssl_ecdh_curve ${tls.ecdhCurve};`);
         for (const raw of tls.raw ?? []) lines.push(`        ${raw}`);
+      }
+
+      if (server.securityHeaders !== undefined) {
+        const headers = server.securityHeaders;
+        if (headers.xFrameOptions !== undefined) {
+          lines.push(`        add_header X-Frame-Options "${headers.xFrameOptions}" always;`);
+        }
+        if (headers.xContentTypeOptions === true) {
+          lines.push('        add_header X-Content-Type-Options "nosniff" always;');
+        }
+        if (headers.referrerPolicy !== undefined) {
+          lines.push(`        add_header Referrer-Policy "${headers.referrerPolicy}" always;`);
+        }
+        if (headers.contentSecurityPolicy !== undefined) {
+          lines.push(`        add_header Content-Security-Policy "${headers.contentSecurityPolicy}" always;`);
+        }
+        if (headers.permissionsPolicy !== undefined) {
+          lines.push(`        add_header Permissions-Policy "${headers.permissionsPolicy}" always;`);
+        }
+        if (headers.crossOriginOpenerPolicy !== undefined) {
+          lines.push(`        add_header Cross-Origin-Opener-Policy "${headers.crossOriginOpenerPolicy}" always;`);
+        }
+        if (headers.crossOriginEmbedderPolicy !== undefined) {
+          lines.push(`        add_header Cross-Origin-Embedder-Policy "${headers.crossOriginEmbedderPolicy}" always;`);
+        }
+        const hasSslListen = (server.listen ?? []).some((entry) => typeof entry === 'string' && /\bssl\b/u.test(entry));
+        if (headers.strictTransportSecurity !== undefined && hasSslListen) {
+          const hsts = headers.strictTransportSecurity;
+          let value = `max-age=${hsts.maxAgeSeconds ?? 31536000}`;
+          if (hsts.includeSubDomains === true) value += '; includeSubDomains';
+          if (hsts.preload === true) value += '; preload';
+          lines.push(`        add_header Strict-Transport-Security "${value}" always;`);
+        }
       }
 
       for (const location of server.location ?? []) {

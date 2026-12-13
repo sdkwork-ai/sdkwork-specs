@@ -818,6 +818,28 @@ test('validator: private-CA trust references do not need the certificate name', 
   assert.equal(result.errors.length, 0, result.errors.join('\n'));
 });
 
+test('security headers render on a TLS server', () => {
+  const doc = parse(VALID_DOC.replace(
+    'protocols = ["TLSv1.2", "TLSv1.3"]\n',
+    `protocols = ["TLSv1.2", "TLSv1.3"]
+
+[http.server.securityHeaders]
+xFrameOptions = "DENY"
+referrerPolicy = "strict-origin-when-cross-origin"
+
+[http.server.securityHeaders.strictTransportSecurity]
+maxAgeSeconds = 31536000
+includeSubDomains = true
+`,
+  ));
+  const result = validateWebserverToml(doc);
+  assert.equal(result.errors.length, 0, result.errors.join('\n'));
+  const conf = renderNginxConf(doc, { profile: 'standalone' });
+  assert.match(conf, /add_header X-Frame-Options "DENY" always;/u);
+  assert.match(conf, /add_header Referrer-Policy "strict-origin-when-cross-origin" always;/u);
+  assert.match(conf, /add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;/u);
+});
+
 test('file validation: environment tier parity (W26)', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sdkwork-webserver-w26-'));
   const dir = path.join(tmp, 'deployments', 'webserver');

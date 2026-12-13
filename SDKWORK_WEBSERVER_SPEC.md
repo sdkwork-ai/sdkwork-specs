@@ -713,6 +713,7 @@ index = ["index.html"]
 | `gzip` | `gzip` | bool | — |
 | `include` | `include` | string[] | — |
 | `tls` | `ssl_*` | table | Section 10; required when any `listen` entry is `ssl` |
+| `securityHeaders` | `add_header` | table | Typed secure-response baseline; see section 9.1 |
 | `raw` | — | string[] | Section 4.2 |
 
 Rules:
@@ -730,6 +731,27 @@ Rules:
 - A profile that overrides a common server reuses the first `serverName` as
   the identity key; renaming the identity key in a profile file creates a new
   server instead of overriding.
+
+### 9.1 `[http.server.securityHeaders]`
+
+Typed secure-response headers rendered as `add_header ... always`:
+
+| TOML key | nginx | Type | Notes |
+| --- | --- | --- | --- |
+| `xFrameOptions` | `add_header X-Frame-Options "<v>" always` | string | `DENY` or `SAMEORIGIN` |
+| `xContentTypeOptions` | `add_header X-Content-Type-Options "nosniff" always` | bool | Rendered only when `true` |
+| `referrerPolicy` | `add_header Referrer-Policy "<v>" always` | string | — |
+| `contentSecurityPolicy` | `add_header Content-Security-Policy "<v>" always` | string | — |
+| `permissionsPolicy` | `add_header Permissions-Policy "<v>" always` | string | — |
+| `crossOriginOpenerPolicy` | `add_header Cross-Origin-Opener-Policy "<v>" always` | string | — |
+| `crossOriginEmbedderPolicy` | `add_header Cross-Origin-Embedder-Policy "<v>" always` | string | — |
+| `strictTransportSecurity` | `add_header Strict-Transport-Security "max-age=<n>[; includeSubDomains][; preload]" always` | table | Rendered only when a `listen` entry contains `ssl` |
+
+`strictTransportSecurity` keys are `maxAgeSeconds` (non-negative integer,
+default `31536000`), `includeSubDomains` (bool), and `preload` (bool, requires
+`includeSubDomains = true`). A plaintext-only server with HSTS configured
+produces a warning and does not emit the header. HSTS policy also follows
+`CERTIFICATE_SPEC.md` section 7.
 
 ## 10. TLS And Certificates On A Virtual Host (`[http.server.tls]`)
 

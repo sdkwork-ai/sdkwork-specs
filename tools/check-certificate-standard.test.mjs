@@ -56,6 +56,19 @@ test('canonical certificate reference passes', () => {
   assert.match(result.stdout, /0 error\(s\)/u);
 });
 
+test('--scope limits the scan while keeping root-relative diagnostics', () => {
+  const root = makeRoot();
+  write(root, 'deployments/webserver/server.common.toml', CANONICAL_TOML);
+  write(root, 'tests/fixtures/leak.pem', '-----BEGIN PRIVATE KEY-----\nMIIB\n-----END PRIVATE KEY-----\n');
+  const full = run(root);
+  assert.equal(full.status, 1);
+  assert.match(full.stderr, /material\.private-key/u);
+  const scoped = run(root, '--scope', 'deployments/webserver');
+  cleanup(root);
+  assert.equal(scoped.status, 0, scoped.stderr);
+  assert.match(scoped.stdout, /0 error\(s\)/u);
+});
+
 test('retired bootstrap root fails', () => {
   const root = makeRoot();
   write(

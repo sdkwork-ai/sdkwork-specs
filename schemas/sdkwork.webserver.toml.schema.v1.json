@@ -564,10 +564,56 @@
         "tls": {
           "$ref": "#/$defs/tls"
         },
+        "securityHeaders": {
+          "$ref": "#/$defs/securityHeaders"
+        },
         "location": {
           "type": "array",
           "items": {
             "$ref": "#/$defs/location"
+          }
+        }
+      }
+    },
+    "securityHeaders": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "xFrameOptions": {
+          "enum": ["DENY", "SAMEORIGIN"]
+        },
+        "xContentTypeOptions": {
+          "type": "boolean"
+        },
+        "referrerPolicy": {
+          "type": "string"
+        },
+        "contentSecurityPolicy": {
+          "type": "string"
+        },
+        "permissionsPolicy": {
+          "type": "string"
+        },
+        "crossOriginOpenerPolicy": {
+          "type": "string"
+        },
+        "crossOriginEmbedderPolicy": {
+          "type": "string"
+        },
+        "strictTransportSecurity": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "maxAgeSeconds": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "includeSubDomains": {
+              "type": "boolean"
+            },
+            "preload": {
+              "type": "boolean"
+            }
           }
         }
       }

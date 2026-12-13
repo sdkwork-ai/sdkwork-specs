@@ -34,6 +34,7 @@ const TEXT_LIMIT = 2 * 1024 * 1024;
 function parseArgs(argv) {
   const args = {
     root: null,
+    scope: null,
     certsRoot: null,
     json: false,
     strict: false,
@@ -43,6 +44,7 @@ function parseArgs(argv) {
   for (let i = 2; i < argv.length; i += 1) {
     const flag = argv[i];
     if (flag === '--root') args.root = argv[i + 1];
+    else if (flag === '--scope') args.scope = argv[i + 1];
     else if (flag === '--certs-root') args.certsRoot = argv[i + 1];
     else if (flag === '--json') args.json = true;
     else if (flag === '--strict') args.strict = true;
@@ -54,10 +56,11 @@ function parseArgs(argv) {
 }
 
 function usage() {
-  console.log(`Usage: node tools/check-certificate-standard.mjs --root <module-root> [--certs-root <dir>] [--require-wildcard] [--strict] [--json]
+  console.log(`Usage: node tools/check-certificate-standard.mjs --root <module-root> [--scope <dir>] [--certs-root <dir>] [--require-wildcard] [--strict] [--json]
 
 Validates certificate references, coverage-key directories, compose mounts, and
-TLS policy against CERTIFICATE_SPEC.md.`);
+TLS policy against CERTIFICATE_SPEC.md. --scope limits the scan to one
+directory (for example deployments/webserver) while keeping root-relative paths.`);
 }
 
 function walk(dir, callback, relative = '', skipAbsolute = null) {
@@ -572,6 +575,12 @@ function main() {
     console.error(`check-certificate-standard: refusing to report success: not a directory: ${root}`);
     process.exit(2);
   }
+  const scope = args.scope ? path.resolve(root, args.scope) : root;
+  if (!fs.existsSync(scope) || !fs.statSync(scope).isDirectory()) {
+    console.error(`check-certificate-standard: scope is not a directory: ${scope}`);
+    process.exit(2);
+  }
+  const scopeRelative = path.relative(root, scope).split(path.sep).join('/');
 
   const report = createReport(args.strict);
   const counts = { webserverToml: 0, nginxConf: 0, compose: 0, inventory: 0 };
@@ -580,7 +589,7 @@ function main() {
     ? certsRootAbsolute
     : null;
 
-  walk(root, (full, rel) => {
+  walk(scope, (full, rel) => {
     if (rel.endsWith('.toml') && rel.includes('deployments/')) {
       const text = readText(full);
       if (text === null) return;
@@ -614,7 +623,7 @@ function main() {
         );
       }
     }
-  }, '', skipCertsRoot);
+  }, scopeRelative, skipCertsRoot);
 
   if (args.certsRoot) {
     const certsRoot = path.resolve(args.certsRoot);
