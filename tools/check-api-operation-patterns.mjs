@@ -87,7 +87,10 @@ function scanWorkspace(workspaceRoot) {
     return [`workspace root not found: ${workspaceRoot}`];
   }
   for (const entry of fs.readdirSync(workspaceRoot, { withFileTypes: true })) {
-    if (!entry.isDirectory() || entry.name === 'node_modules' || entry.name === '.git') {
+    // Dot-prefixed entries (.tmp scratch checkouts, caches) are not module
+    // authorities; scanning their stale copies reports violations that no
+    // module owns. Workspace entries are the sdkwork-* module repositories.
+    if (!entry.isDirectory() || entry.name === 'node_modules' || entry.name.startsWith('.')) {
       continue;
     }
     issues.push(...scanOpenApiAuthorities(path.join(workspaceRoot, entry.name)));
