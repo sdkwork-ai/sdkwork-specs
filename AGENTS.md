@@ -218,6 +218,12 @@ spec wins on detail.
   `specs/topology.spec.json` (`cloudPublicHosts`), then point `expose.tls` at
   the coverage key. A custom host needs no base-domain code change and does not
   join the brand-domain family (`APP_RUNTIME_TOPOLOGY_NAMING.md` §9.3).
+- **Shared wildcard.** One `*.example.com` is issued once and serves every
+  service on that base (`api.`, `router.`, `api-dev.`); each deployment
+  references the same coverage key instead of requesting or copying its own
+  certificate. It does not cover the apex `example.com` or deeper labels
+  (`foo.app.example.com` needs `*.app.example.com`). After renewal, reload every
+  edge that references the key.
 - **Issuance.** ACME v2 from the host worker: `http-01` for exact hosts,
   `dns-01` for wildcards; Let's Encrypt staging outside production; CAA must
   authorize the CA. The webserver never runs ACME.

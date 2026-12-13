@@ -236,6 +236,37 @@ Rules:
 - The certificate inventory and `check-certificate-standard.mjs` do not consult
   a base-domain list; they validate the name grammar, coverage, and files only.
 
+### 3.5 Shared Wildcard And Multiple Deployments
+
+A wildcard certificate is shared infrastructure, not a per-deployment artifact.
+One wildcard coverage key `MAY` be referenced by any number of deployments
+(`sdkwork-api-cloud-gateway`, `sdkwork-cloudrouter`, an application edge, ...).
+
+Rules:
+
+- One wildcard suffix is issued once per base domain and environment and stored
+  once in the inventory. Deployments `MUST NOT` request, copy, or store a
+  second `*.example.com` certificate.
+- Every deployment references the same coverage key explicitly (`expose.tls`,
+  `[http.server.tls].cert`, or `certs://`). A deployment serving another base
+  domain references that base's coverage key; it `MUST NOT` assume one base's
+  wildcard covers another.
+- `*.example.com` covers exactly one label (`api.example.com`,
+  `router.example.com`, `api-dev.example.com`), not the apex `example.com` and
+  not `foo.bar.example.com`. The apex `MAY` be added as a SAN to the same
+  wildcard certificate; deeper labels need their own wildcard
+  (`*.app.example.com` → coverage key `app.example.com`).
+- Each deployment keeps its own `[[http.server]]`/sidecar and `server_name`
+  set; only the certificate reference is shared. One coverage key can serve
+  the vhosts of several services in one edge process, or one vhost per
+  standalone deployment.
+- After renewal, the worker `MUST` reload every edge that references the
+  coverage key; one edge process reload covers all its vhosts. The deployment
+  registry or runbook `MUST` list every consumer so no edge keeps the old
+  generation.
+- Validation is per reference: every `server_name` of every consuming
+  deployment `MUST` be COVERED by the referenced certificate.
+
 ## 4. References
 
 ### 4.1 Accepted Forms
@@ -433,6 +464,9 @@ Rules:
   different from `meta.json`.
 - The edge `MUST NOT` run ACME. Issuance happens on the host, outside the
   container, so two replicas cannot race for the same certificate.
+- When several edges or standalone deployments reference one coverage key, the
+  reload step `MUST` cover each of them; record the consumers in the runbook
+  and run one successful SNI probe per consumer host.
 
 ### 6.6 Worker Command Contract
 
