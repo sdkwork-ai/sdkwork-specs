@@ -131,6 +131,20 @@ function makeRepo(options = {}) {
     '',
   ].join('\n'));
 
+  write(root, '.github/workflows/verify.yml', [
+    'name: Verify',
+    'on:',
+    '  push:',
+    '  pull_request:',
+    'jobs:',
+    '  verify:',
+    '    uses: sdkwork-ai/sdkwork-github-workflow/.github/workflows/sdkwork-ci.yml@b0829529b9277a3da32b90c2d36ff34ff09fa832',
+    '    with:',
+    '      config_path: agent.workflow.json',
+    '    secrets: inherit',
+    '',
+  ].join('\n'));
+
   write(root, 'AGENTS.md', [
     '# Repository Guidelines',
     '',
@@ -255,7 +269,7 @@ describe('check-agent-workflow-standard', () => {
           '',
         ].join('\n'));
         rmSync(path.join(repoRoot, 'agent.workflow.json'), { force: true });
-        rmSync(path.join(repoRoot, '.github'), { recursive: true, force: true });
+        rmSync(path.join(repoRoot, '.github', 'workflows', 'package.yml'), { force: true });
       },
     });
 
@@ -275,7 +289,7 @@ describe('check-agent-workflow-standard', () => {
           '',
         ].join('\n'));
         rmSync(path.join(repoRoot, 'agent.workflow.json'), { force: true });
-        rmSync(path.join(repoRoot, '.github'), { recursive: true, force: true });
+        rmSync(path.join(repoRoot, '.github', 'workflows', 'package.yml'), { force: true });
       },
     });
 
