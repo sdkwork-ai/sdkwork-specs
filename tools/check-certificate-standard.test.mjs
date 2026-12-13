@@ -361,6 +361,8 @@ test('inventory validates meta, current, and key mode', () => {
   const ok = run(root, '--certs-root', certsRoot);
   assert.equal(ok.status, 0, ok.stderr);
   assert.match(ok.stdout, /1 inventory director/u);
+  const wildcardOk = run(root, '--certs-root', certsRoot, '--require-wildcard');
+  assert.equal(wildcardOk.status, 0, wildcardOk.stderr);
 
   fs.writeFileSync(
     path.join(domainDir, 'meta.json'),
@@ -428,4 +430,46 @@ test('inventory requires the fixed symlinks through current', () => {
   assert.equal(result.status, 1);
   assert.match(result.stderr, /inventory\.link-missing/u);
   assert.match(result.stderr, /shop\.customer\.example/u);
+});
+
+test('--require-wildcard rejects an exact-only inventory', () => {
+  const root = makeRoot();
+  const certsRoot = path.join(root, 'certs');
+  const generation = '20261213T143000Z-3f9a1c2b';
+  const domainDir = path.join(certsRoot, 'api.example.com');
+  const versionDir = path.join(domainDir, 'versions', generation);
+  fs.mkdirSync(versionDir, { recursive: true });
+  for (const name of ['cert.pem', 'chain.pem', 'fullchain.pem', 'privkey.pem']) {
+    fs.writeFileSync(path.join(versionDir, name), 'placeholder\n');
+  }
+  fs.writeFileSync(
+    path.join(domainDir, 'meta.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      coverageKey: 'api.example.com',
+      sans: ['api.example.com'],
+      wildcards: [],
+      generation,
+      fingerprintSha256: 'c'.repeat(64),
+      source: 'operator',
+      ca: 'imported',
+      keyAlgorithm: 'rsa-2048',
+      notBefore: '2026-12-13T00:00:00Z',
+      notAfter: '2027-12-13T00:00:00Z',
+      issuedAt: '2026-12-13T00:00:00Z',
+      renewAfter: '2027-11-13T00:00:00Z',
+      owner: 'platform-edge',
+    }),
+  );
+  if (process.platform === 'win32') {
+    fs.symlinkSync(versionDir, path.join(domainDir, 'current'), 'junction');
+  } else {
+    fs.symlinkSync(path.join('versions', generation), path.join(domainDir, 'current'));
+  }
+  linkFixedNames(domainDir, versionDir);
+
+  const result = run(root, '--certs-root', certsRoot, '--require-wildcard');
+  cleanup(root);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /inventory\.wildcard-required/u);
 });

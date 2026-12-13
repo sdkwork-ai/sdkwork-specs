@@ -32,13 +32,21 @@ const SKIP_DIRS = new Set(['node_modules', '.git', 'target', 'dist', 'build', '.
 const TEXT_LIMIT = 2 * 1024 * 1024;
 
 function parseArgs(argv) {
-  const args = { root: null, certsRoot: null, json: false, strict: false, quiet: false };
+  const args = {
+    root: null,
+    certsRoot: null,
+    json: false,
+    strict: false,
+    quiet: false,
+    requireWildcard: false,
+  };
   for (let i = 2; i < argv.length; i += 1) {
     const flag = argv[i];
     if (flag === '--root') args.root = argv[i + 1];
     else if (flag === '--certs-root') args.certsRoot = argv[i + 1];
     else if (flag === '--json') args.json = true;
     else if (flag === '--strict') args.strict = true;
+    else if (flag === '--require-wildcard') args.requireWildcard = true;
     else if (flag === '--quiet') args.quiet = true;
     else if (flag === '--help' || flag === '-h') args.help = true;
   }
@@ -46,13 +54,13 @@ function parseArgs(argv) {
 }
 
 function usage() {
-  console.log(`Usage: node tools/check-certificate-standard.mjs --root <module-root> [--certs-root <dir>] [--strict] [--json]
+  console.log(`Usage: node tools/check-certificate-standard.mjs --root <module-root> [--certs-root <dir>] [--require-wildcard] [--strict] [--json]
 
 Validates certificate references, coverage-key directories, compose mounts, and
 TLS policy against CERTIFICATE_SPEC.md.`);
 }
 
-function walk(dir, callback, relative = '') {
+function walk(dir, callback, relative = '', skipAbsolute = null) {
   let entries;
   try {
     entries = fs.readdirSync(dir, { withFileTypes: true });
@@ -62,8 +70,9 @@ function walk(dir, callback, relative = '') {
   for (const entry of entries) {
     if (SKIP_DIRS.has(entry.name)) continue;
     const full = path.join(dir, entry.name);
+    if (skipAbsolute && path.resolve(full) === skipAbsolute) continue;
     const rel = relative ? `${relative}/${entry.name}` : entry.name;
-    if (entry.isDirectory()) walk(full, callback, rel);
+    if (entry.isDirectory()) walk(full, callback, rel, skipAbsolute);
     else if (entry.isFile()) callback(full, rel);
   }
 }
@@ -383,7 +392,7 @@ function scanCompose(text, rel, report) {
   }
 }
 
-function validateInventory(certsRoot, report) {
+function validateInventory(certsRoot, report, options = {}) {
   let directories;
   try {
     directories = fs.readdirSync(certsRoot, { withFileTypes: true });
@@ -445,6 +454,17 @@ function validateInventory(certsRoot, report) {
           );
         }
       }
+    }
+    if (
+      options.requireWildcard
+      && (!Array.isArray(meta.wildcards) || !meta.wildcards.includes(`*.${key}`))
+    ) {
+      report.error(
+        'inventory.wildcard-required',
+        metaPath,
+        0,
+        `--require-wildcard: meta.wildcards must include "*.${key}"`,
+      );
     }
     for (const field of ['source', 'ca', 'keyAlgorithm', 'notBefore', 'notAfter', 'issuedAt', 'renewAfter', 'owner']) {
       if (typeof meta[field] !== 'string' || meta[field].trim() === '') {
@@ -555,6 +575,10 @@ function main() {
 
   const report = createReport(args.strict);
   const counts = { webserverToml: 0, nginxConf: 0, compose: 0, inventory: 0 };
+  const certsRootAbsolute = args.certsRoot ? path.resolve(args.certsRoot) : null;
+  const skipCertsRoot = certsRootAbsolute && certsRootAbsolute.startsWith(`${root}${path.sep}`)
+    ? certsRootAbsolute
+    : null;
 
   walk(root, (full, rel) => {
     if (rel.endsWith('.toml') && rel.includes('deployments/')) {
@@ -590,7 +614,7 @@ function main() {
         );
       }
     }
-  });
+  }, '', skipCertsRoot);
 
   if (args.certsRoot) {
     const certsRoot = path.resolve(args.certsRoot);
@@ -598,7 +622,9 @@ function main() {
       console.error(`check-certificate-standard: certificate inventory root does not exist: ${certsRoot}`);
       process.exit(2);
     }
-    counts.inventory = validateInventory(certsRoot, report);
+    counts.inventory = validateInventory(certsRoot, report, {
+      requireWildcard: args.requireWildcard,
+    });
   }
 
   const errors = report.errors;

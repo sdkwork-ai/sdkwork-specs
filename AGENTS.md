@@ -162,7 +162,7 @@ Choose only the narrowest commands selected by the changed standard; this is not
 | Repository/generated-state layout | `node tools/check-workspace-layout.mjs --root .` and `node --test tools/check-workspace-layout.test.mjs` |
 | Validator or tool implementation | The matching `node --test tools/<tool>.test.mjs` and the tool's narrow `--root .` check |
 | Application assets standard or asset tool change | `node tools/check-app-assets-standard.mjs --root .`, `node --test tools/check-app-assets-standard.test.mjs`, `node --test tools/bootstrap-app-assets.test.mjs`, and `node --test tools/check-app-manifest-standard.test.mjs` |
-| Certificate inventory, TLS policy, or certificate tool change | `node tools/check-certificate-standard.mjs --root .`, `node --test tools/check-certificate-standard.test.mjs`, `node --test tools/webserver/cert-paths.test.mjs`, `node --test tools/webserver/build-from-topology.test.mjs`, and `node --test tools/check-webserver-toml-standard.test.mjs` |
+| Certificate inventory, TLS policy, or certificate tool change | `node tools/check-certificate-standard.mjs --root .`, `node --test tools/check-certificate-standard.test.mjs`, `node --test tools/certificates/generate.test.mjs`, `node --test tools/webserver/cert-paths.test.mjs`, `node --test tools/webserver/build-from-topology.test.mjs`, and `node --test tools/check-webserver-toml-standard.test.mjs` |
 | Pad application standard or tablet adaptation tool change | `node tools/check-tablet-adaptation.mjs --root .`, `node --test tools/check-tablet-adaptation.test.mjs`, `node tools/check-client-host-packages.mjs --root .`, and `node --test tools/check-client-host-packages.test.mjs` |
 | API, SDK, composition, workspace, runtime, or other domain standard | The validator and test command required by the affected authority and `TEST_SPEC.md`; use `--workspace ..` only when the change actually crosses repository roots |
 | Broad cross-contract change | `node tools/verify-repo.mjs --root .` after the narrow checks pass |
@@ -224,6 +224,11 @@ spec wins on detail.
   certificate. It does not cover the apex `example.com` or deeper labels
   (`foo.app.example.com` needs `*.app.example.com`). After renewal, reload every
   edge that references the key.
+- **Generate.** Use `bin/cert-generate.sh` (or
+  `tools/certificates/generate.mjs`): `--ca acme` with `--dns-provider` for a
+  wildcard, `--ca self-signed` for development, `--ca private-ca`, or
+  `--import-dir`; `--dry-run` prints the plan and `--reload` reloads the edge.
+  Verify with `bin/cert-verify.sh --require-wildcard`.
 - **Issuance.** ACME v2 from the host worker: `http-01` for exact hosts,
   `dns-01` for wildcards; Let's Encrypt staging outside production; CAA must
   authorize the CA. The webserver never runs ACME.
@@ -240,7 +245,9 @@ spec wins on detail.
   bundles; `/opt/certs/letsencrypt/live/`; hard-coded base domains; in-place
   overwrite of the fixed certificate files.
 - **Verify.** `node tools/check-certificate-standard.mjs --root .`,
+  `bin/cert-verify.sh --certs-root /etc/sdkwork/certs --require-wildcard`,
   `node --test tools/check-certificate-standard.test.mjs`,
+  `node --test tools/certificates/generate.test.mjs`,
   `node --test tools/webserver/cert-paths.test.mjs`,
   `node --test tools/webserver/build-from-topology.test.mjs`, and
   `node --test tools/check-webserver-toml-standard.test.mjs`.

@@ -1567,6 +1567,12 @@ Rules:
   fixed symlinks through `current`, `meta.json` required fields, and
   `meta.json`/`current` inventory validation (`CERTIFICATE_SPEC.md` sections
   2, 3, 6, 10, and 11).
+- Certificate generation tests run `node --test tools/certificates/generate.test.mjs`
+  and prove wildcard self-signed publication with `meta.json`/fixed links,
+  exact-host inventories failing `--require-wildcard`, a `--dry-run` that
+  writes nothing, fullchain/private-key import, and the ACME wildcard `dns-01`
+  command without `lego` installed (`CERTIFICATE_SPEC.md` sections 3, 5, 6,
+  and 11).
 - App manifest tests run `node --test tools/check-app-manifest-standard.test.mjs`
   and `node --test tools/check-app-manifest-deployment-standard.test.mjs` and
   prove the v3 schema/validator, package/release references, secret rejection,

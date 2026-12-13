@@ -1,6 +1,6 @@
 # Certificate And TLS Lifecycle Standard
 
-- Version: 1.1
+- Version: 1.2
 - Scope: TLS certificate inventory layout, coverage-key (domain) directory naming for any public or customer domain, ACME issuance, renewal and atomic publication, TLS serving policy, container and nginx assembly, expiry monitoring, migration from the retired `letsencrypt/` layout
 - Related: `RUNTIME_DIRECTORY_SPEC.md`, `NGINX_SPEC.md`, `SDKWORK_WEBSERVER_SPEC.md`, `SDKWORK_DEPLOY_SPEC.md`, `DEPLOYMENT_SPEC.md`, `DOCKER_SPEC.md`, `PACKAGING_SPEC.md`, `SECURITY_SPEC.md`, `OPERATIONS_SPEC.md`, `OBSERVABILITY_SPEC.md`, `APP_RUNTIME_TOPOLOGY_NAMING.md`, `APPLICATION_FACTORY_DEPLOYMENT_SPEC.md`, `MIGRATION_SPEC.md`, `TEST_SPEC.md`
 
@@ -110,6 +110,7 @@ Rules:
 | `_acme/` | `0700` | `root:root` | Account keys and DNS credentials; worker-only |
 | `_ca/` | `0750` | `root:sdkwork` | Private CA trust material the edge group must read |
 | `_ca/crl.pem`, `_ca/clients.pem` | `0644` | `root:sdkwork` | Public trust and revocation material |
+| `_ca/ca.key` | `0600` | `root:root` | Private CA signing key; never referenced by an edge |
 
 Rules:
 
@@ -140,7 +141,7 @@ collide):
 | Directory | Purpose | Contents |
 | --- | --- | --- |
 | `_acme/` | ACME account and challenge credentials | `accounts/<ca>/account.key` (`0600`), `dns/<provider>.secret` (`0600`), staging state |
-| `_ca/` | Private CA and mTLS trust material, group-readable by the edge | `chain.pem`, `crl.pem`, `clients.pem` |
+| `_ca/` | Private CA and mTLS trust material, group-readable by the edge | `chain.pem`, `crl.pem`, `clients.pem`; optional `ca.key` (`0600 root:root`) for signing; a development self-signed CA may use `dev-ca.pem`/`dev-ca.key` and `MUST NOT` be used in production |
 | `_legacy/` | Optional read-only archive during migration | Never referenced by a live configuration |
 
 ## 3. Coverage Key And Directory Naming
@@ -191,6 +192,12 @@ Rules:
   one wildcard certificate per lifecycle environment and base domain
   (`*.app.<suffix>`, `*.app-demo.<suffix>`, …), stored under the wildcard
   suffix key. Issuing one certificate per generated tenant host is forbidden.
+- A certificate referenced by more than one public host on the same base
+  domain `MUST` include the wildcard SAN `*.<base>`; a platform base-domain
+  certificate `MUST` be wildcard. An exact-host certificate is allowed only
+  for a single host or a customer host that explicitly does not want a
+  wildcard. The apex `<base>` `MAY` be added as an extra SAN on the wildcard
+  certificate; the coverage key remains the wildcard suffix.
 
 ### 3.3 Selection
 
@@ -493,6 +500,32 @@ The issuance worker `MUST` expose these operations, with
 - Audit entries `MUST` include revocation reason and must not include private
   key material.
 
+### 6.8 Generation And Manual Operation
+
+The standard ships a Node.js generator and POSIX shell entrypoints:
+
+```bash
+bin/cert-generate.sh --domain '*.sdkwork.com' --ca acme \
+  --email ops@example.com --dns-provider cloudflare
+bin/cert-generate.sh --domain '*.example.com' --ca self-signed \
+  --certs-root "$HOME/.sdkwork/certs"
+bin/cert-verify.sh --certs-root /etc/sdkwork/certs --require-wildcard
+```
+
+`tools/certificates/generate.mjs` and `tools/certificates/verify.mjs` provide
+the same commands without the shell wrapper. Modes:
+
+| Mode | Use |
+| --- | --- |
+| `--ca acme` | `lego` ACME; wildcard uses `dns-01`, exact host uses `http-01` |
+| `--ca self-signed` | Local development CA and leaf; never production |
+| `--ca private-ca` | Sign with `_ca/chain.pem` + `_ca/ca.key` |
+| `--import-dir` | Import `fullchain.pem` + `privkey.pem` from certbot, a purchase, or another ACME client |
+
+Every mode publishes a new `versions/<generation>/`; it `MUST NOT` overwrite an
+existing generation. `--dry-run` prints the plan, `--reload` runs the edge
+reload, and a wildcard ACME request without a DNS provider fails closed.
+
 ## 7. TLS Serving Policy
 
 | Area | Requirement |
@@ -663,6 +696,9 @@ Authoritative gate:
 ```bash
 node tools/check-certificate-standard.mjs --root <module-root>
 node tools/check-certificate-standard.mjs --root <module-root> --certs-root /etc/sdkwork/certs
+node tools/check-certificate-standard.mjs --root <module-root> \
+  --certs-root /etc/sdkwork/certs --require-wildcard
+bin/cert-verify.sh --certs-root /etc/sdkwork/certs --require-wildcard
 node --test tools/check-certificate-standard.test.mjs
 ```
 
@@ -679,6 +715,8 @@ The checker validates:
 8. an optional `--certs-root` inventory has a valid `meta.json` with the
    schema's required fields, fixed symlinks that resolve through `current`, a
    resolvable `current`, and a key file matching the generation.
+9. with `--require-wildcard`, every inventory coverage key declares the
+   wildcard SAN `*.<coverage-key>`.
 
 Webserver configuration still runs its own gate
 (`SDKWORK_WEBSERVER_SPEC.md` section 14, tool
@@ -709,6 +747,9 @@ topology gate; the certificate checker validates the certificate side only.
 - [ ] Wildcard certificates are stored under the wildcard suffix and use
       `dns-01`; dynamic application hosts use one wildcard per environment and
       base domain.
+- [ ] A certificate referenced by multiple hosts on one base domain, and every
+      platform base-domain certificate, includes `*.<base>`; `--require-wildcard`
+      passes for the platform inventory.
 - [ ] Public issuance uses ACME v2 with a documented CA profile; tests use
       staging or a private CA.
 - [ ] Renewal triggers at `max(30 days, 1/3 lifetime)`, backs off on failure,
@@ -723,3 +764,5 @@ topology gate; the certificate checker validates the certificate side only.
       thresholds of section 9.
 - [ ] No legacy `letsencrypt/` segment is introduced; the compatibility window
       and removal are recorded in `MIGRATION_SPEC.md`.
+- [ ] Issuance is reproducible with `bin/cert-generate.sh` (ACME, self-signed,
+      private CA, or import) and verifiable with `bin/cert-verify.sh`.

@@ -1,0 +1,92 @@
+# Certificate Generation And Verification
+
+Authority: `CERTIFICATE_SPEC.md` sections 2, 3, 5, 6, and 11.
+
+These tools issue, import, publish, and verify certificates in the canonical
+inventory:
+
+```text
+/etc/sdkwork/certs/<coverage-key>/
+  cert.pem  chain.pem  fullchain.pem  privkey.pem  current  meta.json  versions/
+```
+
+The certificate is published as a new immutable generation and `current` is
+switched with one rename. An existing generation is never overwritten.
+
+## Requirements
+
+- Node.js 18+.
+- `openssl` on `PATH` for self-signed, private-CA, and certificate inspection.
+- `lego` on `PATH` only for `--ca acme` (https://go-acme.github.io/lego/).
+
+## Generate
+
+Wildcard (production, `dns-01`):
+
+```sh
+bin/cert-generate.sh \
+  --domain '*.sdkwork.com' \
+  --ca acme \
+  --email ops@example.com \
+  --dns-provider cloudflare
+```
+
+`--dns-provider manual` prints a DNS TXT challenge and waits for confirmation.
+For an exact host, `--ca acme` uses `http-01` with `--webroot`
+(default `/var/lib/sdkwork/acme`):
+
+```sh
+bin/cert-generate.sh --domain api.sdkwork.com --ca acme --email ops@example.com
+```
+
+Local development (never production):
+
+```sh
+bin/cert-generate.sh \
+  --domain '*.example.com' \
+  --ca self-signed \
+  --certs-root "$HOME/.sdkwork/certs"
+```
+
+Private CA:
+
+```sh
+bin/cert-generate.sh \
+  --domain '*.internal.example' \
+  --ca private-ca \
+  --ca-cert /etc/sdkwork/certs/_ca/chain.pem \
+  --ca-key /etc/sdkwork/certs/_ca/ca.key
+```
+
+Import an existing certificate (certbot, purchased certificate, or another
+ACME client):
+
+```sh
+bin/cert-generate.sh --domain '*.sdkwork.com' --import-dir /root/imported-cert
+```
+
+The import directory must contain `privkey.pem` plus either `fullchain.pem` or
+`cert.pem` and optional `chain.pem`.
+
+## Verify
+
+```sh
+bin/cert-verify.sh --certs-root /etc/sdkwork/certs
+bin/cert-verify.sh --certs-root /etc/sdkwork/certs --require-wildcard
+node tools/check-certificate-standard.mjs --root <module-root> \
+  --certs-root /etc/sdkwork/certs --require-wildcard
+```
+
+`--require-wildcard` fails unless every coverage key's `meta.json` declares the
+wildcard SAN `*.<coverage-key>`. Use it for platform base-domain inventories.
+
+## Reload And Safety
+
+- `--reload` invokes `sdkwork-webserver tls reload --coverage-key <key>` when
+  the binary is on `PATH`; otherwise the command is printed.
+- ACME runs on the host, never inside a container.
+- `--dry-run` prints the ACME command or the publication plan without writing
+  the inventory.
+- A wildcard ACME request requires `--dns-provider`; `http-01` cannot issue a
+  wildcard.
+- `--staging` uses the Let's Encrypt staging directory.

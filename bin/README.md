@@ -8,6 +8,8 @@ single module repository.
 | --- | --- |
 | `deploy-assess.sh` | Read-only preflight: bundle identity, local image, target capacity, backup retention, published surface, and a duration estimate. Verdict `OK` / `WARN` / `BLOCK`. |
 | `deploy-standard.sh` | The one deployment path: preflight gate → build only when the build changed → delta transfer → module entrypoint upgrade → health gate → automatic rollback → backup retention. |
+| `cert-generate.sh` | Issue/import a certificate into `/etc/sdkwork/certs/<coverage-key>/`: ACME (`lego`), self-signed development, private CA, or import. Wraps `tools/certificates/generate.mjs`. |
+| `cert-verify.sh` | Verify SAN coverage, key match, fullchain, `meta.json`, expiry, fixed symlinks, and optional `--require-wildcard`. Wraps `tools/certificates/verify.mjs`. |
 
 Both wrap the module contract rather than replacing it
 (`MODULE_BIN_SPEC.md` §2.1). `deploy-standard.sh` calls the module's own
