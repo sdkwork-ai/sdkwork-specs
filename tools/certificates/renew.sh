@@ -176,6 +176,8 @@ mkdir -p "$KEY_DIR"
 # One worker per coverage key (section 6.2); the lock fd stays open for the
 # whole run and is released at exit.
 exec 9>"$KEY_DIR/.lock"
+# Section 2.3: the worker mutex is 0600 root:root, never group/world readable.
+chmod 0600 "$KEY_DIR/.lock" 2>/dev/null || true
 if ! flock -n 9; then
   log "another renewal worker holds $KEY_DIR/.lock; skipping"
   exit 0
