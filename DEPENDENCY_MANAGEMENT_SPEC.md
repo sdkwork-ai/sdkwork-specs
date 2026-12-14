@@ -266,6 +266,29 @@ codex-app-server-protocol.workspace = true
 
 The example makes the upstream Codex app-server facade and typed protocol direct build dependencies. It does not make `external/codex` SDKWork-authored source and does not authorize edits under that tree.
 
+## 3.3 React Runtime Single-Instance Policy
+
+A browser bundle `MUST` carry exactly one React module instance. `react-dom` installs the hook dispatcher on its own React copy, so a second copy makes every hook call in that copy read a null dispatcher and fail the first render with `Cannot read properties of null (reading 'useId')`. Two copies of the *same* version fail exactly like two different versions: module identity decides the failure, not the version number.
+
+The usual cause is a source-linked workspace package resolving its own `react` from a different install. The resolution walks up from the importing file, so a package whose `node_modules` points at another repository's store ships that store's React alongside the application's.
+
+Rules:
+
+- A workspace `MUST` pin `react` and `react-dom` once in its catalog at the current supported version (`19.3.1` when this policy was written). An application `MUST` consume the catalog value (`catalog:`), never a hand-written range.
+- A library or component package `MUST` declare `react` and `react-dom` in `peerDependencies` and `MUST NOT` declare them in `dependencies`. The application owns the concrete version; the library declares the supported range (`^19.3.0`, or `>=18.0.0 <20.0.0` while a React 18 application still consumes it).
+- Every browser application root `MUST` declare `resolve.dedupe: ['react', 'react-dom']` in its Vite config. `dedupe` pins the package and its subpaths (`react/jsx-runtime`, `react-dom/client`) to the application root copy for every importer, including source-linked workspace packages.
+- A workspace `MUST` pin the resolved version through `overrides` (`overrides:` in `pnpm-workspace.yaml` on pnpm 11 and later, `pnpm.overrides` in the root `package.json` on pnpm 10). Without the override, peer ranges keep older React snapshots in the lockfile even when every direct declaration is current.
+- A React 18 application is a separate migration. Its repository `MAY` keep 18.x and `>=18 <20` peer ranges until that application is migrated; it `MUST NOT` be used as a reason to lower the ecosystem-wide version.
+- A React 19 bundle `MUST` define the React element symbol `react.transitional.element` exactly three times: `react`, `react-dom`, and `react/jsx-runtime` each define it once. More definitions mean more runtimes.
+
+Verification:
+
+```bash
+node ../sdkwork-specs/tools/check-react-single-instance.mjs --root . --dist
+```
+
+The gate fails on a library that owns `react`, an application root without `react` in `resolve.dedupe`, a lockfile resolving more than one React version, and an emitted bundle defining the React element symbol more than three times.
+
 ## 4. Release And CI Dependencies
 
 Release and CI dependency refs must be reproducible, but release checkout layout must not redefine local source dependency layout.
