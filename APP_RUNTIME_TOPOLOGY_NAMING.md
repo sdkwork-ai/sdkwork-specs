@@ -437,6 +437,7 @@ Rules:
 | Base domain     | Kind    | Owned by | Notes                                                                 |
 | --------------- | ------- | -------- | --------------------------------------------------------------------- |
 | `sdkwork.com`   | primary | SDKWork  | Default global TLD; wildcard `*.sdkwork.com` covers environment hosts |
+| `aidaxuesheng.com` | partner | SDKWork  | Partner `.com` brand domain (education); wildcard `*.aidaxuesheng.com` covers environment hosts |
 | `birdcoder.com` | partner | SDKWork  | Partner `.com` brand domain                                           |
 | `dtupay.com`    | partner | SDKWork  | Partner `.com` brand domain                                           |
 | `noaper.com`    | partner | SDKWork  | Partner `.com` brand domain                                           |
