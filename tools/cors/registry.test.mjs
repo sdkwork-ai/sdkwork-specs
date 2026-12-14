@@ -1,5 +1,8 @@
 // WORKSPACE-PATH:allow-fixture: fixtures name a foreign checkout root, drive, or home directory to exercise path handling, so the literal is the value under assertion rather than a binding this build resolves
 import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 
 import {
@@ -24,11 +27,39 @@ import {
 } from './registry.mjs';
 import { applyEnvUpdates, parseEnvDocument, rewriteEnvOrigins } from './env-file.mjs';
 import {
+  auditModule,
   expectedConsolePattern,
   isCanonicalCorsKey,
   isFragmentCarrierFileName,
   profileFromFileName,
 } from './scan.mjs';
+
+function writeFixture(root, relativePath, value) {
+  const filePath = path.join(root, relativePath);
+  mkdirSync(path.dirname(filePath), { recursive: true });
+  writeFileSync(filePath, typeof value === 'string' ? value : `${JSON.stringify(value, null, 2)}\n`, 'utf8');
+}
+
+function oemModuleFixture({ declareCustomerManaged = true } = {}) {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'sdkwork-cors-oem-'));
+  writeFixture(root, 'etc/brand-domains.json', {
+    schemaVersion: 1,
+    kind: 'sdkwork.brand-domains',
+    primary: 'sdkwork.com',
+    bases: ['sdkwork.com'],
+    ...(declareCustomerManaged ? { customerManaged: ['acme.dev'] } : {}),
+  });
+  writeFixture(root, 'etc/sdkwork.deployment.config.json', {
+    schemaVersion: 1,
+    kind: 'sdkwork.deployment-index',
+    application: 'acme',
+    environments: { production: { publicHosts: ['api.acme.dev'] } },
+    profiles: {},
+  });
+  writeFixture(root, 'docker/env/production.env',
+    'GATEWAY_CORS_ALLOWED_ORIGINS=https://acme.dev,https://*.acme.dev,https://**.acme.dev\n');
+  return root;
+}
 
 /** Topology with two browser-facing surfaces and a materialised multi-base host list. */
 function demoTology() {
@@ -373,4 +404,36 @@ test('the opt-in sub-domain rule keys are canonical CORS keys', () => {
   assert.ok(isCanonicalCorsKey('SDKWORK_CORS_SUBDOMAIN_SCHEMES'));
   assert.ok(isCanonicalCorsKey('GATEWAY_CORS_SUBDOMAIN_BASE_DOMAINS'));
   assert.ok(isCanonicalCorsKey('GATEWAY_CORS_SUBDOMAIN_SCHEMES'));
+});
+
+test('an OEM customerManaged declaration makes its family wildcards scannable', () => {
+  // OEM_DEPLOYMENT_SPEC.md section 2.5 + CORS_SPEC.md section 5.2.1: one
+  // declaration lets a carrier trust the apex and every sub-domain, so
+  // onboarding a brand never turns into per-host CORS enumeration.
+  const declared = oemModuleFixture();
+  try {
+    const audit = auditModule(declared);
+    const errors = audit.results.flatMap((result) => result.errors);
+    assert.deepEqual(errors, []);
+  } finally {
+    rmSync(declared, { recursive: true, force: true });
+  }
+
+  // Without the declaration the same carrier is a defect: a wildcard may not
+  // widen CORS to a domain the deployment never declared.
+  const undeclared = oemModuleFixture({ declareCustomerManaged: false });
+  try {
+    writeFixture(undeclared, 'etc/sdkwork.deployment.config.json', {
+      schemaVersion: 1,
+      kind: 'sdkwork.deployment-index',
+      application: 'acme',
+      environments: { production: {} },
+      profiles: {},
+    });
+    const audit = auditModule(undeclared);
+    const errors = audit.results.flatMap((result) => result.errors).join('\n');
+    assert.match(errors, /not a declared deployment-managed base domain/u);
+  } finally {
+    rmSync(undeclared, { recursive: true, force: true });
+  }
 });

@@ -182,6 +182,17 @@ export function deploymentManagedBaseDomains(moduleDir) {
     if (DEFAULT_PRODUCT_BASE_DOMAINS.some((registered) => registered.toLowerCase() === base)) continue;
     domains.add(base);
   }
+  // `etc/brand-domains.json` `customerManaged` is the local OEM domain
+  // declaration (`OEM_DEPLOYMENT_SPEC.md` §2.5): it is the complete onboarding
+  // declaration for a customer domain, so a carrier may trust its family even
+  // before a topology/deployment host exists.
+  const brandDomains = readJsonFile(join(moduleDir, 'etc', 'brand-domains.json'));
+  for (const value of Array.isArray(brandDomains?.customerManaged) ? brandDomains.customerManaged : []) {
+    const base = String(value ?? '').trim().toLowerCase();
+    if (!/^[a-z0-9-]+\.[a-z]{2,63}$/u.test(base)) continue;
+    if (DEFAULT_PRODUCT_BASE_DOMAINS.some((registered) => registered.toLowerCase() === base)) continue;
+    domains.add(base);
+  }
   return [...domains].sort();
 }
 

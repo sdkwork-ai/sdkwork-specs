@@ -277,7 +277,9 @@ The deployment declares that domain as a public host of the installation:
 - the selected OEM binding `etc/oem/<key>/oem.json`
   (`OEM_DEPLOYMENT_SPEC.md` §3): `brand.primaryDomain` plus
   `environments.<environment>.publicHosts`, `apiBaseUrl`, `deployBaseUrl` and
-  `iamBaseUrl`.
+  `iamBaseUrl`; and
+- `etc/brand-domains.json` `customerManaged` (`OEM_DEPLOYMENT_SPEC.md` §2.5), the
+  repository-level declaration of the customer bases it deploys.
 
 Every base domain of those declared hosts that is outside the registered
 registry is a **deployment-managed origin family**. A carrier materializes it as
@@ -303,14 +305,42 @@ Rules:
 - A carrier `MUST NOT` hard-code a specific customer domain: the declared public
   hosts are the only authority, so the same source tree serves every OEM.
 - The scanner accepts a host wildcard, and the apex of such a family, only when
-  its base domain belongs to the module's declared public hosts. A wildcard for
-  any other domain is a defect: a carrier cannot widen CORS to an unrelated
-  third-party domain.
+  its base domain belongs to the module's declared public hosts **or** to
+  `etc/brand-domains.json` `customerManaged`. A wildcard for any other domain is a
+  defect: a carrier cannot widen CORS to an unrelated third-party domain.
 - A host wildcard on a **registered** base domain is not deployment-managed
   data; that space stays governed by §5 (console labels) and §5.1 (registered
   sub-domain rule).
 - The admin-managed layer (§2 layer 3) remains the mechanism for one-off
   origins; it is not the mechanism for a whole OEM family.
+
+### 5.2.1 OEM Onboarding CORS Guarantee (Normative)
+
+Onboarding a new brand or domain `MUST NOT` produce a CORS failure, and it `MUST NOT` require editing
+the CORS implementation:
+
+- **One declaration covers the whole family.** A base declared in
+  `etc/brand-domains.json` `customerManaged` (plus the customer binding and the deployment public
+  hosts) admits its apex, any one-label sub-domain and any deeper name in **every** process that
+  terminates browser traffic for the deployment — the gateway edge, the embedded framework pipeline,
+  and the web server edge (`SDKWORK_WEBSERVER_SPEC.md`) all materialize the same family.
+- **Both layers read the same value.** The expanded entries live in
+  `SDKWORK_CORS_ALLOWED_ORIGINS` / `[cors].allowedOrigins`: the edge policy reads the gateway
+  configuration, and the embedded pipeline reads the same environment key, so a preflight never
+  passes on one layer and fails on the other (`40301`, `failedStage: cors`).
+- **No enumeration and no wildcard `*`.** The carrier states the apex plus `*.`/`**.` host
+  wildcards; the runtime echoes the concrete `Origin` and keeps `Vary: Origin`.
+- **Production stays HTTPS-only**, and the family `MUST NOT` be a registered base domain (a
+  registered brand is onboarded through §3/§5/§5.1 instead).
+- **A half-declaration fails closed.** A carrier that trusts a family the deployment does not
+  declare is a scanner defect; a deployment that declares a family but omits it from a carrier
+  fails `scripts/validate-docker-deployment.mjs` / `check:cors-carriers` in the module that owns
+  the carriers.
+- **Verification after onboarding:** the gateway preflight for the customer apex, a one-label host
+  and a deeper host each answer `200` with `access-control-allow-origin: <concrete origin>`, and
+  `pnpm check:cors-standard` plus `pnpm check:cors-carriers` pass for the deployment. The admin
+  dynamic policy (§2 layer 3) is the emergency escape hatch while the source carrier is corrected,
+  never the permanent mechanism.
 
 ## 6. Carrier Contract Per Profile
 
@@ -343,6 +373,7 @@ Process-host and deploy-bundle carriers:
 | Gateway TOML `[cors]` | `allowAnyOrigin`, `allowedOrigins` | Must stay consistent with the env carrier of the same profile; checked by `tools/check-source-config-standard.mjs`. |
 | Deploy bundle `bundle/env/<environment>.env` | as parent repository | Incrementally unpacked without `--delete`; a deploy never rewrites a deployed value. |
 | Deployment index `etc/sdkwork.deployment.config.json` / `etc/oem/<key>/oem.json` | `publicHosts`, `cloudApiBaseUrl`, `brand.primaryDomain`, OEM `publicHosts`/`apiBaseUrl` | The declaration §5.2 derives a deployment-managed origin family from; onboarding an OEM domain is declared here only. |
+| `etc/brand-domains.json` | `customerManaged` | The repository-level OEM domain declaration (§5.2, `OEM_DEPLOYMENT_SPEC.md` §2.5); a carrier may trust its family without a topology/deployment host. |
 
 Naming rules:
 
@@ -471,6 +502,10 @@ hand-edit a label list in a carrier; the label list is derived.
       index or OEM binding) and reaches the carriers through §5.2; no carrier
       hard-codes a customer domain, and a host wildcard outside the declared
       families is rejected.
+- [ ] Onboarding an OEM brand/domain needs no CORS code or carrier enumeration
+      edit: one `customerManaged` declaration plus the binding/public hosts makes
+      the apex and every sub-domain preflight succeed on both CORS layers, and a
+      half-declared tree fails the scanner or the carrier gate.
 - [ ] `check-cors-standard` and `check-source-config-standard` pass for the
       workspace.
 - [ ] The workspace root `pnpm check:all` runs `check:cors-standard` and

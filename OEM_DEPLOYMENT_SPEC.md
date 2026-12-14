@@ -304,8 +304,12 @@ customer, no other module, and no framework constant.
 2. **Declare the customer binding.** `pnpm workflow:oem:new --key <key> --primary-domain <domain>
    ...`, then set `brand.domainClass: "customer-managed"`. The binding stays staged
    (`release.enabled=false`) until registration.
-3. **Declare its public hosts.** Add the customer hosts to the deployment index
-   `environments.<environment>.publicHosts` (the deployment-managed host declaration).
+3. **Declare its public hosts and CORS family.** Add the customer hosts to the
+   deployment index `environments.<environment>.publicHosts` (the deployment-managed
+   host declaration). The gateway deployment's CORS carriers then materialize the
+   apex plus `*.`/`**.` host wildcards, and both the edge policy and the embedded
+   pipeline evaluate the same entry list (`CORS_SPEC.md` §5.2.1); production stays
+   HTTPS-only. No CORS code or per-host enumeration edit is involved.
 4. **Register and materialize.** Run the registration lanes per lifecycle
    (`register-module.mjs --oem <key>`), record the returned anchors, set `release.enabled: true`,
    then `SDKWORK_OEM=<key> node <sdkwork-specs>/tools/materialize-topology-env.mjs --root .` and
