@@ -207,11 +207,15 @@ function auditRepo(repositoryRoot, repoName) {
       }
     }
 
-    // E. legacy runtime-env filenames
+    // E. legacy runtime-env filenames. A documented local OEM developer profile
+    // (`runtime-env.cloud.oem-<key>.json`, OEM_DEPLOYMENT_SPEC.md section 2.4)
+    // is not deployment baggage: it is never selected by a release build and
+    // only exists to preview one customer binding on a developer machine.
     if (fs.existsSync(browserDir)) {
       const canonical = new Set(expectedProfiles.map((p) => `runtime-env.${p}.json`));
       for (const name of fs.readdirSync(browserDir)) {
-        if (name.startsWith('runtime-env.') && name.endsWith('.json') && !canonical.has(name)) {
+        if (name.startsWith('runtime-env.') && name.endsWith('.json') && !canonical.has(name)
+          && !/^runtime-env\.cloud\.oem-[a-z][a-z0-9-]*\.json$/u.test(name)) {
           issues.push(`E: ${prefix}: legacy runtime-env file ${name}`);
         }
       }

@@ -109,6 +109,13 @@ The shared source file remains the default-brand authoring input and `MUST NOT` 
 for a white-label build. An application env overlay `MUST NOT` define an OEM-owned key; see
 `OEM_DEPLOYMENT_SPEC.md` §5.
 
+A repository `MAY` carry one or more **local OEM developer profiles**
+(`config/browser/runtime-env.cloud.oem-<key>.json`) so a developer can preview one customer binding
+without a release build. They are not deployment profiles: they are never part of the
+ten-profile matrix, a release or build lane `MUST NOT` select them, and they `MUST` be documented in
+the application README. The canonical profile documents remain the only authored carriers the
+matrix aligns (`OEM_DEPLOYMENT_SPEC.md` §2.4).
+
 ## 4. The `SDKWORK_RUNTIME_ENV` global bridge (mandatory)
 
 Shared SDK packages resolve deployment mode and base URLs from

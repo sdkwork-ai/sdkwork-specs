@@ -237,6 +237,29 @@ Rules for a customer-managed binding:
 - A domain that later joins the framework registry becomes a `family` binding in the release that
   registers it; until then it stays customer-managed.
 
+## 2.4 Local OEM Developer Profiles
+
+An OEM-hosting application `MAY` ship a local developer profile so an engineer can preview one
+customer binding against local servers without a release build. The convention keeps it out of the
+deployment matrix:
+
+```text
+apps/<app>/config/browser/runtime-env.cloud.oem-<key>.json   # or etc/browser/
+```
+
+- The file name uses the key of a declared binding; it is a **developer aid**, not a deployment
+  profile. The profile id inside it (`cloud.oem-<key>`) `MUST NOT` be added to
+  `etc/client-env.materialization.json` `profiles`, to a release lane, or to a build matrix, and the
+  ten lifecycle profiles stay the only buildable matrix (`ENVIRONMENT_SPEC.md` §5.1).
+- Its `environments.<environment>.apiBaseUrl` `MUST` be the selected binding's origin, so the
+  preview exercises the same API edge the customer deployment uses.
+- The repository `MUST` document the explicit developer command (for example
+  `pnpm dev:cloud -- --profile cloud.oem-<key> --oem <key>`) in its README, and a release build
+  `MUST` refuse the profile id.
+- The workspace audit (`tools/audit-oem-workspace.mjs`) and the browser audit treat this filename as
+  a documented developer profile, not as legacy baggage; any other non-matrix
+  `runtime-env.*.json` remains a legacy-carrier finding.
+
 ## 3. Binding Schema
 
 `etc/oem/<key>/oem.json`:
