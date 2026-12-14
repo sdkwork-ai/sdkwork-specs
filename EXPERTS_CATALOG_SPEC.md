@@ -4,7 +4,7 @@ Authority: `SOUL.md` section 5 (data ownership), `DOMAIN_SPEC.md` section 2 (dom
 
 ## 1. Purpose and scope
 
-SDKWork's expert market presents 331 domain experts grouped into 22 divisions, plus a set of built-in expert teams. These are product data, not presentation data: the same expert catalog feeds the `sdkwork-agents` managed-agent tables, the SDKWork Agents App API, the DSH expert market surface, and any future channel that lists experts.
+SDKWork's expert market presents 342 domain experts grouped into 24 divisions, plus a set of built-in expert teams. These are product data, not presentation data: the same expert catalog feeds the `sdkwork-agents` managed-agent tables, the SDKWork Agents App API, the DSH expert market surface, and any future channel that lists experts.
 
 This spec fixes **who owns that data and how it is initialized**:
 
@@ -54,6 +54,7 @@ Rules:
 4. **No consumer-local expert data.** A hard-coded expert list, a per-deployment roster file or a hand-written seed row outside this repository's catalog is a defect.
 5. **Change the data here first.** A new expert requires a catalog row, both persona bodies and, when it joins a team, a team member row; then regenerate and re-validate.
 6. **Teams are authored in two tiers.** The upstream package owns The Agency's builtin teams; `specs/expert-catalog/teams/extension.v1.json` owns the SDKWork role playbooks (architecture review, incident response, enterprise deals, ...). `generate.mjs` merges the extension after the builtin set and rejects a colliding id, an unknown member, a missing locale or an out-of-bounds field. Every division must be covered by at least one team, so no admin or market filter renders an empty division.
+7. **Education and career lead the taxonomy.** `generate.mjs` orders the SDKWork-authored `education` (教育升学) and `career` (就业职业) divisions before the alphabetical roster divisions, so the market's comprehensive sort and the division selector open on teaching/admissions and employment experts. Every other division keeps its alphabetical order.
 
 ## 3. Database mapping in `sdkwork-agents`
 
@@ -86,7 +87,7 @@ The catalog is served under `/app/v3/api/ai/` in the standard API envelope (`Res
 
 | Method and path | Purpose |
 | --- | --- |
-| `GET /app/v3/api/ai/expert_divisions` | The 22 divisions ordered by `sort_order`, each with `code` (the bare division code), `name` (Chinese), `nameEn`, `expertCount`. |
+| `GET /app/v3/api/ai/expert_divisions` | The 24 divisions ordered by `sort_order`, each with `code` (the bare division code), `name` (Chinese), `nameEn`, `expertCount`. |
 | `GET /app/v3/api/ai/experts?division=&q=&page=&pageSize=` | Paged expert summaries: `slug`, `agentId`, `name`, `nameEn`, `description`, `descriptionEn`, `emoji`, `divisionCode`, `tags`. `division` accepts `expert-<division>` or the bare division code; `q` matches both display locales. |
 | `GET /app/v3/api/ai/experts/{slug}` | One expert summary plus its `persona` for the active locale and its `personaLocales`. |
 | `GET /app/v3/api/ai/expert_teams?division=` | Every team with `divisionCode`, localized name/description/goal/delivery/examples, coordinator and ordered members (`expertSlug`, `duty`, `instructions`); `division` narrows the list to one catalog division. |
@@ -121,7 +122,7 @@ The checkers run in CI and in any release that carries the catalog. A catalog th
 
 ## 6. Verification
 
-- `tools/expert-catalog/check.mjs` validates the committed catalog: 22 divisions, unique stable slugs, both locales, persona files present, team membership, one team per division and bounded field lengths.
+- `tools/expert-catalog/check.mjs` validates the committed catalog: 24 divisions, unique stable slugs, both locales, persona files present, team membership, one team per division and bounded field lengths.
 - When the authoring package is checked out, the same run compares the committed catalog with a fresh build and reports every added, removed or changed expert, team and division.
 - `sdkwork-agents` verifies the seed pipeline statically (`scripts/verify-expert-catalog.mjs`, `tests/contract/expert-catalog.contract.test.mjs`), the database contract (`pnpm db:validate`, `pnpm db:materialize:contract`), and the seeded rows (`database/verification/expert_catalog_checks.sql`).
 

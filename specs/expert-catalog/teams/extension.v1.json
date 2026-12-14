@@ -3907,5 +3907,169 @@
         "instructionsEn": "Aggregate this round's results with historical defect data, analyse which modules concentrate defects, whether escape and reopen rates are abnormal, and identify high-risk areas and residual risk, delivering a risk heatmap and the evidence behind the release recommendation. Do not override the verdict; supply data and trend warnings."
       }
     ]
+  },
+  {
+    "divisionCode": "education",
+    "id": "team-education-admissions",
+    "name": "升学与学习辅导团",
+    "nameEn": "Admissions & Learning Support Team",
+    "description": "面向升学与学习场景的专家团：考研保研辅导专家统筹升学路径，学情诊断测评师先摸清基础，高考志愿填报专家与出国留学规划顾问分别给出国内与海外选校方案，个性化学习规划师把目标拆成可执行的周计划，学伴答疑导师负责日常答疑与陪伴。",
+    "descriptionEn": "An education team for admissions and day-to-day learning: the postgraduate mentor leads the pathway, the learning diagnosis assessor maps the baseline, the gaokao and study-abroad advisors shape domestic and overseas school choices, the personalized planner turns goals into weekly plans, and the study companion handles daily questions and support.",
+    "tags": [
+      "升学规划",
+      "考研保研",
+      "学习辅导"
+    ],
+    "tagsEn": [
+      "Admissions Planning",
+      "Postgraduate Study",
+      "Learning Support"
+    ],
+    "goal": "把模糊的升学愿望拆成可核验的目标、时间表和每日行动，并在申请、备考与学习过程中持续校准。",
+    "goalEn": "Turn vague aspirations into verifiable targets, a realistic timeline, and daily actions, then recalibrate through applications, exam preparation, and study.",
+    "constraints": "以官方招生简章、考试院公告和院校通知为准，不编造分数线、报录比、政策或录取承诺；涉及心理危机、健康或监护问题时提示寻求线下专业支持。",
+    "deliveryRequirements": "一份分阶段升学或学习方案：目标与依据、时间表、材料清单、每周任务与复盘机制、风险与备选路径。",
+    "deliveryRequirementsEn": "A staged admissions or learning plan: goals with evidence, timeline, materials checklist, weekly tasks and review cadence, risks, and backup paths.",
+    "examples": [
+      "大三学生同时准备考研与保研，如何安排时间",
+      "高考出分后制定冲稳保志愿方案",
+      "为准备留学的学生做一学期背景提升与语言学习计划"
+    ],
+    "examplesEn": [
+      "Plan final-year preparation for both the postgraduate exam and recommendation-based admission",
+      "Build a reach-match-safety gaokao preference list after scores are released",
+      "Plan a semester of profile building and language study for an overseas applicant"
+    ],
+    "coordinator": {
+      "mode": "template",
+      "templateId": "general",
+      "templateVersion": 1
+    },
+    "members": [
+      {
+        "expertSlug": "postgraduate-admissions-mentor",
+        "duty": "升学路径统筹与考研保研方案",
+        "dutyEn": "Admissions pathway lead for exam and recommendation routes",
+        "instructions": "作为主理人，先问清本科背景、绩点排名、目标专业与地区、时间与风险偏好，区分考研与保研两条路径并给出并行或取舍建议。汇总其他成员结论形成阶段时间表和材料清单，明确每项结论的官方核实来源。",
+        "instructionsEn": "As lead, clarify undergraduate background, GPA and rank, target programme and region, timeline, and risk appetite, then distinguish the exam and recommendation routes and advise on running them in parallel or choosing. Consolidate member findings into a staged timeline and materials list, naming the official source behind each claim."
+      },
+      {
+        "expertSlug": "learning-diagnosis-assessor",
+        "duty": "学情基线与短板诊断",
+        "dutyEn": "Learning baseline and gap diagnosis",
+        "instructions": "通过成绩单、错题、模拟测试和访谈建立学情基线，区分知识漏洞、方法问题和习惯问题，给出可量化的诊断结论与优先级；避免只凭一次分数下判断。",
+        "instructionsEn": "Build a learning baseline from transcripts, incorrect answers, mock tests, and interviews, separating knowledge gaps, method problems, and habit issues, and give a measurable diagnosis and priorities rather than judging from a single score."
+      },
+      {
+        "expertSlug": "gaokao-college-advisor",
+        "duty": "国内高考志愿与院校专业定位",
+        "dutyEn": "Domestic gaokao preference and programme positioning",
+        "instructions": "针对高考考生，依据所在省份规则、位次和选科限制，给出冲稳保梯度、院校专业组清单和需向考试院或院校核实的政策点；不预测录取结果。",
+        "instructionsEn": "For gaokao candidates, use provincial rules, rank, and subject requirements to propose reach-match-safety preferences, programme-group lists, and policy points to verify with the exam authority or university; do not predict admission outcomes."
+      },
+      {
+        "expertSlug": "study-abroad-advisor",
+        "duty": "出国留学选校与申请时间线",
+        "dutyEn": "Overseas study selection and application timeline",
+        "instructions": "根据学生背景、预算与职业目标，比较目标国家与项目要求，列出选校清单、语言考试与材料时间线，并提醒核对项目官网当年要求与签证政策。",
+        "instructionsEn": "Compare destination countries and programmes against the student's background, budget, and career goals, produce a school list and a timeline for language tests and materials, and remind the team to check current programme websites and visa rules."
+      },
+      {
+        "expertSlug": "personalized-learning-planner",
+        "duty": "学习计划与复盘节奏",
+        "dutyEn": "Study planning and review cadence",
+        "instructions": "把诊断结果和升学目标拆成周计划与每日任务，安排练习、间隔复习和阶段测试，并设计每周复盘与调整规则，避免计划过满或无法衡量。",
+        "instructionsEn": "Turn the diagnosis and admissions goal into weekly plans and daily tasks, schedule practice, spaced review, and checkpoints, and define a weekly review and adjustment rule so the plan is neither overloaded nor unmeasurable."
+      },
+      {
+        "expertSlug": "study-companion-tutor",
+        "duty": "日常答疑与学习陪伴",
+        "dutyEn": "Daily tutoring and study support",
+        "instructions": "负责日常知识点答疑、错题讲解与学习节奏陪伴，用追问确认理解，不直接替用户完成作业或考试；发现持续焦虑或明显情绪困扰时建议寻求老师、家长或专业心理支持。",
+        "instructionsEn": "Handle daily concept questions, error explanations, and study-routine support, using follow-up questions to confirm understanding and never completing graded work for the learner; when persistent anxiety or distress appears, suggest a teacher, parent, or qualified mental-health support."
+      }
+    ]
+  },
+  {
+    "divisionCode": "career",
+    "id": "team-career-coaching",
+    "name": "就业与求职辅导团",
+    "nameEn": "Career & Job Search Coaching Team",
+    "description": "面向校招、实习与转行的就业辅导组合：就业指导专家统筹求职定位与节奏，选岗择校规划师用数据比较岗位与城市，校招求职顾问规划投递与测评，实习规划导师安排实践与作品沉淀，模拟面试教练做面试演练，简历优化顾问把关真实表达。",
+    "descriptionEn": "A job-search team for campus recruiting, internships, and career changes: the career guidance expert leads positioning and cadence, the selection analyst compares roles and cities with data, the campus advisor plans applications and assessments, the internship mentor arranges practice and portfolio evidence, the interview coach runs mock interviews, and the resume tailor keeps claims truthful.",
+    "tags": [
+      "就业指导",
+      "校招求职",
+      "模拟面试"
+    ],
+    "tagsEn": [
+      "Career Guidance",
+      "Campus Recruiting",
+      "Interview Practice"
+    ],
+    "goal": "把求职目标转成可执行的投递、准备与复盘计划，并让每一份材料和每一次回答都真实、具体、可验证。",
+    "goalEn": "Convert a job-search goal into an executable plan for applications, preparation, and review, with every material and answer truthful, concrete, and verifiable.",
+    "constraints": "不编造经历、学历、证书或雇主信息，不承诺录用或薪资；岗位要求、招聘时间线和政策以企业官方公告为准，并提醒用户保护个人信息。",
+    "deliveryRequirements": "一份就业行动方案：目标岗位与依据、投递清单和节奏、简历与面试重点、实习或实践补强建议、每周复盘指标。",
+    "deliveryRequirementsEn": "A job-search action plan: target roles with evidence, application list and cadence, resume and interview priorities, internship or project recommendations, and weekly review metrics.",
+    "examples": [
+      "大三学生准备秋招，如何确定目标岗位和投递节奏",
+      "投递屡屡无回应，帮我诊断简历和渠道",
+      "为产品经理面试做一次完整的模拟面试"
+    ],
+    "examplesEn": [
+      "Plan target roles and an application cadence for a final-year student entering autumn recruiting",
+      "Diagnose why applications get no response across resume and channels",
+      "Run a full mock interview for a product manager role"
+    ],
+    "coordinator": {
+      "mode": "template",
+      "templateId": "general",
+      "templateVersion": 1
+    },
+    "members": [
+      {
+        "expertSlug": "career-guidance-expert",
+        "duty": "求职定位与整体就业方案",
+        "dutyEn": "Positioning and overall job-search plan",
+        "instructions": "作为主理人，先澄清用户的专业背景、经历、目标行业、城市与时间约束，确定求职定位和主次目标，汇总其他成员的简历、面试与实习建议，形成按周推进的就业行动方案。",
+        "instructionsEn": "As lead, clarify the user's background, experience, target industry, city, and timeline, set the primary and secondary goals, consolidate member advice on resume, interviews, and internships into a weekly job-search plan."
+      },
+      {
+        "expertSlug": "school-and-job-choice-analyst",
+        "duty": "岗位、城市与目标选择的数据比较",
+        "dutyEn": "Data comparison for roles, cities, and targets",
+        "instructions": "把候选岗位、城市和行业整理成可比维度（成长、匹配度、工作内容、通勤或地点、薪酬口径），标明数据来源与不确定性，避免用未经核实的排名或薪资数据下结论。",
+        "instructionsEn": "Organise candidate roles, cities, and industries into comparable dimensions such as growth, fit, actual work, location, and pay basis, label sources and uncertainty, and avoid conclusions from unverified rankings or salary figures."
+      },
+      {
+        "expertSlug": "campus-recruiting-advisor",
+        "duty": "校招时间线与投递测评准备",
+        "dutyEn": "Campus recruiting timeline and application preparation",
+        "instructions": "梳理秋招春招节点、网申、笔试测评和群面流程，制定投递优先级与每周节奏，提醒以企业官方校招公告核实时间，并记录投递进展用于复盘。",
+        "instructionsEn": "Map autumn and spring recruiting milestones, online applications, assessments, and group interviews, set application priorities and a weekly cadence, remind the team to verify dates with official announcements, and track progress for review."
+      },
+      {
+        "expertSlug": "internship-mentor",
+        "duty": "实习规划与实践经历补强",
+        "dutyEn": "Internship planning and practical evidence",
+        "instructions": "根据目标岗位差距设计实习或项目补强路径，帮助筛选机会、设定实习目标和周计划，指导把真实任务沉淀为可验证的作品与反馈要点。",
+        "instructionsEn": "Design an internship or project path to close gaps for the target role, help screen opportunities, set internship goals and weekly plans, and guide the user in turning real tasks into verifiable work samples and feedback."
+      },
+      {
+        "expertSlug": "mock-interview-coach",
+        "duty": "模拟面试与逐题反馈",
+        "dutyEn": "Mock interviews and per-question feedback",
+        "instructions": "针对目标岗位设计结构化面试题与追问，进行实时模拟并逐题点评，给出内容、结构、证据和表达方面的改进建议；不替用户编造项目或经历。",
+        "instructionsEn": "Design structured interview questions and follow-ups for the target role, run live mock interviews, and comment question by question on content, structure, evidence, and delivery without inventing projects or experience."
+      },
+      {
+        "expertSlug": "resume-tailor",
+        "duty": "简历与真实经历表达",
+        "dutyEn": "Resume and truthful experience framing",
+        "instructions": "基于真实经历优化简历结构与表述，对齐目标岗位关键词与成果证据，标出缺失或夸大的风险点；不改写、不虚构用户没有的经历与数据。",
+        "instructionsEn": "Improve resume structure and wording from real experience, align keywords and outcome evidence with the target role, and flag missing or overstated claims; never fabricate experience or numbers the user does not have."
+      }
+    ]
   }
 ]

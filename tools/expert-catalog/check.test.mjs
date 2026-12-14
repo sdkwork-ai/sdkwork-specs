@@ -27,8 +27,8 @@ function violationsAfter(mutate) {
 describe('expert catalog', () => {
   it('accepts the committed catalog', () => {
     const catalog = committed()
-    assert.equal(catalog.experts.length, 331)
-    assert.equal(catalog.taxonomy.divisions.length, 22)
+    assert.equal(catalog.experts.length, 342)
+    assert.equal(catalog.taxonomy.divisions.length, 24)
     // 5 upstream builtin teams plus the SDKWork extension teams; the floor keeps
     // a truncated catalog failing while the extension can keep growing.
     assert.ok(catalog.teams.length >= 5, `expected at least 5 teams, got ${catalog.teams.length}`)

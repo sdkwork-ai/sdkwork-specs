@@ -62,6 +62,14 @@ const PERSONA_LOCALES = [
 ]
 
 /**
+ * SDKWork-authored lead divisions. The catalog ships these before the
+ * alphabetical upstream taxonomy so the education/tutoring and career shelves
+ * open the market's default ordering. A lead division absent from the roster is
+ * ignored; an unlisted division keeps the alphabetical order.
+ */
+const LEAD_DIVISIONS = ['education', 'career']
+
+/**
  * Read the source argument, if any.
  * @returns the absolute package directory.
  */
@@ -392,7 +400,16 @@ export function buildCatalog(source) {
   const codes = [...new Set(roster.map(entry => entry.division))]
   const ordered = codes
     .map(code => ({ code, name: divisions.zh[code], nameEn: divisions.en[code] }))
-    .sort((left, right) => left.code.localeCompare(right.code))
+    .sort((left, right) => {
+      const leftLead = LEAD_DIVISIONS.indexOf(left.code)
+      const rightLead = LEAD_DIVISIONS.indexOf(right.code)
+      if (leftLead !== -1 || rightLead !== -1) {
+        if (leftLead === -1) return 1
+        if (rightLead === -1) return -1
+        return leftLead - rightLead
+      }
+      return left.code.localeCompare(right.code)
+    })
   const missing = ordered.filter(division => division.name === undefined || division.nameEn === undefined)
   if (missing.length > 0) throw new Error(`generate: divisions without display names: ${missing.map(item => item.code).join(', ')}`)
 
@@ -488,11 +505,11 @@ export function buildCatalog(source) {
 
   return {
     schemaVersion: '1.0.0',
-    catalogVersion: '1.0.0',
+    catalogVersion: '1.1.0',
     owner: 'SDKWork',
     source: {
       package: '@deepseek-ai/dsh-client-ui-sdkwork-experts',
-      upstream: 'The Agency roster (331 experts, 22 divisions)',
+      upstream: `The Agency roster (${experts.length} experts, ${ordered.length} divisions)`,
     },
     taxonomy: { divisions: ordered },
     experts,
