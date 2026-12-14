@@ -15,6 +15,8 @@
 #   SDKWORK_CERT_DOMAIN=*.sdkwork.com
 #   SDKWORK_CERT_DNS_PROVIDER=tencentcloud
 #   SDKWORK_CERT_NO_APEX=1
+#   SDKWORK_CERT_PROBE_HOST=api.sdkwork.com   (COVERED vhost on this edge;
+#                                             default api.<key> for a wildcard)
 #   SDKWORK_CERT_DNS_RESOLVERS=223.5.5.5:53   (only when the stub resolver
 #                                             cannot find the zone, section 5.2)
 #

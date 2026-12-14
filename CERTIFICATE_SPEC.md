@@ -1,6 +1,6 @@
 # Certificate And TLS Lifecycle Standard
 
-- Version: 1.4
+- Version: 1.5
 - Scope: TLS certificate inventory layout, coverage-key (domain) directory naming for any public or customer domain, ACME issuance (including TencentCloud DNSPod `dns-01`), renewal worker and atomic publication, multi-coverage-key host renewal (one templated timer instance per coverage key), TLS serving policy, container and nginx assembly, expiry monitoring, migration from the retired `letsencrypt/` layout
 - Related: `RUNTIME_DIRECTORY_SPEC.md`, `NGINX_SPEC.md`, `SDKWORK_WEBSERVER_SPEC.md`, `SDKWORK_DEPLOY_SPEC.md`, `DEPLOYMENT_SPEC.md`, `DOCKER_SPEC.md`, `PACKAGING_SPEC.md`, `SECURITY_SPEC.md`, `OPERATIONS_SPEC.md`, `OBSERVABILITY_SPEC.md`, `APP_RUNTIME_TOPOLOGY_NAMING.md`, `APPLICATION_FACTORY_DEPLOYMENT_SPEC.md`, `MIGRATION_SPEC.md`, `TEST_SPEC.md`
 
@@ -509,8 +509,20 @@ Rules:
 
 - Reload `MUST` be preceded by a configuration test and `MUST` be idempotent.
 - The worker `MUST` verify the reloaded certificate by opening a TLS
-  connection with SNI for the coverage key and comparing the leaf
-  fingerprint with the published generation.
+  connection with SNI for a host COVERED by the published certificate and
+  comparing the leaf fingerprint with the published generation. The probe
+  SNI `MUST NOT` be the bare coverage key (apex) for a wildcard-only
+  certificate (`*.example.com` with no apex SAN, section 3.5): the apex is
+  not COVERED, so the edge answers with its default-server certificate and
+  the comparison false-mismatches, rolling back a healthy generation
+  (observed on `api.birdcoder.com` 2026-12-14: SNI `birdcoder.cn` presented
+  the default `*.birdcoder.com` certificate). The shipped worker therefore
+  derives the probe host as `api.<coverage-key>` for a wildcard domain and
+  the exact domain for an exact-host certificate, overridable per coverage
+  key with `--probe-host` / `SDKWORK_CERT_PROBE_HOST` (section 6.8); the
+  override `MUST` name a real virtual host served by that coverage key on
+  the edge being probed, and a wildcard host on an edge with no
+  `api.<coverage-key>` vhost `MUST` set the override explicitly.
 - A reload failure `MUST` roll back `current` to the previous generation,
   reload again, and alert. It `MUST NOT` leave the edge serving a certificate
   different from `meta.json`.
@@ -632,12 +644,14 @@ key, implementing section 6.2 end to end:
    issue via the generator with the persistent `--lego-path` and
    `--reload`, skipping the recursive-resolver propagation check
    (section 5.2, overridable with `--dns-resolvers`).
-5. SNI-probe `127.0.0.1:443` (override `--probe-host`/`--probe-port`,
-   disable with `--no-probe`) and compare the presented fingerprint with
-   `meta.json`; on mismatch roll `current` back to the previous
-   generation, reload again, and record a failure. The probe is skipped
-   on first issuance, when no consumer has switched to the new generation
-   yet.
+5. SNI-probe `127.0.0.1:443` with a COVERED host (section 6.5: default
+   `api.<coverage-key>` for a wildcard domain, the exact domain otherwise;
+   override with `--probe-host` / `SDKWORK_CERT_PROBE_HOST`, port with
+   `--probe-port` / `SDKWORK_CERT_PROBE_PORT`, disable with `--no-probe`)
+   and compare the presented fingerprint with `meta.json`; on mismatch
+   roll `current` back to the previous generation, reload again, and
+   record a failure. The probe is skipped on first issuance, when no
+   consumer has switched to the new generation yet.
 6. On success reset the backoff state and prune `versions/` to the active
    generation plus the two previous ones (section 6.7), enumerating exact
    generation paths.
@@ -667,6 +681,10 @@ install -m 0644 tools/certificates/systemd/sdkwork-certificate-renew@.service \
 #   SDKWORK_CERT_DOMAIN=*.sdkwork.com
 #   SDKWORK_CERT_DNS_PROVIDER=tencentcloud
 #   SDKWORK_CERT_NO_APEX=1
+#   SDKWORK_CERT_PROBE_HOST=api.example.com # covered vhost on this edge (§6.5);
+#                                             # default is api.<coverage-key> for
+#                                             # a wildcard, set when that vhost
+#                                             # is not served here
 #   SDKWORK_CERT_DNS_RESOLVERS=223.5.5.5:53   # only for zones whose stub
 #                                             # resolver cannot find the SOA (§5.2)
 systemctl daemon-reload
@@ -679,8 +697,8 @@ Rules:
 - The instance name (`%i`) is the coverage key; `cert-renew.sh` reads the
   remaining per-key values (`SDKWORK_CERT_EMAIL`, `SDKWORK_CERT_DOMAIN`,
   `SDKWORK_CERT_DNS_PROVIDER`, `SDKWORK_CERT_NO_APEX`,
-  `SDKWORK_CERT_DNS_RESOLVERS`) from the environment file named
-  `/etc/sdkwork/certificate-renew/%i.env`.
+  `SDKWORK_CERT_PROBE_HOST`, `SDKWORK_CERT_DNS_RESOLVERS`) from the
+  environment file named `/etc/sdkwork/certificate-renew/%i.env`.
 - The env file `MUST NOT` contain DNS provider credentials; those stay in
   `_acme/dns/<provider>.secret` (`0600`, section 2.5) and are sourced by the
   worker per issuance.

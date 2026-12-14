@@ -29,6 +29,19 @@ test('templated renewal timer triggers the matching service instance daily', () 
   assert.match(timer, /^Unit=sdkwork-certificate-renew@%i\.service$/mu);
 });
 
+test('renewal probe defaults to a covered host, never the wildcard apex', () => {
+  // CERTIFICATE_SPEC §6.5: a wildcard-only certificate does not cover the
+  // apex, so probing SNI <coverage-key> observes the default-server
+  // certificate and false-mismatches. The worker must derive
+  // api.<key> for a wildcard and honour SDKWORK_CERT_PROBE_HOST.
+  const renew = fs.readFileSync(path.join(import.meta.dirname, 'renew.sh'), 'utf8');
+  assert.match(renew, /PROBE_HOST="\$\{SDKWORK_CERT_PROBE_HOST:-\}"/u);
+  assert.match(renew, /PROBE_HOST="api\.\$COVERAGE_KEY"/u);
+  assert.doesNotMatch(renew, /PROBE_HOST="\$COVERAGE_KEY"/u);
+  const service = read('sdkwork-certificate-renew@.service');
+  assert.match(service, /SDKWORK_CERT_PROBE_HOST=/u);
+});
+
 test('plain renewal units stay available for single-key hosts', () => {
   const service = read('sdkwork-certificate-renew.service');
   assert.match(service, /cert-renew\.sh --coverage-key \$\{SDKWORK_CERT_COVERAGE_KEY\}/u);

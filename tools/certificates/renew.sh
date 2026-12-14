@@ -26,6 +26,13 @@
 #   --dns-provider  tencentcloud         (or SDKWORK_CERT_DNS_PROVIDER)
 #   --certs-root    $SDKWORK_CERTS_DIR or /etc/sdkwork/certs
 #   --lego-path     <certs-root>/_acme/accounts/letsencrypt
+#   --probe-host    api.${coverage-key} for a wildcard domain, else the
+#                   exact domain (or SDKWORK_CERT_PROBE_HOST). The probe
+#                   SNI MUST be a COVERED host: an apex SNI against a
+#                   wildcard-only (--no-apex) certificate is not covered,
+#                   so the edge answers with its default-server
+#                   certificate and the fingerprint comparison false-
+#                   mismatches (CERTIFICATE_SPEC.md section 6.5).
 #
 # The worker runs on the host (root), never in a container. Install it with
 # the systemd units in tools/certificates/systemd/ (daily timer with a
@@ -45,8 +52,8 @@ DNS_PROVIDER="${SDKWORK_CERT_DNS_PROVIDER:-tencentcloud}"
 CERTS_ROOT="${SDKWORK_CERTS_DIR:-/etc/sdkwork/certs}"
 LEGO_PATH=""
 DNS_RESOLVERS="${SDKWORK_CERT_DNS_RESOLVERS:-}"
-PROBE_HOST=""
-PROBE_PORT=443
+PROBE_HOST="${SDKWORK_CERT_PROBE_HOST:-}"
+PROBE_PORT="${SDKWORK_CERT_PROBE_PORT:-443}"
 FORCE=0
 DRY_RUN=0
 STAGING=0
@@ -77,7 +84,8 @@ while [ $# -gt 0 ]; do
       echo "  --certs-root <dir>     inventory root (default: /etc/sdkwork/certs)"
       echo "  --lego-path <dir>      persistent lego storage (default: <certs-root>/_acme/accounts/letsencrypt)"
       echo "  --dns-resolvers <list> lego --dns.resolvers value"
-      echo "  --probe-host <host>    SNI host for the post-reload probe (default: coverage key)"
+      echo "  --probe-host <host>    SNI host for the post-reload probe (default: api.<coverage-key>"
+      echo "                         for a wildcard, else the exact domain; or SDKWORK_CERT_PROBE_HOST)"
       echo "  --probe-port <port>    edge port for the probe (default: 443)"
       echo "  --no-apex              do not add the apex SAN to a wildcard certificate"
       echo "  --force                renew even when not due / backing off"
@@ -94,7 +102,12 @@ done
 [ -n "$EMAIL" ] || { echo "renew: --email is required" >&2; exit 2; }
 [ -n "$CERTS_ROOT" ] || CERTS_ROOT=/etc/sdkwork/certs
 [ -n "$LEGO_PATH" ] || LEGO_PATH="$CERTS_ROOT/_acme/accounts/letsencrypt"
-[ -n "$PROBE_HOST" ] || PROBE_HOST="$COVERAGE_KEY"
+if [ -z "$PROBE_HOST" ]; then
+  case "$DOMAIN" in
+    \*\.*) PROBE_HOST="api.$COVERAGE_KEY" ;;
+    *) PROBE_HOST="$DOMAIN" ;;
+  esac
+fi
 
 KEY_DIR="$CERTS_ROOT/$COVERAGE_KEY"
 META="$KEY_DIR/meta.json"
@@ -239,7 +252,7 @@ gen_flags="--dns-propagation-disable-rns"
 [ "$NO_APEX" -eq 1 ] && gen_flags="$gen_flags --no-apex"
 
 if [ "$DRY_RUN" -eq 1 ]; then
-  log "dry-run: $due_reason; would issue $DOMAIN into $KEY_DIR (lego path $LEGO_PATH)"
+  log "dry-run: $due_reason; would issue $DOMAIN into $KEY_DIR (lego path $LEGO_PATH, probe SNI $PROBE_HOST:$PROBE_PORT)"
   # Word splitting of $gen_flags is intentional; values carry no spaces.
   # shellcheck disable=SC2086
   exec node "$GENERATE" --domain "$DOMAIN" --ca acme --email "$EMAIL" \
