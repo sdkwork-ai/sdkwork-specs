@@ -1,6 +1,6 @@
 # Expert Catalog
 
-Canonical SDKWork expert catalog: 24 divisions, 390 experts and 59 expert teams (5 upstream built-in teams plus 54 SDKWork role playbooks), with both Chinese and English display content and a persona body per expert. Every division is covered by at least one team.
+Canonical SDKWork expert catalog: 24 divisions, 410 experts and 59 expert teams (5 upstream built-in teams plus 54 SDKWork role playbooks), with both Chinese and English display content and a persona body per expert. Every division is covered by at least one team.
 
 Authority: [`EXPERTS_CATALOG_SPEC.md`](../../EXPERTS_CATALOG_SPEC.md).
 
