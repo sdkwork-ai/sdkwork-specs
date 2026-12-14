@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 import {
   cloudApiOriginsForEnvironment,
+  customerManagedBaseDomains,
   orderedBasesForEnvironment,
   validateBrandDomains,
 } from './brand-domains.mjs';
@@ -192,6 +193,79 @@ test('an OEM binding outside the declared family fails the check', () => {
     });
     const result = checkBrandDomains({ root });
     assert.ok(result.failures.some((failure) => failure.scope === 'oem'));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a repository may declare customer-managed OEM bases locally', () => {
+  const registry = {
+    schemaVersion: 1,
+    kind: 'sdkwork.brand-domains',
+    primary: 'birdcoder.com',
+    bases: ['birdcoder.com', 'sdkwork.com'],
+    customerManaged: ['acme.dev'],
+  };
+  const normalized = validateBrandDomains(registry);
+  assert.deepEqual(normalized.customerManaged, ['acme.dev']);
+  // The registered family is untouched: a customer domain never joins bases.
+  assert.deepEqual(normalized.bases, ['birdcoder.com', 'sdkwork.com']);
+
+  const root = mkdtempSync(path.join(os.tmpdir(), 'sdkwork-brand-customer-'));
+  try {
+    write(root, 'etc/brand-domains.json', registry);
+    assert.deepEqual(customerManagedBaseDomains(root), ['acme.dev']);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+
+  for (const [customerManaged, pattern] of [
+    [['sdkwork.com'], /framework-registered base/u],
+    [['acme'], /two DNS labels/u],
+    [['ACME.dev'], /lowercase/u],
+    [['acme.dev', 'acme.dev'], /repeats the customer-managed base domain/u],
+    ['acme.dev', /must be an array/u],
+  ]) {
+    assert.throws(
+      () => validateBrandDomains({ ...registry, customerManaged }),
+      pattern,
+    );
+  }
+});
+
+test('customer-managed topology hosts are allowed only when declared', () => {
+  const root = createRoot();
+  try {
+    write(root, 'etc/brand-domains.json', {
+      schemaVersion: 1,
+      kind: 'sdkwork.brand-domains',
+      primary: 'sdkwork.com',
+      bases: BASES,
+      customerManaged: ['acme.dev'],
+    });
+    write(root, 'specs/topology.spec.json', {
+      schemaVersion: 5,
+      kind: 'sdkwork.app.topology',
+      cloudPublicHosts: {
+        'application.public-ingress': { httpHosts: [...BASES.map((base) => `app.${base}`), 'api.acme.dev'] },
+      },
+    });
+    const declared = checkBrandDomains({ root });
+    assert.equal(
+      declared.failures.filter((failure) => failure.scope === 'topology').length,
+      0,
+      JSON.stringify(declared.failures),
+    );
+
+    write(root, 'specs/topology.spec.json', {
+      schemaVersion: 5,
+      kind: 'sdkwork.app.topology',
+      cloudPublicHosts: {
+        'application.public-ingress': { httpHosts: [...BASES.map((base) => `app.${base}`), 'api.other.dev'] },
+      },
+    });
+    const undeclared = checkBrandDomains({ root });
+    assert.ok(undeclared.failures.some((failure) => failure.scope === 'topology'));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

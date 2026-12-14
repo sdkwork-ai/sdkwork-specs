@@ -31,7 +31,7 @@ export const BRAND_DOMAINS_SCHEMA_VERSION = 1;
 export const BRAND_DOMAIN_LIFECYCLES = ['development', 'test', 'staging', 'demo', 'production'];
 
 const BASE_DOMAIN_PATTERN = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/u;
-const ALLOWED_KEYS = new Set(['schemaVersion', 'kind', 'primary', 'bases', 'environments']);
+const ALLOWED_KEYS = new Set(['schemaVersion', 'kind', 'primary', 'bases', 'customerManaged', 'environments']);
 
 function readJson(filePath) {
   return JSON.parse(readFileSync(filePath, 'utf8').replace(/^\uFEFF/u, ''));
@@ -118,6 +118,17 @@ export function customerManagedBaseDomains(rootDir = process.cwd()) {
       }
     }
   }
+  // A repository may also declare customer-managed bases locally, so an OEM
+  // domain never needs a framework registry edit (`OEM_DEPLOYMENT_SPEC.md` §2.5).
+  const brandPath = path.join(root, ...BRAND_DOMAINS_RELATIVE_PATH.split('/'));
+  if (existsSync(brandPath)) {
+    try {
+      const registry = readJson(brandPath);
+      for (const base of registry?.customerManaged ?? []) add(base);
+    } catch {
+      // An invalid registry is reported by check-brand-domains.
+    }
+  }
   return [...bases].sort();
 }
 
@@ -175,6 +186,22 @@ export function validateBrandDomains(registry, {
   if (new Set(bases).size !== bases.length) {
     throw new Error(`${label} repeats a base domain`);
   }
+  const customerManaged = [];
+  if (registry.customerManaged !== undefined) {
+    if (!Array.isArray(registry.customerManaged)) {
+      throw new Error(`${label} customerManaged must be an array of registrable base domains`);
+    }
+    for (const [index, base] of registry.customerManaged.entries()) {
+      const normalized = assertCustomerManagedDomain(base, registeredBases, `${label} customerManaged[${index}]`);
+      if (bases.includes(normalized)) {
+        throw new Error(`${label} customerManaged[${index}] ${normalized} is already a registered family base`);
+      }
+      if (customerManaged.includes(normalized)) {
+        throw new Error(`${label} repeats the customer-managed base domain ${normalized}`);
+      }
+      customerManaged.push(normalized);
+    }
+  }
   const primary = assertBaseDomain(registry.primary, registeredBases, `${label} primary`);
   if (!bases.includes(primary)) {
     throw new Error(`${label} primary ${primary} is not listed in bases`);
@@ -207,7 +234,38 @@ export function validateBrandDomains(registry, {
     }
   }
 
-  return { schemaVersion: BRAND_DOMAINS_SCHEMA_VERSION, kind: BRAND_DOMAINS_KIND, primary, bases, environments };
+  return {
+    schemaVersion: BRAND_DOMAINS_SCHEMA_VERSION,
+    kind: BRAND_DOMAINS_KIND,
+    primary,
+    bases,
+    customerManaged,
+    environments,
+  };
+}
+
+/**
+ * Validate one customer-managed base: a registrable two-label domain the
+ * deployment serves for an OEM customer, never a framework-registered base
+ * (`OEM_DEPLOYMENT_SPEC.md` §2.5).
+ */
+function assertCustomerManagedDomain(base, registeredBases, label) {
+  if (typeof base !== 'string' || base.trim() === '') {
+    throw new Error(`${label} must be a non-empty registrable base domain`);
+  }
+  const normalized = base.trim().toLowerCase();
+  if (normalized !== base.trim()) {
+    throw new Error(`${label} must be lowercase: ${base}`);
+  }
+  if (!BASE_DOMAIN_PATTERN.test(normalized) || baseDomainFromHost(normalized) !== normalized) {
+    throw new Error(`${label} must be exactly two DNS labels (<name>.<tld>): ${base}`);
+  }
+  if (registeredBases.includes(normalized)) {
+    throw new Error(
+      `${label} ${normalized} is a framework-registered base domain; declare it in bases, not customerManaged`,
+    );
+  }
+  return normalized;
 }
 
 /**

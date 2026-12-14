@@ -260,6 +260,72 @@ apps/<app>/config/browser/runtime-env.cloud.oem-<key>.json   # or etc/browser/
   a documented developer profile, not as legacy baggage; any other non-matrix
   `runtime-env.*.json` remains a legacy-carrier finding.
 
+## 2.5 Continuous OEM Brand And Domain Onboarding (Normative)
+
+Onboarding a new OEM brand or domain is **a local declaration**, never a framework registry edit and
+never a fleet-wide re-derivation. The platform registry (`APP_RUNTIME_TOPOLOGY_NAMING.md` §9.3) stays
+the closed set of SDKWork-managed product brands; an unlimited number of OEM customer domains live
+beside it in the deployment that serves them.
+
+### 2.5.1 The three declarations
+
+| Declaration | Location | Carries |
+| --- | --- | --- |
+| Product family | `etc/brand-domains.json` `bases` | the registered SDKWork product bases this repository serves (ordering/primary) |
+| Customer-managed bases | `etc/brand-domains.json` `customerManaged` | the OEM customer domains this repository deploys, each an exactly-two-label registrable domain that is **not** in the framework registry |
+| Customer binding | `etc/oem/<key>/oem.json` | one customer's brand, `primaryDomain` (`domainClass: customer-managed`), lifecycle `publicHosts` and API/Deploy/IAM origins, tenant, cluster, anchors |
+
+`customerManaged` is optional; a repository that declares it is the complete, self-contained
+onboarding declaration for those domains. A binding whose customer-managed `primaryDomain` is not
+declared there fails `check-brand-domains.mjs` and `check-oem-binding-standard.mjs`, so an OEM domain
+cannot be introduced by editing one file while the rest of the deployment is unaware.
+
+### 2.5.2 Effective family and derivation
+
+For a module, the **effective domain family** is the registered `bases` of its
+`etc/brand-domains.json` (or the framework default when the file is absent) plus its declared
+`customerManaged` bases. Every derived surface follows that one family:
+
+| Surface | Derivation |
+| --- | --- |
+| CORS browser origin family | registered bases via the §5 pattern/§5.1 rule; customer bases as the §5.2 deployment-managed family (apex + `*.`/`**.`, https-only in production) |
+| Gateway `allowedHosts`, topology `cloudPublicHosts` | every declared host of the family; customer hosts are deployment-managed, not console-pattern members |
+| Certificates | `CERTIFICATE_SPEC.md` §3.4 customer-managed coverage per declared host |
+| Browser cloud API base (authored default sources) | the registered `bases` family; a customer build (`--oem <key>`) rewrites it to the selected binding's `apiBaseUrl` (`BROWSER_RUNTIME_ENV_SPEC.md` §3) |
+| Deploy/IAM origins, tenant, cluster, anchors | the selected binding exactly (§3, §5) |
+
+The framework registry never gains a customer domain, so onboarding customer N+1 changes no other
+customer, no other module, and no framework constant.
+
+### 2.5.3 Onboarding runbook (repeatable)
+
+1. **Declare the customer bases locally.** Add the customer's registrable domains to
+   `etc/brand-domains.json` `customerManaged` (create the file with `primary`/`bases` when absent).
+2. **Declare the customer binding.** `pnpm workflow:oem:new --key <key> --primary-domain <domain>
+   ...`, then set `brand.domainClass: "customer-managed"`. The binding stays staged
+   (`release.enabled=false`) until registration.
+3. **Declare its public hosts.** Add the customer hosts to the deployment index
+   `environments.<environment>.publicHosts` (the deployment-managed host declaration).
+4. **Register and materialize.** Run the registration lanes per lifecycle
+   (`register-module.mjs --oem <key>`), record the returned anchors, set `release.enabled: true`,
+   then `SDKWORK_OEM=<key> node <sdkwork-specs>/tools/materialize-topology-env.mjs --root .` and
+   `materialize-client-env.mjs --root .` for every profile.
+5. **Verify.** `check-oem-binding-standard.mjs --all --require-materialized`,
+   `check-brand-domains.mjs --root .`, both token gates, and
+   `audit-oem-workspace.mjs --workspace <root> --strict`. A release build selects exactly one
+   binding (§4).
+6. **Repeat.** The next customer repeats steps 1-5; no registry edit, no other repository change,
+   no fleet migration.
+
+### 2.5.4 Boundaries
+
+- A customer-managed base `MUST` be a registrable two-label domain. It `MUST NOT` be a bare label, an
+  IP address, a wildcard, a loopback host, or a framework-registered base.
+- Declaring a domain does not trust an arbitrary third party: the domain must also be declared by a
+  binding and as a deployment public host, and the gates fail a half-declared tree.
+- A domain that later becomes an SDKWork-managed product brand moves from `customerManaged` to
+  `bases` in one release; until then it stays customer-managed.
+
 ## 3. Binding Schema
 
 `etc/oem/<key>/oem.json`:

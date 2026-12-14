@@ -112,6 +112,17 @@ function checkOemBindings(root, registry, failures) {
           reason: `customer-managed ${primaryDomain} must not be listed in ${BRAND_DOMAINS_RELATIVE_PATH}`,
         });
       }
+      // A repository that declares its customer-managed bases locally is the
+      // complete onboarding declaration (`OEM_DEPLOYMENT_SPEC.md` §2.5); a
+      // binding outside that declaration is drift.
+      if (primaryDomain && registry.customerManaged.length > 0 && !registry.customerManaged.includes(primaryDomain)) {
+        failures.push({
+          scope: 'oem',
+          file: path.relative(root, bindingPath).replaceAll('\\', '/'),
+          key: 'brand.primaryDomain',
+          reason: `customer-managed ${primaryDomain} is not declared in ${BRAND_DOMAINS_RELATIVE_PATH} customerManaged`,
+        });
+      }
       continue;
     }
     if (primaryDomain && !registered.has(primaryDomain)) {

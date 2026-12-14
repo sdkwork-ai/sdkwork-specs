@@ -131,6 +131,15 @@ function brandDomainFailures(root, catalog, bindings, failures) {
             + `in ${BRAND_DOMAINS_RELATIVE_PATH}`,
         });
       }
+      if (primaryDomain && normalized.customerManaged.length > 0
+        && !normalized.customerManaged.includes(primaryDomain)) {
+        failures.push({
+          scope: 'brand-domains',
+          binding: key,
+          reason: `customer-managed brand.primaryDomain ${primaryDomain} is not declared in `
+            + `${BRAND_DOMAINS_RELATIVE_PATH} customerManaged`,
+        });
+      }
       continue;
     }
     if (primaryDomain && !bases.has(primaryDomain)) {
