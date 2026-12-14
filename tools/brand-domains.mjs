@@ -50,6 +50,77 @@ export function loadBrandDomains(rootDir = process.cwd()) {
   return readJson(filePath);
 }
 
+function baseDomainOfDeclaration(value) {
+  const raw = String(value ?? '').trim();
+  if (raw === '') return null;
+  try {
+    const url = new URL(raw.includes('://') ? raw : `https://${raw}`);
+    const base = baseDomainFromHost(url.hostname);
+    return base || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Registrable base domains the deployment owns outside the framework registry —
+ * the customer-managed / OEM domain family (`OEM_DEPLOYMENT_SPEC.md` §2.1,
+ * `CORS_SPEC.md` §5.2).
+ *
+ * The authority is operator data, never a source constant: the deployment index
+ * `etc/sdkwork.deployment.config.json` declares the installation's public hosts,
+ * and a binding whose `brand.domainClass` is `customer-managed` declares its own
+ * registrable base domain. Those bases are trusted as derived surfaces (CORS
+ * origin family, browser runtime env, certificates) without being added to
+ * `etc/brand-domains.json` or the framework registry.
+ *
+ * @param rootDir - repository root
+ * @returns sorted base domains outside `DEFAULT_PRODUCT_BASE_DOMAINS`
+ */
+export function customerManagedBaseDomains(rootDir = process.cwd()) {
+  const root = path.resolve(rootDir);
+  const bases = new Set();
+  const registered = new Set(DEFAULT_PRODUCT_BASE_DOMAINS.map((base) => base.toLowerCase()));
+  const add = (value) => {
+    const base = baseDomainOfDeclaration(value);
+    if (base && !registered.has(base)) bases.add(base);
+  };
+
+  const deploymentPath = path.join(root, 'etc', 'sdkwork.deployment.config.json');
+  if (existsSync(deploymentPath)) {
+    try {
+      const deployment = readJson(deploymentPath);
+      for (const entry of Object.values(deployment?.environments ?? {})) {
+        for (const host of entry?.publicHosts ?? []) add(host);
+        for (const url of String(entry?.cloudApiBaseUrl ?? '').split(';')) add(url);
+      }
+    } catch {
+      // An invalid deployment index is reported by its own gate; the derivation
+      // simply contributes nothing here.
+    }
+  }
+
+  const oemDir = path.join(root, 'etc', 'oem');
+  if (existsSync(oemDir)) {
+    const catalogPath = path.join(oemDir, 'oem.catalog.json');
+    if (existsSync(catalogPath)) {
+      try {
+        const catalog = readJson(catalogPath);
+        for (const entry of Object.values(catalog?.oems ?? {})) {
+          const bindingPath = path.join(oemDir, String(entry?.binding ?? ''));
+          if (!existsSync(bindingPath)) continue;
+          const binding = readJson(bindingPath);
+          if (String(binding?.brand?.domainClass ?? 'family').trim() !== 'customer-managed') continue;
+          add(binding?.brand?.primaryDomain);
+        }
+      } catch {
+        // A malformed catalog/binding fails its own gate.
+      }
+    }
+  }
+  return [...bases].sort();
+}
+
 function assertBaseDomain(base, registeredBases, label) {
   if (typeof base !== 'string' || base.trim() === '') {
     throw new Error(`${label} must be a non-empty registrable base domain`);

@@ -80,6 +80,7 @@ This standard defines how one source tree ships as more than one branded product
 ## 7. OEM Profile Boundary (Normative)
 
 - A runtime OEM profile carries endpoints, the display brand, and product-surface defaults. It `MUST NOT` carry identity values, paths, the artifact prefix, or images. The multi-customer deployment binding (`etc/oem/<key>/oem.json`), its selection, per-OEM API/Deploy/IAM origins, anchors, and token matrix are owned by `OEM_DEPLOYMENT_SPEC.md`; this section owns only the release-brand boundary.
+- The release brand's public domain and the selected deployment binding's `brand.primaryDomain` `MUST` be the same domain. When that binding declares `brand.domainClass: "customer-managed"`, the domain is the customer's own registrable base and stays out of `etc/brand-domains.json` and the framework registry (`OEM_DEPLOYMENT_SPEC.md` §2.3); a second spelling of the brand domain in a packaging lane is a defect.
 - Profile defaults `MUST NOT` spell a brand name or scheme as a fallback that survives selection of another brand. Where a shared package needs a default, it `MUST` be brand-neutral or injected from the selected manifest; a literal shipped brand in shared code assumes exactly one brand and breaks the other.
 - Every brand other than the shipped one `MUST` ship a deployment profile (`brands/<key>.oem.json`, packaged as `resources/oem.json`) that names its own display brand and its own IAM callback scheme. The shared defaults describe the shipped brand only; a gate `MUST` fail a non-shipped brand whose profile is missing or names another brand's name or scheme.
 - An IAM or deep-link callback scheme `MUST` equal the brand protocol, and the OAuth client id `MUST` derive from that scheme, so a tenant registers one public client per installed brand. Registering the scheme of a sibling brand is a defect.
@@ -113,6 +114,7 @@ This standard defines how one source tree ships as more than one branded product
 - The release assembly `MUST` require the exact published asset set by name for the shipped brand, so an unexpected extra or missing asset fails before publication rather than after.
 - Packaging `MUST` read the built artifact back: packaged product name, updater cache, GitHub feed repository, and runtime version. The standard's packaged-artifact checklist (Section 2) `MUST` be exercised on a real installer before a brand ships.
 - A fork-time preflight (`SHOULD` be a single command) `MUST` report the application-family coherence of Section 8 and the packaging-input state of Section 5, so a new OEM discovers the mismatches before its first release.
+- The per-repository OEM gate (`check-oem-binding-standard.mjs`) and the workspace OEM audit (`tools/audit-oem-workspace.mjs --strict`) `MUST` agree on the release brand's domain class. A tree where the brand manifest, the binding, and the family registry disagree about the domain is a half-rebrand and fails both.
 
 ## 11. Onboarding a New OEM Brand (Runbook)
 

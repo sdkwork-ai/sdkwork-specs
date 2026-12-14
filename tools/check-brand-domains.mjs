@@ -24,6 +24,7 @@ import { fileURLToPath } from 'node:url';
 
 import {
   BRAND_DOMAINS_RELATIVE_PATH,
+  customerManagedBaseDomains,
   loadBrandDomains,
   validateBrandDomains,
 } from './brand-domains.mjs';
@@ -65,6 +66,9 @@ function checkTopologyBaseCoverage(root, deployment, registry, failures) {
   if (!existsSync(topologyPath)) return;
   const topology = readJson(topologyPath);
   const registered = new Set(registry.bases);
+  // Customer-managed OEM domains are declared by the deployment/binding, not by
+  // the family registry; a topology host on one of them is legal (§2.1).
+  const customerManaged = new Set(customerManagedBaseDomains(root));
   for (const [surfaceId, surface] of Object.entries(topology.cloudPublicHosts ?? {})) {
     const hosts = [
       ...(Array.isArray(surface?.httpHosts) ? surface.httpHosts : []),
@@ -72,12 +76,13 @@ function checkTopologyBaseCoverage(root, deployment, registry, failures) {
     ];
     for (const host of hosts) {
       const base = baseDomainFromHost(host);
-      if (!base || !registered.has(base)) {
+      if (!base || (!registered.has(base) && !customerManaged.has(base))) {
         failures.push({
           scope: 'topology',
           file: path.relative(root, topologyPath).replaceAll('\\', '/'),
           key: `cloudPublicHosts["${surfaceId}"]`,
-          reason: `host ${host} uses base domain ${base ?? '<none>'} outside ${BRAND_DOMAINS_RELATIVE_PATH}`,
+          reason: `host ${host} uses base domain ${base ?? '<none>'} outside ${BRAND_DOMAINS_RELATIVE_PATH} `
+            + 'and outside the declared customer-managed domains',
         });
       }
     }
@@ -94,6 +99,21 @@ function checkOemBindings(root, registry, failures) {
     if (!existsSync(bindingPath)) continue;
     const binding = readJson(bindingPath);
     const primaryDomain = String(binding?.brand?.primaryDomain ?? '').trim();
+    const domainClass = String(binding?.brand?.domainClass ?? 'family').trim() || 'family';
+    if (domainClass === 'customer-managed') {
+      // The customer's own registrable domain is not a family member: it stays
+      // out of the family registry and is validated as a customer-managed host
+      // alias instead (`OEM_DEPLOYMENT_SPEC.md` §2.1, `CORS_SPEC.md` §5.2).
+      if (primaryDomain && registered.has(primaryDomain)) {
+        failures.push({
+          scope: 'oem',
+          file: path.relative(root, bindingPath).replaceAll('\\', '/'),
+          key: 'brand.primaryDomain',
+          reason: `customer-managed ${primaryDomain} must not be listed in ${BRAND_DOMAINS_RELATIVE_PATH}`,
+        });
+      }
+      continue;
+    }
     if (primaryDomain && !registered.has(primaryDomain)) {
       failures.push({
         scope: 'oem',

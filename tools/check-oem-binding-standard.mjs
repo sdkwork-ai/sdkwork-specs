@@ -118,6 +118,21 @@ function brandDomainFailures(root, catalog, bindings, failures) {
   const bases = new Set(normalized.bases);
   for (const [key, binding] of bindings) {
     const primaryDomain = String(binding?.brand?.primaryDomain ?? '').trim();
+    const domainClass = String(binding?.brand?.domainClass ?? 'family').trim() || 'family';
+    if (domainClass === 'customer-managed') {
+      // A customer-managed OEM domain is a declared host alias, not a family
+      // member (`OEM_DEPLOYMENT_SPEC.md` §2.1, §2.3): it must stay out of the
+      // family registry, and the default binding may lead with it.
+      if (primaryDomain && bases.has(primaryDomain)) {
+        failures.push({
+          scope: 'brand-domains',
+          binding: key,
+          reason: `customer-managed brand.primaryDomain ${primaryDomain} must not be listed `
+            + `in ${BRAND_DOMAINS_RELATIVE_PATH}`,
+        });
+      }
+      continue;
+    }
     if (primaryDomain && !bases.has(primaryDomain)) {
       failures.push({
         scope: 'brand-domains',

@@ -41,8 +41,26 @@
       "properties": {
         "displayName": { "type": "string", "minLength": 1 },
         "vendorName": { "type": "string", "minLength": 1 },
+        "displayNames": {
+          "type": "object",
+          "description": "Optional per-locale display names; the base displayName stays the default and fallback.",
+          "minProperties": 1,
+          "propertyNames": { "pattern": "^[a-z]{2}(?:-[A-Z]{2})?$" },
+          "additionalProperties": { "type": "string", "minLength": 1 }
+        },
+        "vendorNames": {
+          "type": "object",
+          "description": "Optional per-locale vendor names; the base vendorName stays the default and fallback.",
+          "minProperties": 1,
+          "propertyNames": { "pattern": "^[a-z]{2}(?:-[A-Z]{2})?$" },
+          "additionalProperties": { "type": "string", "minLength": 1 }
+        },
         "primaryDomain": { "type": "string", "format": "hostname" },
         "domainSuffix": { "type": "string", "format": "hostname" },
+        "domainClass": {
+          "enum": ["family", "customer-managed"],
+          "description": "family (default) is a registered product base domain; customer-managed is the OEM customer's own registrable domain, declared by this binding and kept out of etc/brand-domains.json (OEM_DEPLOYMENT_SPEC.md section 2.1)."
+        },
         "domainPattern": {
           "type": "string",
           "minLength": 1,

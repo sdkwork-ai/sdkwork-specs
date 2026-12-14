@@ -64,6 +64,15 @@ Rules:
   binding that has no materialized resolved profile, so a release pipeline can
   prove multi-OEM completeness. A staged binding (`release.enabled=false`) is
   reported as staged and never required.
+- `audit-oem-workspace.mjs` (host command `pnpm check:oem-workspace`) is the
+  workspace regression audit for the OEM capability contract
+  (`OEM_DEPLOYMENT_SPEC.md` §2.2, §9). It classifies every checkout as
+  `oem-hosting`, `application`, or `infrastructure`, validates each `etc/oem`
+  directory as one set (catalog, bindings, brand family, customer-managed
+  domains, orphan binding directories), reports single-identity application
+  roots and a multi-brand family that has not been onboarded, and flags an
+  infrastructure module that carries a per-customer catalog. It is advisory by
+  default; `--strict` fails on errors (`check:oem-workspace:strict`).
 - `oem-scaffold.mjs` (host command `pnpm workflow:oem:new`) writes a staged OEM binding and
   its catalog entry from one command: `--key`, `--label`, `--primary-domain`,
   `--tenant`, `--org`, and optional localized names (`--brand-en`/`--brand-zh`,

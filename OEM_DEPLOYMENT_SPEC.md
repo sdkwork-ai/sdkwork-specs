@@ -29,6 +29,7 @@ release-brand half (installed identity, update feed, artifact prefix, installer 
 | What is the OEM host formula? | Role label + `{envSuffix}` over the registrable base domain: `api[-dev|-test|-staging|-demo].<base>`, `admin{envSuffix}.<base>`, `h5{envSuffix}.<base>`, `mp{envSuffix}.<base>`, `app{envSuffix}.<base>` |
 | Can a binding exist before registration? | Yes, as a staged binding (`release: { "enabled": false }`); it may omit anchors and domains, and it can never be release-selected |
 | Which API origin wins in a cloud browser build? | The selected binding's `environments.<environment>.apiBaseUrl`; the shared `config/browser/runtime-env.<profile>.json` is the default-brand source only |
+| How does a customer's own domain become trusted? | `brand.domainClass: "customer-managed"` — a registrable domain outside the framework registry, declared by the binding and kept out of `etc/brand-domains.json`; CORS, certificates, gateway hosts and browser API bases derive from that one declaration (§2.3, `CORS_SPEC.md` §5.2) |
 
 ## 1. Identity Model
 
@@ -145,6 +146,96 @@ Verification:
   registry, reports every surface that is not aligned, refuses a topology host on an unregistered
   base, and keeps every `etc/oem` binding inside the family. It exits 0 as skipped when the file is
   absent.
+
+## 2.2 OEM Capability And Directory Contract (Normative)
+
+OEM support is a **capability**, and every repository declares which side of it it is on. The
+declaration is the directory itself: a repository that ships `etc/oem/oem.catalog.json` is an
+OEM-hosting application root; one that does not is a single-identity installation; a platform module
+is infrastructure and never hosts per-customer bindings.
+
+| Capability class | Which repositories | Contract |
+| --- | --- | --- |
+| **OEM-hosting** | Application roots that sell or white-label to more than one brand (PC/H5/desktop/mobile/mini-program surfaces plus a Deploy/IAM cluster per customer) | MUST carry the catalog and one binding per customer; every customer domain, tenant, cluster and anchor comes from the binding (§3); the release build selects exactly one binding (§4) |
+| **Single-identity** | Application roots served under one brand only | MUST NOT carry a catalog; MUST NOT hard-code another OEM's brand, domain, tenant, or anchor; the selected OEM (when the deployment runs in an OEM cluster) reaches it through the resolved profile environment (§5) |
+| **Infrastructure** | Platform modules (gateway, webserver, IAM, database, framework, SDK/tooling) | MUST NOT carry a per-customer catalog; consumes the selected binding from the deployment environment (`SDKWORK_OEM*`) and derives its own surfaces from it, never from a repository constant |
+
+### 2.2.1 Directory Contract
+
+```text
+etc/oem/
+  oem.catalog.json          # the capability declaration: default + every customer key
+  README.md                 # operator note; required once two bindings share a databaseProfileRef
+  <key>/oem.json            # exactly one binding per customer; directory name == key
+```
+
+- `oem.catalog.json` is the **only** capability switch: its presence enables OEM, its absence keeps
+  the single-identity behavior. Adding it `MUST NOT` change an existing profile byte except the
+  documented OEM keys (§5).
+- Every `etc/oem/<key>/oem.json` `MUST` be catalogued. A directory that is not referenced, or a
+  catalog entry whose file is missing, fails `check-oem-binding-standard.mjs`; removing a customer
+  removes both the catalog entry and its directory in one change.
+- An empty `label` is refused; `default` MUST name a declared key.
+- No OEM dimension may leak into identity: no per-OEM profile id, file name, suffix, surface id,
+  runtime target, crate, or package name (§1).
+- A staged binding (`release.enabled=false`) is a complete declaration of brand, customer domain,
+  lifecycle origins, and domain plan; it is reported by `--all` and can never be release-selected.
+
+### 2.2.2 One Declaration, Many Derived Surfaces
+
+An OEM customer is onboarded by **one declaration** (`etc/oem/<key>/oem.json`), and every
+derived surface follows it. Duplicating an OEM value in a shared layer is a defect.
+
+| Derived surface | Authority | Consumer |
+| --- | --- | --- |
+| API/Deploy/IAM origins and tenant | `environments.<environment>.*` | topology composition (§5), browser runtime documents |
+| Browser API base family | `environments.<environment>.apiBaseUrl` | cloud browser build (`BROWSER_RUNTIME_ENV_SPEC.md`) |
+| Console/app entry hosts | `surfaces.<id>.primaryDomain`, `brand.domainPattern` | topology `cloudPublicHosts`, nginx `server_name`, certificates |
+| Public host family | `environments.<environment>.publicHosts`, `brand.primaryDomain` | gateway `allowedHosts`, CORS origin family (`CORS_SPEC.md` §5.2), certificates (`CERTIFICATE_SPEC.md` §3.4) |
+| Brand copy and identity | `brand.*`, digest | release branding (`OEM_BRANDING_SPEC.md`), resolved profile `SDKWORK_OEM*` keys |
+| Public credential | surface anchors + tenant/org | deploy applications and the token matrix (`APP_ACCESS_TOKEN_SPEC.md`) |
+| Cluster and database profile | `cluster.*` | operator runbook, deployment bundle; never a URL or secret |
+
+### 2.2.3 Verification
+
+- `tools/check-oem-binding-standard.mjs --root <repository> --all [--require-materialized]` is the
+  per-repository release gate (§9).
+- `tools/audit-oem-workspace.mjs --workspace <root>` is the workspace regression audit: it
+  classifies every checkout, validates each OEM-hosting directory as one set (catalog, bindings,
+  brand family, customer-managed domains), reports single-identity application roots, and flags an
+  infrastructure module that carries a catalog. It is advisory by default; `--strict` fails on
+  errors so a CI lane can adopt it, and `check:oem-workspace` / `check:oem-workspace:strict` are the
+  canonical scripts.
+
+## 2.3 Domain Classes And Customer-Managed OEM Domains (Normative)
+
+A customer's registrable domain is **customer data**, not a framework constant. A new OEM customer
+`MUST NOT` require a framework base-domain release, a registry edit, or a fleet re-derivation.
+
+`brand.domainClass` declares which class a binding belongs to:
+
+| `brand.domainClass` | Meaning | Rules |
+| --- | --- | --- |
+| `family` (default) | A base domain the framework registry knows (`APP_RUNTIME_TOPOLOGY_NAMING.md` §9.3) | `primaryDomain` belongs to `etc/brand-domains.json`; a default binding leads with the family primary; the console-host pattern and the registered sub-domain rule apply |
+| `customer-managed` | The OEM customer's own registrable domain, unknown to the framework registry | Exactly two labels; declared by the binding, never listed in `etc/brand-domains.json`; every lifecycle declares `publicHosts` with at least one host on that base; its API/Deploy/IAM origins stay on that base; operators register it as a customer-managed host |
+
+Rules for a customer-managed binding:
+
+- Every lifecycle `MUST` declare `apiBaseUrl` on `https://api[-dev|-test|-staging|-demo].<primaryDomain>`
+  and at least one `publicHosts` host on `<primaryDomain>`. The loader refuses a binding that mixes
+  the customer domain into another base, because that is a family binding in disguise.
+- The domain `MUST NOT` be added to `etc/brand-domains.json` `bases` and `MUST NOT` be registered in
+  `tools/webserver/host-registry.mjs`. Both gates refuse it: the family registry is the closed
+  product-domain set, not a customer list.
+- Its derived surfaces follow §2.2.2 without further configuration: `CORS_SPEC.md` §5.2 trusts the
+  apex plus `*.`/`**.` host wildcards of the declared family, `CERTIFICATE_SPEC.md` §3.4 covers the
+  customer hosts, and the gateway `allowedHosts` / topology `cloudPublicHosts` carry the declared
+  hosts.
+- The `default` binding `MAY` be customer-managed (a pure white-label installation). A repository
+  that also orders a family keeps `etc/brand-domains.json` for that family; the two authorities do
+  not contradict each other.
+- A domain that later joins the framework registry becomes a `family` binding in the release that
+  registers it; until then it stays customer-managed.
 
 ## 3. Binding Schema
 
@@ -619,6 +710,33 @@ pnpm workflow:oem:new \
    and cluster reference to the customer, then promote per §10.3 step 4 once the customer's servers,
    anchors, and operator credential exist.
 
+### 10.5 Rebranding An Existing Customer Or Product
+
+A rebrand is additive. A brand or domain change `MUST NOT` rename an existing binding key or mutate
+another customer's binding in place:
+
+1. **Declare the new brand as its own binding.** Add `etc/oem/<new-key>/oem.json` with the new
+   `brand.*`, the registrable `primaryDomain`, and the five lifecycle origins. Use
+   `brand.domainClass: "customer-managed"` when the new domain is not a framework-registered base;
+   never add a customer-managed domain to `etc/brand-domains.json`.
+2. **Keep the predecessor addressable.** The old binding stays catalogued and release-enabled until
+   the new one is release-enabled, materialized, token-checked, and verified in the target
+   environment. Two release-enabled bindings in one repository is legal; one build still selects
+   exactly one (§4).
+3. **Derive, do not duplicate.** The new domain's CORS family, certificate coverage, gateway hosts,
+   topology hosts, and browser API base follow the declaration (§2.2.2 and `CORS_SPEC.md` §5.2). Do
+   not hand-edit a domain literal into a shared overlay or a second allowlist.
+4. **Verify both directions.** Run `check-oem-binding-standard.mjs --all --require-materialized`,
+   both token gates per release-enabled binding, and the workspace audit. A half-rebranded tree —
+   new binding declared but carriers still advertising the predecessor, or the reverse — fails.
+5. **Retire the predecessor separately.** Only after the new binding is verified in every
+   environment: remove its catalog entry and its `etc/oem/<key>/` directory in one commit, then
+   remove the predecessor's certificates and DNS records per their expiry. Removing a customer is
+   additive too: keep the history in the release notes, never rewrite it.
+6. **A family rebrand** additionally updates `etc/brand-domains.json` (primary and order) and the
+   release branding (`OEM_BRANDING_SPEC.md` §11) in the same release; a customer-managed rebrand
+   `MUST NOT` touch the family registry.
+
 ## 11. Acceptance Checklist
 
 - [ ] Profile ids remain two-segment; no OEM segment or file suffix exists.
@@ -647,3 +765,11 @@ pnpm workflow:oem:new \
 - [ ] The OEM gate runs once per release-enabled binding, and `--require-materialized` proves each
       one has a resolved profile.
 - [ ] A repository without `etc/oem/` is unchanged.
+- [ ] Every `etc/oem/<key>/oem.json` is catalogued, and every catalog entry resolves; a removed
+      customer removed both.
+- [ ] A customer-managed domain is exactly two labels, stays out of `etc/brand-domains.json` and the
+      framework registry, declares its `publicHosts` and API/Deploy/IAM origins on its own base, and
+      reaches CORS, certificates, gateway hosts, and the browser API base by derivation.
+- [ ] The workspace audit classifies every checkout and passes in `--strict` mode.
+- [ ] A rebrand follows §10.5: a new binding key, the predecessor kept until cutover, and no
+      hand-duplicated domain literal.

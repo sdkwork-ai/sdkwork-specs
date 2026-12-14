@@ -15,7 +15,7 @@
  */
 
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 
@@ -23,6 +23,7 @@ import {
   resolveApplicationAccessTokenEnvName,
   surfaceApplicationTokenEnvName,
 } from './app-access-token.mjs';
+import { baseDomainFromHost } from './webserver/host-registry.mjs';
 
 export const OEM_CATALOG_RELATIVE_PATH = 'etc/oem/oem.catalog.json';
 export const OEM_CATALOG_KIND = 'sdkwork.oem.catalog';
@@ -185,6 +186,9 @@ export function validateOemCatalog(catalog, catalogPath = OEM_CATALOG_RELATIVE_P
     const binding = trim(entry.binding);
     if (!binding) {
       throw new OemBindingError(`${catalogPath} entry ${key} must declare a binding path.`);
+    }
+    if (entry.label !== undefined && (typeof entry.label !== 'string' || !trim(entry.label))) {
+      throw new OemBindingError(`${catalogPath} entry ${key} label must be a non-empty string when declared.`);
     }
     if (path.isAbsolute(binding) || binding.split(/[\\/]/u).includes('..')) {
       throw new OemBindingError(`${catalogPath} entry ${key} binding ${binding} must stay below etc/oem/.`);
@@ -518,6 +522,22 @@ export function validateOemBinding(binding, {
   const domainPattern = normalizeDomainPattern(brand.domainPattern, domainSuffix);
   const displayNames = normalizeBrandLocaleMap(brand.displayNames, `${bindingPath}.brand.displayNames`);
   const vendorNames = normalizeBrandLocaleMap(brand.vendorNames, `${bindingPath}.brand.vendorNames`);
+  const domainClass = trim(brand.domainClass) || 'family';
+  if (!['family', 'customer-managed'].includes(domainClass)) {
+    throw new OemBindingError(
+      `${bindingPath}.brand.domainClass must be family or customer-managed.`,
+    );
+  }
+  if (domainClass === 'customer-managed') {
+    if (primaryDomain.toLowerCase() !== primaryDomain) {
+      throw new OemBindingError(`${bindingPath}.brand.primaryDomain must be lowercase.`);
+    }
+    if (baseDomainFromHost(primaryDomain) !== primaryDomain) {
+      throw new OemBindingError(
+        `${bindingPath}.brand.primaryDomain must be exactly two labels for a customer-managed binding.`,
+      );
+    }
+  }
 
   const cluster = binding.cluster;
   if (!cluster || typeof cluster !== 'object' || Array.isArray(cluster)) {
@@ -572,6 +592,15 @@ export function validateOemBinding(binding, {
     );
     if (!allowLoopback) {
       assertLifecycleApiHost(apiBaseUrl, environment, `${bindingPath}.environments.${environment}.apiBaseUrl`);
+      if (domainClass === 'customer-managed') {
+        const apiBaseDomain = baseDomainFromHost(new URL(apiBaseUrl).hostname);
+        if (apiBaseDomain !== primaryDomain) {
+          throw new OemBindingError(
+            `${bindingPath}.environments.${environment}.apiBaseUrl must use the customer-managed `
+            + `${primaryDomain} base domain.`,
+          );
+        }
+      }
     }
     const deployBaseUrl = assertAbsoluteOrigin(
       envBinding.deployBaseUrl,
@@ -596,6 +625,20 @@ export function validateOemBinding(binding, {
       envBinding.publicHosts.forEach((host, index) => {
         assertHost(host, `${bindingPath}.environments.${environment}.publicHosts[${index}]`);
       });
+    }
+    if (domainClass === 'customer-managed') {
+      const hosts = Array.isArray(envBinding.publicHosts) ? envBinding.publicHosts : [];
+      if (hosts.length === 0) {
+        throw new OemBindingError(
+          `${bindingPath}.environments.${environment}.publicHosts must be declared for a `
+          + 'customer-managed binding; it is the public host declaration of the customer domain.',
+        );
+      }
+      if (!hosts.some((host) => baseDomainFromHost(String(host)) === primaryDomain)) {
+        throw new OemBindingError(
+          `${bindingPath}.environments.${environment}.publicHosts must declare a host on ${primaryDomain}.`,
+        );
+      }
     }
     apiOrigins.set(environment, apiBaseUrl);
   }
@@ -748,6 +791,7 @@ export function validateOemBinding(binding, {
     vendorName,
     displayNames,
     vendorNames,
+    domainClass,
     primaryDomain,
     domainSuffix,
     domainPattern,
@@ -771,6 +815,22 @@ export function validateOemCatalogSet(rootDir) {
   const catalog = loadOemCatalog(rootDir);
   if (!catalog) {
     return { catalog: null, bindings: new Map() };
+  }
+  const oemDir = path.join(path.resolve(rootDir), 'etc', 'oem');
+  const referenced = new Set(
+    Object.values(catalog.oems).map((entry) => path.posix.normalize(trim(entry.binding).replaceAll('\\', '/'))),
+  );
+  if (existsSync(oemDir)) {
+    for (const entry of readdirSync(oemDir, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const relative = path.posix.normalize(`${entry.name}/oem.json`);
+      if (!existsSync(path.join(oemDir, entry.name, 'oem.json'))) continue;
+      if (referenced.has(relative)) continue;
+      throw new OemBindingError(
+        `etc/oem/${relative} is not declared in ${OEM_CATALOG_RELATIVE_PATH}; `
+        + 'every OEM binding directory must be catalogued, and a removed customer must remove its binding.',
+      );
+    }
   }
   const materialization = readMaterialization(rootDir);
   const bindings = new Map();
@@ -881,6 +941,9 @@ export function oemBindingEnvironmentValues(binding, profileId, {
     SDKWORK_OEM_BRAND_NAME: binding.brand.displayName,
     SDKWORK_OEM_VENDOR_NAME: binding.brand.vendorName,
     SDKWORK_OEM_PRIMARY_DOMAIN: binding.brand.primaryDomain,
+    SDKWORK_OEM_DOMAIN_CLASS: trim(binding.domainClass)
+      || trim(binding.brand.domainClass)
+      || 'family',
     SDKWORK_OEM_CLUSTER_ID: binding.cluster.id,
     SDKWORK_OEM_DATABASE_PROFILE_REF: binding.cluster.databaseProfileRef,
     SDKWORK_OEM_TOKEN_ISSUER: binding.cluster.tokenIssuer.service,
