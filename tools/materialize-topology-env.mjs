@@ -47,19 +47,20 @@ const SECRET_FILE_SUFFIX = /_(?:FILE|PATH)$/u;
 const INTERPOLATION_PATTERN = /\$\{([A-Z0-9_]+)\}/gu;
 
 function parseArgs(argv) {
-  const options = { root: process.cwd(), profile: '', check: false, oem: '' };
+  const options = { root: process.cwd(), profile: '', check: false, oem: '', oemDomain: '' };
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index];
+    if (token === '--') continue;
     if (token === '--check') {
       options.check = true;
       continue;
     }
-    if (token === '--root' || token === '--profile' || token === '--oem') {
+    if (token === '--root' || token === '--profile' || token === '--oem' || token === '--oem-domain') {
       const value = String(argv[index + 1] ?? '').trim();
       if (!value) {
         throw new Error(`${token} requires a value.`);
       }
-      options[token.slice(2)] = value;
+      options[token === '--oem-domain' ? 'oemDomain' : token.slice(2)] = value;
       index += 1;
       continue;
     }
@@ -236,7 +237,7 @@ function renderResolved({ profileId, expanded, winningLayer, layers }, { relativ
   return `${lines.join('\n')}\n`;
 }
 
-export function materializeTopologyEnv({ root = process.cwd(), profile = '', check = false, oem = '' } = {}) {
+export function materializeTopologyEnv({ root = process.cwd(), profile = '', check = false, oem = '', oemDomain = '' } = {}) {
   const rootDir = path.resolve(root);
   const etcDir = path.join(rootDir, 'etc');
   const deploymentConfigPath = path.join(etcDir, 'sdkwork.deployment.config.json');
@@ -259,6 +260,7 @@ export function materializeTopologyEnv({ root = process.cwd(), profile = '', che
   const materialization = readMaterialization(rootDir);
   const catalog = loadOemCatalog(rootDir);
   const explicitOem = String(oem ?? '').trim() || String(process.env.SDKWORK_OEM ?? '').trim();
+  const explicitDomain = String(oemDomain ?? '').trim() || String(process.env.SDKWORK_OEM_DOMAIN ?? '').trim();
   const results = [];
   for (const profileId of profiles) {
     const [deploymentProfile, environment] = profileId.split('.');
@@ -299,13 +301,21 @@ export function materializeTopologyEnv({ root = process.cwd(), profile = '', che
     // file so the command verifies the artifact that exists instead of silently
     // switching the repository to its default customer.
     let selectedOemKey = explicitOem;
-    if (!selectedOemKey && check && catalog) {
+    let selectedOemDomain = explicitDomain;
+    if (!selectedOemKey && !selectedOemDomain && check && catalog) {
       const resolvedPath = path.join(topologyDir, `${profileId}.env`);
       if (existsSync(resolvedPath)) {
-        selectedOemKey = String(parseClientEnvDotenv(readFileSync(resolvedPath, 'utf8')).SDKWORK_OEM ?? '').trim();
+        const resolvedValues = parseClientEnvDotenv(readFileSync(resolvedPath, 'utf8'));
+        selectedOemKey = String(resolvedValues.SDKWORK_OEM ?? '').trim();
+        selectedOemDomain = String(resolvedValues.SDKWORK_OEM_DOMAIN ?? '').trim();
       }
     }
-    const selectedOem = resolveSelectedOem({ rootDir, oem: selectedOemKey });
+    const selectedOem = resolveSelectedOem({
+      rootDir,
+      oem: selectedOemKey,
+      domain: selectedOemDomain,
+      env: { ...process.env, SDKWORK_OEM: '', SDKWORK_OEM_DOMAIN: '' },
+    });
     if (selectedOem) {
       for (const layer of layers) {
         const offenders = layer.keys.filter((key) => OEM_OWNED_KEY_PATTERN.test(key));

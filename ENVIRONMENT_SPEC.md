@@ -1,6 +1,6 @@
 # Environment Variable And Runtime Configuration Standard
 
-- Version: 1.5
+- Version: 1.6
 - Scope: environment variables, runtime config files, public browser runtime config, secrets, database selection, standalone/cloud deployment profiles, desktop/server/container/H5/Flutter/mini-program/native Android/native iOS/native Harmony/tablet runtime targets, SDK base URLs, locale strategy, Access-Token and TokenManager credential config rules, RPC endpoints
 - Related: `CONFIG_SPEC.md`, `SOURCE_CONFIG_SPEC.md`, `RUNTIME_DIRECTORY_SPEC.md`, `DEPLOYMENT_SPEC.md`, `REGION_SPEC.md`, `DATABASE_SPEC.md`, `DATABASE_FRAMEWORK_SPEC.md`, `SECURITY_SPEC.md`, `SDK_SPEC.md`, `RPC_SPEC.md`, `RPC_FRAMEWORK_SPEC.md`, `DISCOVERY_SPEC.md`, `RUST_RPC_SPEC.md`, `APPLICATION_SPEC.md`, `APP_CLIENT_ARCHITECTURE_ALIGNMENT_SPEC.md`, `APP_PAD_ARCHITECTURE_SPEC.md`, `APP_H5_ARCHITECTURE_SPEC.md`, `FLUTTER_APP_MOBILE_ARCHITECTURE_SPEC.md`, `MINI_PROGRAM_APP_ARCHITECTURE_SPEC.md`, `ANDROID_APP_MOBILE_ARCHITECTURE_SPEC.md`, `IOS_APP_MOBILE_ARCHITECTURE_SPEC.md`, `HARMONY_APP_MOBILE_ARCHITECTURE_SPEC.md`, `I18N_SPEC.md`, `TEST_SPEC.md`
 
@@ -252,12 +252,15 @@ Rules:
   `standalone` or `cloud`; the second is only `development`, `test`, `staging`,
   `demo`, or `production`.
 - An OEM or white-label deployment `MUST` select an OEM deployment binding
-  (`etc/oem/<key>/oem.json`, `OEM_DEPLOYMENT_SPEC.md`) with `--oem` or
-  `SDKWORK_OEM`; it `MUST NOT` add an OEM segment to a profile id, a file name,
+  (`etc/oem/<key>/oem.json`, `OEM_DEPLOYMENT_SPEC.md`) with `--oem-domain` /
+  `SDKWORK_OEM_DOMAIN` (release) or `--oem` / `SDKWORK_OEM` (authoring); it
+  `MUST NOT` add an OEM segment to a profile id, a runtime carrier file name,
   or a persisted config key. The selected binding composes after the repository
-  topology layers and records `SDKWORK_OEM` plus its binding digest in the
-  resolved profile. A repository without `etc/oem/` keeps the single-binding
-  behavior unchanged.
+  topology layers and records `SDKWORK_OEM`, `SDKWORK_OEM_DOMAIN`, plus its
+  binding digest in the resolved profile. OEM-scoped build-input configuration
+  files are a separate generated layer, are named with the OEM domain, and
+  never become runtime carrier names (`OEM_SURFACE_CONFIG_SPEC.md`). A
+  repository without `etc/oem/` keeps the single-binding behavior unchanged.
 - An OEM cloud API origin `MUST` be the platform gateway role host
   `api[-dev|-test|-staging|-demo].<base-domain>` with the lifecycle suffix of its
   environment, and the base domain `MUST` be the OEM's registrable two-label
@@ -814,17 +817,18 @@ and a value that has no row here has no file:
 | shared build/runtime input | `.env` |
 | per-scope build/runtime input | `.env.<deployment-profile>.<environment>` |
 | per-scope topology source that materializes that file | `etc/topology/<deployment-profile>.<environment>.env` |
-| issued operator bootstrap credential (runtime and CLI use) | `~/.sdkwork/<application-code>/credentials/<profile-id>.json` |
+| issued operator bootstrap credential (runtime and CLI use) | OEM: `~/.sdkwork/oem/<oem-domain>/<application-code>/credentials/<profile-id>.json`; single-identity: `~/.sdkwork/<application-code>/credentials/<profile-id>.json` |
 | public application access token (per app and profile) | the owning application root's per-scope env file (see rules and `APP_ACCESS_TOKEN_SPEC.md`) |
-| operator IAM bootstrap identity | `~/.sdkwork/iam-bootstrap/<environment>.json` |
+| operator IAM bootstrap identity | `~/.sdkwork/iam-bootstrap/<oem-domain>/<environment>.json` when an OEM domain is selected; single-identity `~/.sdkwork/iam-bootstrap/<environment>.json` |
 | host database profile | `config/host/postgres.env(.example)` (§7.1) |
 | desktop packaging host settings | `apps/<surface>/packaging/<platform>.env(.example)` |
 | non-env local override | `etc/**/*.local.toml`, `config/**/*.local.json` |
 | `staging`/`production` secret | secret manager, mounted secret file, protected process env, OS secure storage, platform signing |
 
 ```text
-~/.sdkwork/<application-code>/credentials/<profile-id>.json   issued credential bundle
-~/.sdkwork/iam-bootstrap/<environment>.json                   operator bootstrap profile
+~/.sdkwork/<application-code>/credentials/<profile-id>.json   issued credential bundle (single-identity)
+~/.sdkwork/oem/<oem-domain>/<application-code>/credentials/<profile-id>.json  issued bundle (OEM-selected)
+~/.sdkwork/iam-bootstrap/<oem-domain>/<environment>.json      OEM-isolated operator bootstrap profile
 etc/**/*.local.toml, config/**/*.local.json                   non-env local overrides
 process env, mounted secret files, secret manager             CI, containers, hosts
 ```

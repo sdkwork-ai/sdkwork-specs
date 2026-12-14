@@ -47,13 +47,41 @@ Rules:
   key placeholders survive. `--environment <lifecycle>`
   (repeatable or comma-separated) limits materialization to that lifecycle's
   profiles, so one environment's deploy anchor never overwrites another's
-  committed profile files. `--oem <key>` (or `SDKWORK_OEM`) selects one
+  committed profile files. `--oem <key>` (or `SDKWORK_OEM`) and
+  `--oem-domain <domain>` (or `SDKWORK_OEM_DOMAIN`) select one
   `etc/oem/<key>/oem.json` binding; the selected binding's brand, API origin,
   tenant scope, and per-surface anchors drive the token and OEM identity keys.
   When the binding declares localized brand/vendor names it also projects the
   per-locale `*_BRAND_NAME_<TOKEN>` / `*_VENDOR_NAME_<TOKEN>` keys and
   `*_OEM_LOCALES`. A profile recorded for another binding fails closed
   (`OEM_DEPLOYMENT_SPEC.md`).
+- `oem-surface-config.mjs` generates or verifies the domain-named OEM
+  surface-configuration set under `etc/oem/<key>/config/<domain>/`
+  (`<domain>.<surfaceId>.<profileId>.<env|json>`) and its domain-named manifest.
+  `--oem-domain` is required; `--check` is side-effect free; `--all --check`
+  validates every release-enabled binding without rewriting. It never changes a
+  canonical runtime carrier name (`OEM_SURFACE_CONFIG_SPEC.md` §3).
+- `oem-build-context.mjs` is the single release preparation entrypoint:
+  `--root . --oem-domain <domain>` resolves the release-enabled binding,
+  materializes topology profiles, canonical client carriers, and the
+  domain-named surface-config set; `--check` verifies all three. A release lane
+  must not fall back to the catalog default (`OEM_SURFACE_CONFIG_SPEC.md` §2/§5).
+- `oem-access-token-refresh.mjs --root . --oem-domain <domain>` regenerates the signed runtime
+  access token by authenticating the domain-local operator (`~/.sdkwork/iam-bootstrap/<domain>/`)
+  against the selected binding's `iamBaseUrl` and calling
+  `POST /app/v3/api/iam/app_access_tokens`. It fails when the OEM domain or that operator profile
+  is missing, never prints the token, and writes a 0600 private record outside every checkout.
+  It does not modify the committed public-token matrix; public-token generation itself now
+  requires `--oem-domain`/`SDKWORK_OEM_DOMAIN` when the repository has an OEM catalog.
+- `release-access-token-hook.mjs --root <repo> [--app-root <app>] [--profile <profileId>]
+  [--oem-domain <domain>]` is the pre-package/pre-release interception hook for every application
+  architecture and OS: it requires the explicit OEM domain, proves the domain-named surface-config
+  set, checks every selected surface's token carrier through the standard token gate (anchors
+  enforced) and runs the client-env materializer check so stale URLs/profile/brand/token bytes fail
+  before artifacts are produced. It never writes files or prints token values. It is wired into
+  `publish-app.mjs`, `build-browser-client.mjs`, and `simulate-release-build.mjs`; the reusable
+  package workflow runs the equivalent release-token preflight with anchor enforcement and OEM
+  domain input (`PACKAGING_SPEC.md` §4.0).
 - `check-oem-binding-standard.mjs` validates the `etc/oem` catalog and every
   binding as a set (unique keys, anchors, lifecycle API origins, surface domains,
   database profile references, non-secret references), then proves the resolved
@@ -61,9 +89,10 @@ Rules:
   digest. It exits non-zero with the binding, profile, and offending key named.
   `--all` reports release readiness (release-enabled, materialized) for every
   binding; `--require-materialized` additionally fails each release-enabled
-  binding that has no materialized resolved profile, so a release pipeline can
-  prove multi-OEM completeness. A staged binding (`release.enabled=false`) is
-  reported as staged and never required.
+  binding that has no materialized resolved profile **or** complete domain-named
+  surface-config set, so a release pipeline can prove multi-OEM completeness
+  while every OEM keeps its own set side by side. A staged binding
+  (`release.enabled=false`) is reported as staged and never required.
 - `audit-oem-workspace.mjs` (host command `pnpm check:oem-workspace`) is the
   workspace regression audit for the OEM capability contract
   (`OEM_DEPLOYMENT_SPEC.md` §2.2, §9). It classifies every checkout as
@@ -84,11 +113,14 @@ Rules:
   unless `--force`, preserves the catalog default, and runs
   `check-oem-binding-standard.mjs --all` unless `--no-check` (`--print` writes
   nothing). `OEM_DEPLOYMENT_SPEC.md` §10.4.
-- `build-browser-client.mjs --oem <key>` builds one white-label browser artifact:
+- `build-browser-client.mjs --oem-domain <domain>` builds one white-label browser artifact:
   the selected binding supplies the cloud API origin, the materialized
   `public/runtime-env.json` records `SDKWORK_OEM`/`SDKWORK_OEM_BINDING_SHA256`/
   `SDKWORK_BRAND_NAME`, a runtime source recorded for another OEM fails, and a
-  staged binding cannot be built (`OEM_DEPLOYMENT_SPEC.md` §5, §8).
+  staged binding cannot be built. A domain-selected build first asserts the
+  domain-named surface-config file, manifest, binding digest, and byte equality
+  with the canonical runtime carrier (`OEM_DEPLOYMENT_SPEC.md` §5,
+  `OEM_SURFACE_CONFIG_SPEC.md`).
 - `register-module.mjs` (implementation in `app-registration/module-registration.mjs`)
   is the universal one-command module initializer. It discovers the module root
   manifest and every `apps/*` manifest, registers all of them, and is the same
@@ -319,6 +351,15 @@ Rules:
   `iam_web_request_context_resolver_from_env`) and blocks legacy resolver imports,
   deprecated factory calls, and application-local pass-through resolver wrappers per
   `IAM_SPEC.md` and `WEB_FRAMEWORK_SPEC.md`.
+- `sync-agent-oem-standard.mjs` propagates the progressive-loading OEM
+  deployment/release guide into every repository `AGENTS.md` as the
+  `SDKWORK-OEM-DEPLOYMENT-STANDARD` managed block. The block is a router (load
+  the listed OEM authority sections only when the task reaches them), covering
+  explicit OEM-domain release/token inputs, domain-isolated operator profiles
+  and bundles, the release access-token hook, and key-based
+  `ssh ubuntu@api.<brand.primaryDomain>` deployment. Use `--root` or `--workspace`
+  with `--apply`; verify with `--check` (and `--recursive` for nested component
+  entrypoints). Run it after any OEM authority change.
 - `sync-agent-destructive-operation-standard.mjs` propagates the normative
   deletion discipline of `DESTRUCTIVE_OPERATION_SPEC.md` into every repository
   `AGENTS.md` as the `SDKWORK-DESTRUCTIVE-OPERATION-STANDARD` managed block. It

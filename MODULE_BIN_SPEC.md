@@ -453,6 +453,22 @@ Rules:
   implicitly.
 - Remote targets run Ubuntu; all remote mutations go through
   `sdkwork_remote` (no ad-hoc ssh calls in wrappers).
+- An OEM-hosting module's deployment entrypoints (`docker-deploy.sh`,
+  `apps-deploy.sh`, and the bundle `deploy.sh`) `MUST` accept the explicit
+  `--oem-domain` and resolve the remote target from that binding: the canonical
+  production target is `ubuntu@api.<brand.primaryDomain>` (tier:
+  `ubuntu@api-<tier>.<brand.primaryDomain>`), accessed with key-based
+  non-interactive SSH. `--host` may only restate that same target; a sibling OEM,
+  apex, password prompt, disabled host-key check, or missing key/operator
+  `MUST` fail before any mutation (`SDKWORK_DEPLOY_SPEC.md` §16).
+- Those deployment entrypoints `MUST` require `--oem-domain`/`SDKWORK_OEM_DOMAIN`
+  when `etc/oem/oem.catalog.json` exists, before any SSH or mutation. The
+  missing-selection diagnostic `MUST` tell the operator to use the matching OEM
+  env configuration under `etc/oem/<key>/config/<domain>/` (and name the
+  materialization command), not the catalog default. Deployment `MUST` verify
+  the built artifact/runtime carrier records the same OEM key, domain, binding
+  digest, API origin, and application origin as the selected binding; it
+  `MUST NOT` rebind a canonical artifact's base URL or token at deploy time.
 - Only one webserver instance publishes edge ports; multi-instance port
   strides follow `DOCKER_SPEC.md` §3.2.
 - `install`/`upgrade`/`rollback`/`start`/`stop`/`restart` against `production`
@@ -499,6 +515,15 @@ Rules:
   deployment side effects.
 - A module `MUST` declare its supported app types in `bin/lib/module.sh`
   (`SDKWORK_APP_TYPES`); requesting an undeclared type fails with guidance.
+- An OEM-hosting module `MUST` accept `--oem-domain <domain>` on its online build,
+  package, image, and installer entrypoints and forward the explicit value to the
+  owning build lane. A release build/package `MUST` fail before output when the
+  value is missing; the catalog default and `SDKWORK_OEM` alone are not release
+  selections. The lane `MUST` resolve the release-enabled binding from the domain,
+  run the standard OEM build context, validate the domain-named surface-config
+  set against the binding, and record the OEM identity in the artifact metadata
+  (`OEM_SURFACE_CONFIG_SPEC.md`). The shell entrypoint passes the option to the
+  repo hook/command; it `MUST NOT` re-implement binding selection in Bash.
 
 ### 4.4 `bin/apps-package.sh` — Application Packaging
 
@@ -519,6 +544,10 @@ apps-package.sh <app-type> <environment>[:<profile>] [--out <dir>]
   missing inputs are warnings, not failures.
 - Content rules follow `PACKAGING_SPEC.md` (forbidden/required content);
   artifacts carry no secrets and no environment-baked config.
+- Packaging with OEM hosting enabled `MUST` require `--oem-domain` (or the
+  explicit release environment variable); the collected artifact `MUST` carry the
+  selected domain or brand-derived artifact prefix, and the packaging lane must
+  not silently collect the default OEM's artifact for another customer.
 - Container packaging routes through 4.1 (`docker-image.sh save`).
 - A repository packager that only covers a subset of the lifecycle
   environments (for example a `test|production`-only `.deb` installer)

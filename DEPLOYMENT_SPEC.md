@@ -1,6 +1,6 @@
 # Deployment And Runtime Standard
 
-- Version: 1.2
+- Version: 1.3
 - Scope: standalone/cloud application deployment profiles, Java Spring, Rust backend, HTTP/RPC runtime bootstrap, frontend bootstrap, environment config
 - Related: `APPLICATION_SPEC.md`, `APP_MANIFEST_SPEC.md`, `APP_PAD_ARCHITECTURE_SPEC.md`, `APPLICATION_FACTORY_DEPLOYMENT_SPEC.md`, `CONFIG_SPEC.md`, `RUNTIME_DIRECTORY_SPEC.md`, `ENVIRONMENT_SPEC.md`, `REGION_SPEC.md`, `GITHUB_WORKFLOW_SPEC.md`, `RELEASE_SPEC.md`, `API_SPEC.md`, `RPC_SPEC.md`, `RPC_FRAMEWORK_SPEC.md`, `DISCOVERY_SPEC.md`, `RPC_RESILIENCE_SPEC.md`, `RUST_RPC_SPEC.md`, `APP_RUNTIME_TOPOLOGY_SPEC.md`, `SDK_SPEC.md`, `IAM_SPEC.md`, `IAM_LOGIN_INTEGRATION_SPEC.md`, `SDKWORK_WEBSERVER_SPEC.md`
 
@@ -750,6 +750,35 @@ Rules:
   5. for the bundle chain, run one real `deploy.sh --environment <env>`
      install (not only `--dry-run`), verify instance 1 health, then
      `--down` (optionally `--purge`) and restore the prior deployment.
+
+## 6.2 OEM Deployment Boundary
+
+An OEM/white-label deployment is an instance of one selected
+`OEM_DEPLOYMENT_SPEC.md` binding, never a new deployment profile. The deployment
+lane `MUST` receive the explicit OEM domain (`--oem-domain` / `SDKWORK_OEM_DOMAIN`)
+and derive its API/Deploy/IAM origins, tenant, anchors and remote target from that
+binding. A staged binding, an artifact for another OEM, or a missing domain fails
+before any remote mutation.
+
+- The canonical production remote target for an OEM domain is the API role host
+  `ssh ubuntu@api.<brand.primaryDomain>`; tier targets follow
+  `api-<tier>.<brand.primaryDomain>`. The `ubuntu` login is key-based/passwordless
+  for that domain and `MUST` be used non-interactively. Password fallback, host-key
+  disabling, and cross-OEM/apex targets are forbidden. Missing key/operator/host
+  fails with the domain and expected target named.
+- Local operator profiles and issued credential bundles remain domain-isolated
+  (`~/.sdkwork/iam-bootstrap/<domain>/`, `~/.sdkwork/oem/<domain>/...`); a shared
+  flat profile or another domain's credential is never valid. The server's default
+  invite-free login (`login_required=false`) is not a deployment credential.
+- Packaging/release must already have passed the access-token env hook and artifact
+  OEM identity checks; deployment `MUST NOT` rewrite a token/env carrier or accept a
+  pending placeholder. See `SDKWORK_DEPLOY_SPEC.md` §16 for the complete remote
+  access and evidence contract.
+- Deployment `MUST` use the domain-selected OEM env configuration
+  (`etc/oem/<key>/config/<domain>/`) and verify that the built artifact carries
+  matching OEM key, binding digest, API origin, and application origin. A
+  canonical default-brand env file, or a post-build base-URL rebind, is not an
+  OEM deployment input and `MUST` fail before remote mutation.
 
 ## 7. Acceptance Checklist
 

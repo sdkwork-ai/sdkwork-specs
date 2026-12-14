@@ -1,6 +1,6 @@
 # SDKWork IAM Application Bootstrap Standard
 
-- Version: 1.2
+- Version: 1.4
 - Scope: deploy applications, installations, bootstrap orchestration, access credential issuance, manifest mapping, reusable framework package, and application onboarding enforcement
 - Related: `IAM_SPEC.md`, `APPLICATION_IDENTITY_SPEC.md`, `APPLICATION_FACTORY_DEPLOYMENT_SPEC.md`, `APP_MANIFEST_SPEC.md`, `APP_SDK_INTEGRATION_SPEC.md`, `MODULE_SPEC.md`, `API_SPEC.md`, `CONFIG_SPEC.md`, `ENVIRONMENT_SPEC.md`, `PNPM_SCRIPT_SPEC.md`, `TEST_SPEC.md`, `DATABASE_FRAMEWORK_SPEC.md`
 
@@ -226,16 +226,25 @@ Bootstrap operator credentials are operational secrets. They `MUST NOT` live in 
 
 | Location | Purpose |
 | --- | --- |
-| `~/.sdkwork/iam-bootstrap/<lifecycle>.json` | Canonical per-environment operator auth profile (`username`, `email`, `password`, optional `authToken`) |
+| `~/.sdkwork/iam-bootstrap/<oem-domain>/<lifecycle>.json` | Canonical OEM-domain-grouped operator auth profile when `SDKWORK_OEM_DOMAIN` is selected (`username`, `email`, `password`, optional `authToken`) |
+| `~/.sdkwork/iam-bootstrap/<lifecycle>.json` | Single-identity/legacy flat profile only; MUST NOT be read when an OEM domain is selected |
 | `~/.sdkwork/users/<stem>.json` | Legacy fallback only; `super-admin` stem is retired as the primary path |
 | `SDKWORK_IAM_BOOTSTRAP_OPERATOR_USERNAME` / `SDKWORK_IAM_BOOTSTRAP_OPERATOR_PASSWORD` | Process env override for CI or one-shot commands |
-| `SDKWORK_IAM_BOOTSTRAP_OPERATOR_PROFILE` | Selects a profile file stem under `iam-bootstrap/` |
+| `SDKWORK_IAM_BOOTSTRAP_OPERATOR_PROFILE` | Selects a profile file stem under `iam-bootstrap/` (or `iam-bootstrap/<domain>/` when the OEM domain is selected) |
 
 Rules:
 
 - The canonical loader is `@sdkwork/iam-application-bootstrap` `loadBootstrapAuthProfileFromHome(...)`. Application and workspace scripts `MUST NOT` fork profile resolution or hard-code `~/.sdkwork/users/super-admin.json` as the primary source.
 - Rust embedded IAM startup `MUST` read the same `iam-bootstrap` directory through `sdkwork-iam-web-adapter` bootstrap auth helpers.
+- Local operator profiles `MUST` be partitioned by OEM domain: when `SDKWORK_OEM_DOMAIN` is set, both the TypeScript and Rust loaders read only `iam-bootstrap/<normalized-domain>/<lifecycle|profile>.json`. They `MUST NOT` fall back to the flat `iam-bootstrap/<stem>.json` or legacy users directory, and `MUST NOT` read another domain's directory. A missing profile in the selected domain is an operator error (the token/registration lane MUST fail closed), never an invitation to use a fixture or a sibling domain's operator.
+- The domain is normalized exactly as the OEM resolver does (lowercase; DNS-label characters only; no path separators, empty labels, `..`, leading/trailing dot, scheme, port, or wildcard). An invalid `SDKWORK_OEM_DOMAIN` is an error, not a path fragment.
+- Per-domain operator profiles remain secrets outside every checkout; they are not part of the domain-named surface-config set and must not be copied into an artifact.
 - Development identity defaults: username `admin`, email `admin@sdkwork.com`. Passwords `MUST` stay in the ignored home profile file.
+- The server login policy defaults to invite-free login: the IAM invite policy stores
+  `login_required=false` (and the Rust `InvitePolicy::default()` keeps it false), so an ordinary
+  account does not need an invite code to log in by default. This login-free default `MUST NOT`
+  be treated as an operator-credential fallback: OEM token refresh/registration still requires
+  the domain-local operator profile and `MUST` fail when it is absent.
 - Batch bootstrap and token ensure `MUST` map workspace profile aliases (`dev`, `test`, `staging`, `prod`) to lifecycle names (`development`, `test`, `staging`, `production`) before selecting profile files.
 
 ### 5.3 Lifecycle Access Token Ensure
@@ -267,7 +276,7 @@ do not apply to it.
 
 | Concern | Rule |
 | --- | --- |
-| Canonical path | The user-private store, never the repository: `~/.sdkwork/<application-code>/credentials/<profile-id>.json`, for example `~/.sdkwork/birdcoder/credentials/standalone.development.json` or `~/.sdkwork/birdcoder/credentials/cloud.test.json` |
+| Canonical path | The user-private store, never the repository. Single-identity: `~/.sdkwork/<application-code>/credentials/<profile-id>.json`; when `SDKWORK_OEM_DOMAIN` is selected: `~/.sdkwork/oem/<oem-domain>/<application-code>/credentials/<profile-id>.json` (for example `~/.sdkwork/oem/sdkwork.com/birdcoder/credentials/cloud.test.json`). The OEM-domain path is the only path read or written while that domain is selected; the flat path and a sibling domain's bundle MUST NOT be used. |
 | Composed env names | Forbidden. `.env.<deployment-profile>.<lifecycle>.bootstrap.local`, `.env.standalone.<lifecycle>.bootstrap.local`, `.env.<lifecycle>.bootstrap.local`, and every other composed `.env.*` spelling `MUST NOT` be written, and a reader that finds one `MUST` reject it naming the bundle (`ENVIRONMENT_SPEC.md` §5.1.7). |
 | Legacy read-only spelling | `.sdkwork.local.env` is an unscoped registration output. It `MUST` be read last and `MUST NOT` be used as the reusable cache when a bundle exists. |
 | Content | A JSON object with `accessToken` and the non-secret metadata keys `environment`, `deploymentProfile`, `backend`, `appId`, `issuedAt`, `expiresAt`, `source` |
@@ -447,6 +456,60 @@ Rules:
 - Recovery authorization is deployment access (configuration file plus database reachability); it
   `MUST NOT` invent a second credential store or a backdoor token.
 
+### 6.2 Deployment Account Administration (Extensible)
+
+The repository script above is for an application's own development/release console. A
+deployment that owns a composed IAM database (for example the all-in-one
+`sdkwork-api-cloud-gateway`) additionally `MUST` expose account administration commands in its
+deployment binary, so an operator can create the canonical accounts and rotate one password
+without running the whole database seed pipeline or editing SQL by hand:
+
+```text
+<deployment-binary> --account-create <kind>
+<deployment-binary> --account-set-password <kind>
+<deployment-binary> --account-status <kind>
+```
+
+The canonical initial kinds are `admin` (platform super administrator), `manager` (organization
+manager) and `operator` (operations administrator). They `MUST` resolve from one account
+descriptor registry owned by `sdkwork-iam-bootstrap` (or the equivalent IAM bootstrap library):
+kind, canonical username/email/display name, tenant/organization membership kinds, and the role
+binding profile are declared together. Adding a future subject `MUST` be a descriptor and
+role-binding-profile addition in that registry; a deployment host or tool `MUST NOT` duplicate
+account SQL or hard-code a second list of usernames.
+
+Rules:
+
+- The new password `MUST` come only from the deployment environment variable
+  `SDKWORK_DEPLOY_ACCOUNT_PASSWORD` (read by the command; never an `--password`/argv option).
+  It `MUST NOT` be echoed, logged, written to shell history, or included in command evidence.
+  A password shorter than 8 characters is rejected.
+- `--account-create <kind>` provisions a missing canonical user with its tenant membership,
+  organization membership and descriptor role bindings, and writes an Argon2id password
+  credential. It `MUST` be idempotent: an already-existing account with a password is reported
+  as existing and its password `MUST NOT` be silently replaced.
+- `--account-set-password <kind>` changes only the existing account's password credential. It
+  `MUST NOT` create users, tenants, organizations, memberships, roles or grants. An unknown
+  account fails closed and points to `--account-create`.
+- Both create and reset `MUST` set the credential active with `failed_attempts = 0` and
+  `locked_until = NULL`, and `MUST` read the stored credential back and verify it against the
+  requested password with IAM's Argon2id parameters before reporting success. The same
+  lockout-clearing rule applies to bootstrap password rotation in the seeds.
+- The names `admin`, `operator`, `manager`, their usernames, ids and roles are the canonical
+  IAM subjects, not a new privilege model. `admin` keeps its super-admin grant; `operator`
+  keeps its platform system-admin role without `platform_super_admin`.
+- `--account-status <kind>` is redacted evidence (kind, username, existence, whether a password
+  credential exists). It never prints a hash, token or password.
+- These commands require an already migrated/initialized IAM schema and a reachable PostgreSQL
+  connection from the deployment configuration. They `MUST` fail closed when the connection,
+  schema, or requested account is missing; they never fall back to SQLite, a local DB, another
+  tenant or another OEM domain.
+- Running the command inside the deployed container (for example through
+  `ssh ubuntu@api.<brand.primaryDomain>` and the deployment's normal container entry) is
+  permitted; the deployment config selects the authoritative IAM database. The operator
+  credential created by this command is then written to the domain-isolated local operator
+  profile path from §5.2, never to a shared flat file or source control.
+
 ## 7. Verification
 
 Every repository that owns application bootstrap behavior `MUST` run:
@@ -491,7 +554,7 @@ Each embedded IAM repository `MUST` provide `scripts/dev/*-iam-application-boots
 - [ ] For embedded standalone/installer runtimes, delegate to `sdkwork-iam-embedded-application-bootstrap` instead of local SQL/bootstrap copies.
 - [ ] Document `admin:bootstrap:app`, `env:token:ensure`, or approved `sdkwork-app` lifecycle wiring in the app runbook.
 - [ ] Keep one environment-scoped bootstrap artifact per repository and verify that a second start reuses it without provisioning or regenerating.
-- [ ] Store bootstrap operator credentials under `~/.sdkwork/iam-bootstrap/<lifecycle>.json` or approved secret store; do not commit passwords.
+- [ ] Store bootstrap operator credentials under `~/.sdkwork/iam-bootstrap/<oem-domain>/<lifecycle>.json` (single-identity: `<lifecycle>.json`) or approved secret store; do not commit passwords, and when an OEM domain is selected do not accept a flat or sibling-domain file.
 - [ ] Run `check-iam-application-bootstrap-standard.mjs` before merge.
 - [ ] For embedded IAM runtimes, run `audit-iam-embedded-bootstrap-workspace.mjs` and the repository `*-iam-application-bootstrap-standard.test.mjs` governance test before merge.
 - [ ] Run `@sdkwork/iam-application-bootstrap` contract tests when the framework package is present in the workspace.

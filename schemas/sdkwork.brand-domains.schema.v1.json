@@ -24,6 +24,15 @@
         "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$"
       }
     },
+    "customerManaged": {
+      "type": "array",
+      "uniqueItems": true,
+      "description": "OEM customer registrable base domains served by this repository. They are deployment data: MUST NOT be added to the framework registry and MUST NOT appear in bases. Authority: OEM_DEPLOYMENT_SPEC.md section 2.5.",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$"
+      }
+    },
     "environments": {
       "type": "object",
       "description": "Optional per-lifecycle primary override, for a tier that is served from another brand's base while the family stays one set.",

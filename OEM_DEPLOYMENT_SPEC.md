@@ -1,11 +1,12 @@
 # OEM Deployment Binding Standard
 
-- Version: 1.2
+- Version: 1.5
 - Scope: OEM and white-label deployment bindings for one source tree — binding declaration,
   selection, environment composition, per-OEM deploy applications and public application access
   tokens, per-OEM registration/token servers and databases, domain formulas, staged onboarding,
   release isolation, gates, and the new customer runbook
-- Related: `ENVIRONMENT_SPEC.md` §5.1, `SOURCE_CONFIG_SPEC.md` §5, `APP_ACCESS_TOKEN_SPEC.md` §2-§6
+- Related: `ENVIRONMENT_SPEC.md` §5.1, `SOURCE_CONFIG_SPEC.md` §5, `APP_ACCESS_TOKEN_SPEC.md` §2-§6,
+  `OEM_SURFACE_CONFIG_SPEC.md`,
   and §8.9, `APPLICATION_FACTORY_DEPLOYMENT_SPEC.md` §14.3, `APPLICATION_IDENTITY_SPEC.md` §4.1,
   `APP_RUNTIME_TOPOLOGY_SPEC.md`, `OEM_BRANDING_SPEC.md`, `BROWSER_RUNTIME_ENV_SPEC.md`,
   `SECURITY_SPEC.md`, `DEPLOYMENT_SPEC.md`
@@ -24,7 +25,7 @@ release-brand half (installed identity, update feed, artifact prefix, installer 
 | Where is an OEM declared? | `etc/oem/<key>/oem.json`, listed in `etc/oem/oem.catalog.json` |
 | How many OEMs ship in one build? | One. The selected binding is recorded in the resolved profile and the release artifact |
 | What differs per OEM? | Brand copy, public domains, API/Deploy/IAM origins, tenant/organization, cluster/database profile, per-surface deploy-application anchors, and the public token |
-| What is shared? | The source tree, profile ids, file names, surface ids, runtime targets, and the token claim shape |
+| What is shared? | The source tree, profile ids, runtime carrier file names, surface ids, runtime targets, and the token claim shape |
 | How is the selected OEM proved? | The resolved profile carries `SDKWORK_OEM` and the binding digest; the materializers and gates refuse a foreign binding |
 | What is the OEM host formula? | Role label + `{envSuffix}` over the registrable base domain: `api[-dev|-test|-staging|-demo].<base>`, `admin{envSuffix}.<base>`, `h5{envSuffix}.<base>`, `mp{envSuffix}.<base>`, `app{envSuffix}.<base>` |
 | Can a binding exist before registration? | Yes, as a staged binding (`release: { "enabled": false }`); it may omit anchors and domains, and it can never be release-selected |
@@ -41,8 +42,12 @@ release-brand half (installed identity, update feed, artifact prefix, installer 
   (`app.key`, app type, runtime family, surface roots). The OEM binding `MUST NOT` change the
   application family, a profile id, a surface id, a runtime target, or the token claim vocabulary.
 - A **profile id** is always `<deployment-profile>.<environment>` with exactly two segments
-  (`ENVIRONMENT_SPEC.md` §5.1). An OEM `MUST NOT` add a third segment, a file-name suffix, or a
+  (`ENVIRONMENT_SPEC.md` §5.1). An OEM `MUST NOT` add a third segment, a runtime-carrier
+  file-name suffix, or a
   second profile vocabulary. Multi-OEM support is a binding selection, not a profile dimension.
+  OEM-scoped configuration files are a separate build-input layer and are required to be named
+  with the OEM domain by `OEM_SURFACE_CONFIG_SPEC.md`; they never change a profile id or a
+  runtime carrier name.
 - A public application access token `MUST` identify one OEM by its `app_id`/`aud`: each OEM has its
   own deploy application anchors, so the existing claims already isolate the OEM. A token `MUST NOT`
   add an `oem` claim or otherwise change the token format; a token whose `app_id` is another OEM's
@@ -467,7 +472,10 @@ Rules:
   It may use `{envSuffix}` so one formula yields the canonical `admin`/`admin-dev` pair.
   Installation and entry domains are tenant-unique: two OEMs, or two surfaces of one OEM, `MUST NOT`
   resolve to one domain in the same lifecycle. The loader expands every surface domain for every
-  lifecycle and refuses a duplicate.
+  lifecycle and refuses a duplicate. The one exception is two surfaces that both declare
+  `coHosted: true` in `etc/client-env.materialization.json` (an adaptive PC/H5 ingress): they keep
+  distinct anchors, tokens, and config files but may share the expanded entry host
+  (`OEM_SURFACE_CONFIG_SPEC.md` §4).
 - `tokens.permissionScope` and `tokens.ownershipScope` are declarations checked against
   `etc/client-env.materialization.json` and the manifest; they are not a second permission authority.
 - `release.enabled` distinguishes a shippable binding from a staged draft. `true` (or an absent
@@ -483,14 +491,20 @@ Rules:
 
 Selection precedence, highest first:
 
-1. the explicit `--oem <key>` command option;
-2. the process environment `SDKWORK_OEM`;
-3. the catalog `default`.
+1. the explicit `--oem-domain <domain>` command option (release selection);
+2. the process environment `SDKWORK_OEM_DOMAIN`;
+3. the explicit `--oem <key>` command option;
+4. the process environment `SDKWORK_OEM`;
+5. the catalog `default` (authoring and non-release only).
 
 Rules:
 
 - An unknown, empty, malformed, or disabled-for-release key fails. The command `MUST NOT` fall back
   to the default when a caller named an OEM.
+- A release build, release preflight, package, or publish `MUST` use levels 1-2 only and MUST fail
+  when neither is supplied; the catalog default and bare `--oem <key>` are not release selections.
+  A domain and key supplied together `MUST` resolve to the same binding. The domain must equal the
+  binding's normalized `brand.primaryDomain`; see `OEM_SURFACE_CONFIG_SPEC.md` §2.
 - A staged binding (`release.enabled=false`) is resolvable for authoring and validation, but every
   build and release gate `MUST` refuse it with the binding key and the reason. Staging is a
   pre-registration state, not a quieter release.
@@ -523,6 +537,7 @@ For `profileId = <deployment-profile>.<environment>` the binding contributes:
 | Key | Value |
 | --- | --- |
 | `SDKWORK_OEM` | the binding key |
+| `SDKWORK_OEM_DOMAIN` | the normalized `brand.primaryDomain` (the explicit release-selection token) |
 | `SDKWORK_OEM_BRAND_NAME` | `brand.displayName` |
 | `SDKWORK_OEM_VENDOR_NAME` | `brand.vendorName` |
 | `SDKWORK_OEM_BRAND_NAME_<LOCALE>` | each `brand.displayNames` entry, locale upper-cased with `-`→`_` (`zh-CN`→`ZH_CN`) |
@@ -534,6 +549,7 @@ For `profileId = <deployment-profile>.<environment>` the binding contributes:
 | `SDKWORK_OEM_TOKEN_ISSUER` | `cluster.tokenIssuer.service` |
 | `SDKWORK_OEM_TOKEN_PATH` | `cluster.tokenIssuer.appAccessTokenPath` |
 | `SDKWORK_OEM_API_BASE_URL` | `environments.<environment>.apiBaseUrl` |
+| `SDKWORK_OEM_APPLICATION_BASE_URL` | selected OEM application entry origin (`applicationBaseUrl`, or `https://<publicHosts[0]>` when omitted; cloud profiles) |
 | `SDKWORK_OEM_DEPLOY_BASE_URL` | `environments.<environment>.deployBaseUrl` |
 | `SDKWORK_OEM_IAM_BASE_URL` | `environments.<environment>.iamBaseUrl` |
 | `SDKWORK_OEM_TENANT_ID` | `environments.<environment>.tenantId` |
@@ -552,10 +568,28 @@ Rules:
 - The binding layer wins over repository overrides for the keys it owns. A repository override
   `MUST NOT` carry an OEM-owned anchor, API origin, brand, or cluster value; the gate names the key
   and the binding that owns it.
+- Each environment MAY declare `applicationBaseUrl`, the OEM's primary browser/application entry
+  origin. It is an absolute origin on the binding's base domain; it `MUST` use HTTPS outside
+  `development` (`development` may use HTTP and a local port). When omitted, the materializer
+  treats `https://<publicHosts[0]>` as the primary entry origin. A binding with no
+  `applicationBaseUrl` and no `publicHosts` cannot project application-facing URLs and fails a
+  cloud release build instead of inheriting another brand's host.
 - The materializer also sets the application's declared API gateway keys
   (`specs/topology.spec.json` `envKeys.apiGatewayBaseUrl`, `envKeys.clientApiGatewayBaseUrl`) to the
   binding's `apiBaseUrl` for `cloud` profiles. `standalone` profiles keep the canonical same-origin
   `/` (`ENVIRONMENT_SPEC.md` §5.1); the binding does not declare a standalone API host.
+- For `cloud` profiles the materializer projects `applicationBaseUrl` into every declared
+  application-plane topology HTTP URL key (`httpUrlEnv` and `clientHttpEnv` where
+  `connectivityPlane=application`) and into the application HTTP URL bindings of every declared
+  surface. The generated OEM env file therefore carries both origins: `apiBaseUrl` for
+  API/SDK/platform-gateway keys and `applicationBaseUrl` for the browser/application entry. It
+  `MUST NOT` leave a repository override from another brand (for example the default brand's
+  `router.*` host) in a release profile.
+- When an OEM selection is missing, the failing command `MUST` name both the required selection
+  (`--oem-domain <domain>` or `SDKWORK_OEM_DOMAIN`) and the generated OEM env configuration that
+  must be used: `etc/oem/<key>/config/<domain>/<domain>.<surfaceId>.<profileId>.<env|json>`.
+  The diagnostic `MUST NOT` suggest editing a shared topology override or the canonical runtime
+  carrier as a substitute for selecting the binding.
 - The resolved file records `SDKWORK_OEM` and `SDKWORK_OEM_BINDING_SHA256` (lowercase hex SHA-256 of
   the canonical binding JSON). The digest is provenance, not a credential.
 - The client materializer emits the runtime OEM identity as `VITE_SDKWORK_OEM` /
@@ -581,9 +615,40 @@ Rules:
 - `--check` resolves the OEM from `--oem`/`SDKWORK_OEM`, or, when neither is supplied, from the
   resolved file's `SDKWORK_OEM`. It fails when the file is stale, missing, or was produced for
   another binding. It never rewrites during a check.
-- An OEM selection `MUST NOT` change a profile id, a file name, a surface id, or a runtime target.
-  Two OEMs therefore share the canonical carrier paths; only one selected binding is materialized at
-  a time.
+- An OEM selection `MUST NOT` change a profile id, a runtime carrier file name, a surface id, or a
+  runtime target. Two OEMs therefore share the canonical carrier paths; only one selected binding
+  is materialized into those carriers at a time. The domain-named OEM surface-config set is the
+  addressable per-OEM input that lets release lanes prove which binding produced the carrier
+  (`OEM_SURFACE_CONFIG_SPEC.md`).
+
+### 5.1 OEM Surface-Configuration Set
+
+`OEM_SURFACE_CONFIG_SPEC.md` owns the per-architecture build input. The binding is rendered into
+generated files under `etc/oem/<key>/config/<domain>/`, with file names
+`<domain>.<surfaceId>.<profileId>.<ext>` and a domain-named manifest. These files are the only
+OEM-scoped files allowed to carry the domain in their name; the runtime carriers listed in the
+table above keep their canonical OEM-free names.
+
+- A release build, preflight, or package operation MUST select its binding by an explicit
+  `--oem-domain` or `SDKWORK_OEM_DOMAIN`; the selection precedence in §4 applies only to
+  authoring, validation, and non-release builds. A release build MUST NOT resolve to the catalog
+  default.
+- The domain MUST equal exactly one binding's `brand.primaryDomain`. With `--oem <key>` also
+  supplied, the two MUST agree. Unknown, staged, or multiple-matching bindings fail.
+- `materialize-topology-env.mjs`, `materialize-client-env.mjs`, `oem-surface-config.mjs`, and
+  `oem-build-context.mjs` accept `--oem-domain`. `oem-build-context.mjs --root . --oem-domain
+  <domain>` is the standard preparation entrypoint; `--check` is its verification form.
+- Before compiling, a domain-selected browser build MUST assert the manifest, domain-named file,
+  binding digest, and byte equality with the canonical runtime carrier. A build MUST NOT merge,
+  glob-search, or post-rewrite a sibling OEM's file.
+- The release artifact MUST record the OEM domain, key, binding digest, surface, runtime target,
+  profile id, config file, and config SHA-256, and the post-package gate MUST read it back from
+  the artifact (`OEM_SURFACE_CONFIG_SPEC.md` §5).
+- A deployment lane `MUST` take the OEM env configuration from the same domain selection as the
+  artifact (the generated `etc/oem/<key>/config/<domain>/...` file that produced the canonical
+  carrier). It `MUST NOT` take a canonical default-brand env file and rewrite its base URL, token,
+  or OEM identity after the build; that produces a valid-looking artifact carrying another OEM's
+  public application token and fails IAM with `40103 invalid or expired IAM access token`.
 
 ## 6. Tokens
 
@@ -625,9 +690,17 @@ Rules:
   (and `repository` for the repository-level anchor). It `MUST NOT` write into another binding, a
   shared override, or a resolved profile directly; the topology materializer owns the resolved file.
 - Each OEM has its own operator/bootstrap credential. The operator `MUST` select a per-OEM private
-  profile (`~/.sdkwork/iam-bootstrap/<key>.json` or `SDKWORK_IAM_BOOTSTRAP_OPERATOR_PROFILE=<key>`)
-  or pass that OEM's credential explicitly. A credential `MUST NOT` be reused across OEMs unless the
-  OEMs share one cluster and the binding documents it.
+  profile partitioned by the OEM domain (`~/.sdkwork/iam-bootstrap/<domain>/<lifecycle|profile>.json`),
+  selected by `SDKWORK_OEM_DOMAIN`; `SDKWORK_IAM_BOOTSTRAP_OPERATOR_PROFILE` only chooses the file stem
+  inside that domain directory. The loaders `MUST` refuse the flat/legacy profile and sibling-domain
+  directories while an OEM domain is selected, and a missing operator profile `MUST` fail the
+  token/registration lane rather than generate a fixture or use a shared credential. A credential
+  `MUST NOT` be reused across OEM domains unless the OEMs share one cluster and the binding documents
+  it. The rule is implemented by both `@sdkwork/iam-application-bootstrap` and the Rust embedded IAM
+  auth helper (`IAM_APPLICATION_BOOTSTRAP_SPEC.md` §5.2). An operator-issued reusable credential
+  bundle is isolated the same way: with an OEM domain selected it lives only under
+  `~/.sdkwork/oem/<domain>/<application-code>/credentials/<profile-id>.json`, never the flat
+  `~/.sdkwork/<application-code>/credentials/` path.
 - `--auth user` `MUST NOT` write a shared OEM binding: a USER installation's anchor is the user's,
   not the customer deployment's. OEM registration therefore requires `--auth operator`; a user
   publication that needs a personal credential uses `--token-out`/`--materialize-user` against the
@@ -650,8 +723,21 @@ Rules:
   deterministic). The OEM's IAM server (`environments.<environment>.iamBaseUrl`) is the authority
   that resolves the token, checks the installation, and issues the runtime signed credential
   (`appAccessTokens.create`). That server and its database are the OEM's, not the repository's.
+- Regenerating the signed runtime access token `MUST` call the selected binding's own
+  `iamBaseUrl` at `POST /app/v3/api/iam/app_access_tokens` (`cluster.tokenIssuer.appAccessTokenPath`);
+  `tools/oem-access-token-refresh.mjs --oem-domain <domain>` is the standard tool. It `MUST` load
+  the operator credential from `~/.sdkwork/iam-bootstrap/<domain>/<lifecycle>.json`, fail closed
+  when that local operator is missing, and never use a flat/sibling-domain profile or a fixture.
+  The resulting private token is written outside every checkout under a domain-isolated directory;
+  it is not the committed public token and must not overwrite that matrix.
 - Registration talks to the OEM's Deploy and IAM servers; it never opens a database connection. A
   failed or missing database is a deployment-cluster failure, not a client-materialization failure.
+- Each OEM domain owns a remote deployment host reached by key-based passwordless SSH as
+  `ubuntu@api.<brand.primaryDomain>` (production; tier targets use
+  `api-<tier>.<brand.primaryDomain>`). Deploy lanes `MUST` derive this target from the selected
+  binding, run non-interactively, and fail when the domain-local key/operator is missing; password
+  auth, disabled host-key checks, apex/sibling hosts, and silent local fallback are forbidden. See
+  `SDKWORK_DEPLOY_SPEC.md` §16 for the complete remote-access contract.
 - Two OEMs `MUST NOT` share `cluster.id` or `databaseProfileRef` unless both declare
   `cluster.shared: true` and `etc/oem/README.md` documents the shared cluster and its isolation
   boundary. The gate checks the reference set; the shared-cluster decision is a human review.
@@ -664,8 +750,11 @@ Rules:
   (`ENVIRONMENT_SPEC.md` §5.1). The release pipeline `MUST` archive or package that tree per OEM
   before materializing the next binding; two OEMs `MUST NOT` be expected to coexist in one output
   directory.
-- The release artifact metadata `MUST` record the OEM key and binding digest. An artifact that does
-  not name its OEM is not releasable, because two OEMs can otherwise produce identical file names.
+- The release artifact metadata `MUST` record the OEM key, domain, binding digest, surface,
+  runtime target, profile id, surface-config file, and surface-config SHA-256. An artifact that
+  does not name its OEM is not releasable, because two OEMs can otherwise produce identical file
+  names. The package lane must reopen the artifact and verify this record
+  (`OEM_SURFACE_CONFIG_SPEC.md` §5).
 - Brand assets and installed identity follow `OEM_BRANDING_SPEC.md`; the OEM binding carries only
   the display brand and deployment origins, never images or installed identity.
 - Documentation for an OEM `MUST` name that OEM's domains, assets, and operator runbook. It `MUST
@@ -688,21 +777,26 @@ Rules:
     `databaseProfileRef` without `cluster.shared: true`;
   - a staged binding that carries a synthesized surface anchor, or an enabled binding that omits a
     required surface or repository anchor;
-  - a token whose `app_id` is not the selected OEM's anchor, or a resolved profile whose
-    `SDKWORK_OEM`/digest does not match the selected binding.
+- a token whose `app_id` is not the selected OEM's anchor, or a resolved profile whose
+  `SDKWORK_OEM`/digest does not match the selected binding.
+- a domain-named surface-config set that is missing, stale, misnamed, has another binding digest,
+  or whose content differs from the canonical runtime carrier (`OEM_SURFACE_CONFIG_SPEC.md` §3).
 - When `etc/brand-domains.json` is declared (§2.1), the OEM gate additionally fails a default
   binding whose `brand.primaryDomain` is not the family primary, a binding whose `brand.primaryDomain`
   or lifecycle `apiBaseUrl` base is outside the family, and a malformed registry. A repository
   without the file keeps the previous checks unchanged.
 - `--all` reports release readiness for every binding instead of only the selected one. Each row
   states whether the binding is release-enabled and whether a resolved profile has been materialized
-  for it. `--require-materialized` additionally fails every release-enabled binding that has no
-  materialized resolved profile, so a release pipeline cannot claim completeness while a shippable
-  OEM was never built.
+  or a complete domain-named surface-config set exists for it. `--require-materialized`
+  additionally fails every release-enabled binding that has neither a materialized resolved
+  profile nor a complete domain-named surface-config set, so a release pipeline cannot claim
+  completeness while a shippable OEM was never built. Because resolved topology profiles are
+  one-binding-at-a-time, the domain-named set is the multi-OEM-ready form of that proof.
 - `tools/check-app-access-token-env.mjs` and `tools/check-release-access-token-env.mjs` accept
-  `--oem <key>` and verify the resolved profile's binding before checking tokens. Without `--oem`
-  they use the profile's recorded OEM; a profile that records no OEM is the legacy single-binding
-  case and is checked as before.
+  `--oem-domain <domain>` and `--oem <key>` and verify the resolved profile's binding before
+  checking tokens. A release gate uses `--oem-domain`; without either option the source-checkout
+  gate uses the profile's recorded OEM, and a profile that records no OEM is the legacy
+  single-binding case and is checked as before.
 - A release pipeline `MUST` run the OEM gate once per `release.enabled` binding, materialize that
   binding, and run the token gates for every release profile. A single pass over only the default
   OEM is not a release gate for a multi-OEM repository. The release closure check runs the gate with

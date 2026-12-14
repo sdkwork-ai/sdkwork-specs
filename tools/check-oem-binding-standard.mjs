@@ -33,6 +33,7 @@ import {
   PUBLIC_APP_ACCESS_TOKEN_KEY,
   decodeApplicationAccessToken,
 } from './app-access-token.mjs';
+import { verifyOemSurfaceConfigSetIntegrity } from './oem-surface-config.mjs';
 
 const PROFILE_PATTERN = /^(?:standalone|cloud)\.(?:development|test|staging|demo|production)$/u;
 
@@ -40,6 +41,7 @@ function parseArgs(argv) {
   const options = { root: process.cwd(), oem: '', json: false, all: false, requireMaterialized: false };
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index];
+    if (token === '--') continue;
     if (token === '--json') {
       options.json = true;
       continue;
@@ -399,6 +401,9 @@ export function checkOemBindingStandard({
       });
     }
     for (const surface of tokenSurfaces) {
+      if (Array.isArray(surface.excludeProfiles) && surface.excludeProfiles.includes(profileId)) {
+        continue;
+      }
       const { surfaceId, anchor } = tokenAnchorVariables(surface, selected.binding);
       if (!anchor) {
         continue;
@@ -466,22 +471,44 @@ export function checkOemBindingStandard({
   const readinessKeys = all
     ? [...set.bindings.keys()]
     : [...set.bindings.keys()].filter((key) => key === selected.key);
+  const surfaceConfigReady = new Map();
+  for (const key of readinessKeys) {
+    let ready = false;
+    try {
+      verifyOemSurfaceConfigSetIntegrity({ rootDir: root, key });
+      ready = true;
+    } catch {
+      ready = false;
+    }
+    surfaceConfigReady.set(key, ready);
+  }
   const releaseReadiness = readinessKeys.map((key) => ({
     key,
     enabled: set.bindings.get(key)?.release?.enabled !== false,
-    materialized: resolvedOemKeys.has(key),
+    materialized: resolvedOemKeys.has(key) || surfaceConfigReady.get(key) === true,
   }));
   if (requireMaterialized) {
     for (const [key, binding] of set.bindings) {
       if (binding.release?.enabled === false) {
         continue;
       }
-      if (!resolvedOemKeys.has(key)) {
+      let surfaceConfigPresent = surfaceConfigReady.has(key)
+        ? surfaceConfigReady.get(key) === true
+        : false;
+      if (!surfaceConfigReady.has(key)) {
+        try {
+          verifyOemSurfaceConfigSetIntegrity({ rootDir: root, key });
+          surfaceConfigPresent = true;
+        } catch {
+          surfaceConfigPresent = false;
+        }
+      }
+      if (!resolvedOemKeys.has(key) && !surfaceConfigPresent) {
         failures.push({
           scope: 'release',
           oem: key,
-          reason: 'release-enabled binding has no materialized resolved profile; '
-            + 'materialize the binding before running the release gate',
+          reason: 'release-enabled binding has neither a materialized resolved profile nor a complete '
+            + 'domain-named OEM surface-config set; materialize the binding build context before the release gate',
         });
       }
     }

@@ -156,8 +156,46 @@ A release artifact `MUST` contain:
   runtime actually reads, with their declared app-root environment paths.
 - Signed checksums (`SUPPLY_CHAIN_SECURITY_SPEC.md` §5) where the release
   policy requires them.
+- For an OEM-hosting repository, the install manifest / format-equivalent
+  metadata `MUST` record `oem.key`, `oem.domain`, `oem.bindingSha256`, the
+  selected surface/runtime target/profile, and the domain-named surface-config
+  file plus its SHA-256 (`OEM_SURFACE_CONFIG_SPEC.md` §5). The packaged runtime
+  carrier `MUST` be byte-identical to that selected config; an archive,
+  installer, sidecar, or saved image whose name would collide with another OEM
+  `MUST` carry the domain or the brand-derived artifact prefix. Canonical
+  container image references remain canonical per `DOCKER_SPEC.md`.
+- The same OEM contract applies to H5/PC browser bundles, Flutter Android/iOS,
+  mini-program, Harmony native, native iOS, Tauri desktop, server archives,
+  native installers, and container packaging. Each packaging lane `MUST` accept
+  and validate the explicit OEM domain and `MUST NOT` rewrite the domain into a
+  finished dist tree after the build.
 
 ## 4. Build Context Isolation
+
+### 4.0 Access-Token Env Hook (Normative)
+
+- Every packaging lane — H5, PC browser, Flutter Android/iOS/Harmony, mini-program,
+  Harmony/ArkTS native, native iOS/Android, Tauri/Electron/Capacitor desktop,
+  server archives, native installers, and container images — `MUST` run the
+  standard access-token env hook before building or collecting artifacts:
+  `node <sdkwork-specs>/tools/release-access-token-hook.mjs --root <repo>
+  [--app-root <app>] [--profile <profileId>] [--oem-domain <domain>]`.
+- The hook validates the complete token carrier for every selected surface
+  format and profile through the standard token gate and materializer check;
+  a missing carrier, wrong anchor/tenant/profile/runtime target, foreign OEM
+  token, or pending placeholder `MUST` fail the packaging run. It is read-only
+  and `MUST NOT` rewrite a carrier or print token values.
+- An OEM-hosting repository `MUST` pass its explicit OEM domain to the hook;
+  the hook `MUST` also prove the domain-named surface-config set is complete
+  and current for that binding. A packaging lane that bypasses the hook is not
+  compliant even when the final archive happens to contain a valid token.
+- The hook is architecture-independent: a custom packager or an external tool
+  that builds an app format the standard orchestrator does not own `MUST`
+  invoke the same hook (or an equivalent that calls the shared validator) so
+  packaging coverage cannot silently shrink when a new architecture is added.
+- The GitHub package workflow release-access-token preflight is the same
+  interception point for all package-matrix runtime targets and platforms; it
+  `MUST` run in release mode with anchor enforcement before any package job.
 
 Rules:
 

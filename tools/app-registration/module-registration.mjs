@@ -310,10 +310,10 @@ export function writeOemBindingAnchors({ moduleRoot, oemContext, report, materia
   return { changed, skipped, bindingPath };
 }
 
-function runOemMaterialization(moduleRoot, oemKey) {
+function runOemMaterialization(moduleRoot, oemKey, oemDomain) {
   const steps = [
-    ['materialize-topology-env.mjs', '--oem', oemKey],
-    ['materialize-client-env.mjs', '--oem', oemKey],
+    ['materialize-topology-env.mjs', '--oem', oemKey, '--oem-domain', oemDomain],
+    ['materialize-client-env.mjs', '--oem', oemKey, '--oem-domain', oemDomain],
   ];
   for (const [tool, ...toolArgs] of steps) {
     const result = spawnSync(process.execPath, [path.join(TOOLS_DIR, tool), '--root', moduleRoot, ...toolArgs], {
@@ -709,6 +709,11 @@ export async function registerModule(options = {}, deps = {}) {
     // the shared binding.
     writeAnchor = false;
     materialize = false;
+    // Shared topology anchors may belong to the non-OEM/sdkwork identity. They
+    // are not evidence that the OEM deployment app exists, and must never block
+    // registering or selecting the OEM-branded apps. The selected binding is the
+    // only anchor authority for this run.
+    options.ignoreRecordedAnchor = true;
   }
 
   if (authMode === 'operator') {
@@ -841,9 +846,15 @@ export async function registerModule(options = {}, deps = {}) {
 
   if (oemContext && options.dryRun !== true) {
     if (Number(report.counts?.failed ?? 0) > 0) {
+      const details = (report.entries ?? [])
+        .filter((entry) => entry.status === 'failed')
+        .map((entry) => `${entry.id}: ${String(entry.error ?? entry.messages ?? 'unknown error')}`)
+        .slice(0, 5)
+        .join(' | ');
       throw new RegistrationConfigurationError(
         `OEM ${oemContext.key}: registration reported ${report.counts.failed} failed item(s); `
-        + 'no anchor was written and the profile matrix was not materialized',
+        + 'no anchor was written and the profile matrix was not materialized'
+        + (details ? ` (${details.slice(0, 2000)})` : ''),
       );
     }
     const written = writeOemBindingAnchors({
@@ -855,7 +866,11 @@ export async function registerModule(options = {}, deps = {}) {
     for (const skipped of written.skipped) {
       console.warn(`[oem:${oemContext.key}] ${skipped}`);
     }
-    runOemMaterialization(moduleRoot, oemContext.key);
+  runOemMaterialization(
+    moduleRoot,
+    oemContext.key,
+    trim(oemContext.binding?.brand?.primaryDomain) || trim(process.env.SDKWORK_OEM_DOMAIN),
+  );
   }
 
   if (authMode === 'user' && options.tokenOut && !options.dryRun) {

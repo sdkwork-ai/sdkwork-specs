@@ -1,6 +1,6 @@
 # SDKWork Public Application Access Token Standard
 
-- Version: 1.0
+- Version: 1.1
 - Scope: public per-application SaaS-isolation access tokens in client env profiles, their
   generation, commit policy, validation, and start/build fail-closed behavior
 - Related: `ENVIRONMENT_SPEC.md` §5.1.7 and §6.1, `IAM_APPLICATION_BOOTSTRAP_SPEC.md`,
@@ -63,7 +63,7 @@ shape is owned by the application architecture:
 | Flutter | `env/sdkwork.<profile-id>.json` |
 | WeChat mini program | `config/mini-program/runtime-env.<profile-id>.json` |
 | Harmony native | `config/app/runtime-env.<profile-id>.json` |
-| Other JSON runtime root | `config/app/runtime-env.<profile-id>.json` |
+| Native iOS/Android or other JSON runtime root (`json-runtime`) | `config/app/runtime-env.<profile-id>.json` |
 
 The repository root's documented `.env.<profile-id>` deployment documents (the
 Web/Desktop shell build input) keep the Vite carrier shape but are authored
@@ -125,8 +125,28 @@ Rules:
   materialization and both token gates.
 - `materialize-topology-env.mjs`, `materialize-client-env.mjs`,
   `check-app-access-token-env.mjs`, and `check-release-access-token-env.mjs`
-  accept `--oem <key>`; without it they use `SDKWORK_OEM`, then the binding
-  recorded in the resolved profile, then the catalog default.
+  accept `--oem <key>` and `--oem-domain <domain>`. A release build/package
+  gate MUST use `--oem-domain` (or `SDKWORK_OEM_DOMAIN`) and MUST NOT fall
+  back to the catalog default; source-checkout authoring checks without either
+  option use the binding recorded in the resolved profile, then the catalog
+  default. The domain-named OEM surface-config set and its build-time checks
+  are owned by `OEM_SURFACE_CONFIG_SPEC.md`; every token-bearing surface
+  profile must have its domain-named file, and its content must equal the
+  canonical runtime carrier byte-for-byte.
+- Generating (not merely checking) a token in an OEM-hosting repository
+  `MUST` receive the OEM domain explicitly: `--oem-domain <domain>` or
+  `SDKWORK_OEM_DOMAIN`. A bare `--oem <key>` or the catalog default is not
+  enough, and a generation run that omits the domain fails before writing a
+  token.
+- The signed runtime credential (`appAccessTokens.create`) `MUST` be
+  regenerated through the selected domain's `environments.<environment>.iamBaseUrl`
+  at `cluster.tokenIssuer.appAccessTokenPath` / `POST /app/v3/api/iam/app_access_tokens`.
+  The tool is `tools/oem-access-token-refresh.mjs`: it requires the domain and
+  the domain's local operator profile, fails when that operator is missing, and
+  refuses to use another domain's operator, the flat/legacy operator path, or
+  a local fixture. Its output is a private domain-isolated token record, never
+  a committed public profile file and never a replacement for the locally
+  materialized public isolation token above.
 
 ## 3. Token Format And Claims
 

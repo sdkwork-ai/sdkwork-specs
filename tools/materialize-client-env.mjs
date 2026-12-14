@@ -60,6 +60,7 @@ export function parseClientEnvArgs(argv) {
   };
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index];
+    if (token === '--') continue;
     if (token === '--check') {
       options.check = true;
       continue;
@@ -76,12 +77,12 @@ export function parseClientEnvArgs(argv) {
       index += 1;
       continue;
     }
-    if (token === '--root' || token === '--config' || token === '--oem') {
+    if (token === '--root' || token === '--config' || token === '--oem' || token === '--oem-domain') {
       const value = String(argv[index + 1] ?? '').trim();
       if (!value) {
         throw new Error(`${token} requires a value.`);
       }
-      options[token.slice(2)] = value;
+      options[token === '--oem-domain' ? 'oemDomain' : token.slice(2)] = value;
       index += 1;
       continue;
     }
@@ -891,7 +892,7 @@ function readApplicationEnvOverlay(rootDir, surface, profileId) {
   return merged;
 }
 
-function resolveSurfaceOutputPath(rootDir, surface, profileId) {
+export function resolveSurfaceOutputPath(rootDir, surface, profileId) {
   const appRoot = ensureInsideRoot(
     rootDir,
     path.resolve(rootDir, surface.root),
@@ -912,6 +913,9 @@ function resolveSurfaceOutputPath(rootDir, surface, profileId) {
     return path.join(appRoot, 'config', 'mini-program', `runtime-env.${profileId}.json`);
   }
   if (surface.format === 'harmony-native') {
+    return path.join(appRoot, 'config', 'app', `runtime-env.${profileId}.json`);
+  }
+  if (surface.format === 'json-runtime') {
     return path.join(appRoot, 'config', 'app', `runtime-env.${profileId}.json`);
   }
   throw new Error(`${surface.id} uses unsupported materialization format ${surface.format}.`);
@@ -995,7 +999,7 @@ export function mergeDotenvAccessToken(existing, token) {
  * @param {object} options - surface, profile, paths, check flag, and env bag.
  * @returns the profile file path.
  */
-function materializeTokenOnlySurface({ rootDir, surface, profile, outputPath, check, env, sourceProfile }) {
+function materializeTokenOnlySurface({ rootDir, surface, profile, outputPath, check, env, sourceProfile, collect = false }) {
   const relative = path.relative(rootDir, outputPath).replaceAll('\\', '/');
   if (surface.format !== 'dotenv-root' && surface.format !== 'vite') {
     throw new Error(`${surface.id} token-only mode requires a dotenv surface format.`);
@@ -1022,6 +1026,9 @@ function materializeTokenOnlySurface({ rootDir, surface, profile, outputPath, ch
   }
   const token = createSurfaceApplicationAccessToken(surface, profile, env, sourceProfile.values);
   const content = mergeDotenvAccessToken(existing, token);
+  if (collect) {
+    return { outputPath, content };
+  }
   if (check) {
     if (existing !== content) {
       throw new Error(`${relative} is missing or stale. Run the client env materializer.`);
@@ -1034,12 +1041,23 @@ function materializeTokenOnlySurface({ rootDir, surface, profile, outputPath, ch
 
 function withOemCloudApiBase(deploymentIndex, environment, apiBaseUrl) {
   const clone = JSON.parse(JSON.stringify(deploymentIndex));
-  const entry = clone.environments?.[environment];
+  const hadEnvironmentMap = Boolean(
+    clone.environments && typeof clone.environments === 'object' && !Array.isArray(clone.environments),
+  );
+  let entry = clone.environments?.[environment];
   if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+    if (hadEnvironmentMap) {
     throw new Error(
       `OEM cloud API origin for ${environment} cannot be applied: `
       + `etc/sdkwork.deployment.config.json has no environments.${environment} entry.`,
     );
+    }
+    // Legacy deployment indices may predate the environments map. The OEM
+    // binding's explicit origin is the complete cloud API base for this run;
+    // create the minimal environment entry rather than rejecting the config.
+    clone.environments = { ...(clone.environments ?? {}) };
+    entry = {};
+    clone.environments[environment] = entry;
   }
   entry.cloudApiBaseUrl = apiBaseUrl;
   if (Array.isArray(entry.cloudApiBaseUrls)) {
@@ -1102,6 +1120,8 @@ export function materializeClientEnv({
   environments = [],
   surfaces = [],
   oem = '',
+  oemDomain = '',
+  collect = false,
   env = process.env,
 } = {}) {
   const normalizedRoot = path.resolve(rootDir);
@@ -1113,6 +1133,14 @@ export function materializeClientEnv({
   );
   const deploymentIndex = readJson(deploymentConfigPath);
   const oemCatalog = loadOemCatalog(normalizedRoot);
+  const explicitOemDomain = String(oemDomain ?? '').trim()
+    || String(env?.SDKWORK_OEM_DOMAIN ?? '').trim();
+  if (oemCatalog && !check && !explicitOemDomain) {
+    throw new Error(
+      'OEM access-token generation requires an explicit OEM domain: '
+      + 'pass --oem-domain <domain> or set SDKWORK_OEM_DOMAIN (the catalog default is not a token-generation input).',
+    );
+  }
   const profileIds = filterClientEnvProfileIds(
     config.profiles ?? CLIENT_ENV_PROFILE_IDS,
     environments,
@@ -1134,6 +1162,7 @@ export function materializeClientEnv({
     );
   }
   const results = [];
+  const collected = [];
 
   for (const profileId of profileIds) {
     const sourceProfile = loadSourceProfile({
@@ -1144,23 +1173,39 @@ export function materializeClientEnv({
       profileId,
     });
     const recordedOem = String(sourceProfile.values.SDKWORK_OEM ?? '').trim();
-    const oemKey = String(oem ?? '').trim()
-      || String(env?.SDKWORK_OEM ?? '').trim()
-      || recordedOem
-      || String(oemCatalog?.default ?? '').trim();
+    const recordedDomain = String(sourceProfile.values.SDKWORK_OEM_DOMAIN ?? '').trim();
+    let selectionOem = String(oem ?? '').trim() || String(env?.SDKWORK_OEM ?? '').trim();
+    let selectionDomain = String(oemDomain ?? '').trim()
+      || String(env?.SDKWORK_OEM_DOMAIN ?? '').trim();
+    if (!selectionOem && !selectionDomain) {
+      selectionOem = recordedOem;
+      selectionDomain = recordedDomain;
+      if (!selectionOem && !selectionDomain) {
+        selectionOem = String(oemCatalog?.default ?? '').trim();
+      }
+    }
     const selectedOem = oemCatalog
-      ? resolveSelectedOem({ rootDir: normalizedRoot, oem: oemKey })
+      ? resolveSelectedOem({
+        rootDir: normalizedRoot,
+        oem: selectionOem,
+        domain: selectionDomain,
+        env: { ...env, SDKWORK_OEM: '', SDKWORK_OEM_DOMAIN: '' },
+      })
       : null;
     assertOemProfileSelection({
       sourceValues: sourceProfile.values,
       selectedOem,
       label: profileId,
-      allowMissing: !check,
+      allowMissing: !(check || collect),
     });
     const oemApiBaseUrl = selectedOem && sourceProfile.profile.deploymentProfile === 'cloud'
       ? String(selectedOem.binding.environments[sourceProfile.profile.environment]?.apiBaseUrl ?? '').trim()
       : '';
-    const profileDeploymentIndex = oemApiBaseUrl
+    const hasClientSurface = selectedSurfaces.some((surface) => (
+      surface.format !== 'none'
+      && !(Array.isArray(surface.excludeProfiles) && surface.excludeProfiles.includes(profileId))
+    ));
+    const profileDeploymentIndex = oemApiBaseUrl && hasClientSurface
       ? withOemCloudApiBase(deploymentIndex, sourceProfile.profile.environment, oemApiBaseUrl)
       : deploymentIndex;
     const sourceValues = expandCloudGatewayUrls(
@@ -1196,7 +1241,7 @@ export function materializeClientEnv({
         // deployment documents): the materializer owns the public application
         // token line and nothing else, so authored documentation, URLs, and empty
         // key placeholders survive. `--check` compares the token line alone.
-        results.push(materializeTokenOnlySurface({
+        const tokenOnly = materializeTokenOnlySurface({
           rootDir: normalizedRoot,
           surface,
           profile: sourceProfile.profile,
@@ -1204,7 +1249,20 @@ export function materializeClientEnv({
           check,
           env,
           sourceProfile,
-        }));
+          collect,
+        });
+        if (collect) {
+          collected.push({
+            outputPath: tokenOnly.outputPath,
+            content: tokenOnly.content,
+            surfaceId: surfaceIdOf(surface),
+            profileId,
+            format: surface.format,
+            runtimeTarget: String(surface.runtimeTarget ?? '').trim(),
+          });
+        } else {
+          results.push(tokenOnly);
+        }
         continue;
       }
       if (surface.format === 'harmony-native') {
@@ -1224,6 +1282,35 @@ export function materializeClientEnv({
         existing.deploymentProfile = sourceProfile.profile.deploymentProfile;
         existing.profileId = profileId;
         existing.runtimeTarget = surface.runtimeTarget;
+        const oemKey = String(sourceProfile.values.SDKWORK_OEM ?? '').trim();
+        if (oemKey) {
+          existing.SDKWORK_OEM = oemKey;
+          existing.SDKWORK_OEM_BINDING_SHA256 = String(
+            sourceProfile.values.SDKWORK_OEM_BINDING_SHA256 ?? '',
+          ).trim();
+          existing.SDKWORK_BRAND_NAME = String(
+            sourceProfile.values.SDKWORK_OEM_BRAND_NAME ?? '',
+          ).trim();
+        }
+        if (sourceProfile.profile.deploymentProfile === 'cloud') {
+          const apiBaseUrl = String(sourceProfile.values.SDKWORK_OEM_API_BASE_URL ?? '').trim();
+          const applicationBaseUrl = String(
+            sourceProfile.values.SDKWORK_OEM_APPLICATION_BASE_URL ?? '',
+          ).trim();
+          if (apiBaseUrl) {
+            if (existing.router && typeof existing.router === 'object') {
+              existing.router.appApiBaseUrl = `${apiBaseUrl}/app/v3/api`;
+              existing.router.backendApiBaseUrl = `${apiBaseUrl}/backend/v3/api`;
+            }
+            if (existing.appbase && typeof existing.appbase === 'object') {
+              existing.appbase.appApiBaseUrl = apiBaseUrl;
+              existing.appbase.loginUrl = apiBaseUrl;
+            }
+          }
+          if (applicationBaseUrl && existing.metadata && typeof existing.metadata === 'object') {
+            existing.metadata.applicationPublicHttpUrl = applicationBaseUrl;
+          }
+        }
         existing[PUBLIC_APP_ACCESS_TOKEN_KEY] = createSurfaceApplicationAccessToken(
           surface,
           sourceProfile.profile,
@@ -1231,7 +1318,16 @@ export function materializeClientEnv({
           sourceProfile.values,
         );
         const content = `${JSON.stringify(existing, null, 2)}\n`;
-        if (check) {
+        if (collect) {
+          collected.push({
+            outputPath,
+            content,
+            surfaceId: surfaceIdOf(surface),
+            profileId,
+            format: surface.format,
+            runtimeTarget: String(surface.runtimeTarget ?? '').trim(),
+          });
+        } else if (check) {
           const actual = readFileSync(outputPath, 'utf8');
           if (actual !== content) {
             throw new Error(
@@ -1241,7 +1337,9 @@ export function materializeClientEnv({
         } else {
           writeFileSync(outputPath, content, 'utf8');
         }
-        results.push(outputPath);
+        if (!collect) {
+          results.push(outputPath);
+        }
         continue;
       }
       // Vite dotenv surfaces consume raw single-origin topology values plus the
@@ -1292,7 +1390,16 @@ export function materializeClientEnv({
             command: config.command ?? 'pnpm workflow:materialize-client-env',
           })
         : serializeJson(values);
-      if (check) {
+      if (collect) {
+        collected.push({
+          outputPath,
+          content,
+          surfaceId: surfaceIdOf(surface),
+          profileId,
+          format: surface.format,
+          runtimeTarget: String(surface.runtimeTarget ?? '').trim(),
+        });
+      } else if (check) {
         const actual = existsSync(outputPath) ? readFileSync(outputPath, 'utf8') : '';
         if (actual !== content) {
           throw new Error(
@@ -1303,10 +1410,12 @@ export function materializeClientEnv({
         mkdirSync(path.dirname(outputPath), { recursive: true });
         writeFileSync(outputPath, content, 'utf8');
       }
-      results.push(outputPath);
+      if (!collect) {
+        results.push(outputPath);
+      }
     }
   }
-  return results;
+  return collect ? collected : results;
 }
 
 function runCli() {
@@ -1318,11 +1427,13 @@ function runCli() {
     environments: options.environments,
     surfaces: options.surfaces,
     oem: options.oem,
+    oemDomain: options.oemDomain,
   });
   const scope = [
     options.environments.length > 0 ? `environments: ${options.environments.join(', ')}` : '',
     options.surfaces.length > 0 ? `surfaces: ${options.surfaces.join(', ')}` : '',
     options.oem ? `oem: ${options.oem}` : '',
+    options.oemDomain ? `oemDomain: ${options.oemDomain}` : '',
   ].filter(Boolean).join('; ');
   console.log(
     `SDKWork client env profiles ${options.check ? 'verified' : 'materialized'}: `

@@ -25,6 +25,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { runReleaseAccessTokenHook } from './release-access-token-hook.mjs';
 
 function usage() {
   return [
@@ -83,6 +84,7 @@ function main() {
     options: {
       root: { type: 'string' },
       steps: { type: 'string' },
+      'oem-domain': { type: 'string' },
     },
   });
   if (!values.root) {
@@ -149,6 +151,18 @@ function main() {
     }
 
     console.log(`[ci-sim] running: ${steps}`);
+    const hook = runReleaseAccessTokenHook({
+      rootDir: checkout,
+      oemDomain: values['oem-domain'] ?? process.env.SDKWORK_OEM_DOMAIN ?? '',
+      phase: 'pre-package-ci-sim',
+    });
+    if (hook.skipped) {
+      console.log(`[ci-sim] access-token hook skipped (${hook.reason})`);
+    } else {
+      console.log(
+        `[ci-sim] access-token hook passed (${hook.checkedTokenFiles} token files, ${hook.checkedCarrierFiles} carrier files)`,
+      );
+    }
     const isScript = typeof packageJson?.scripts?.[steps] === 'string';
     const status = isScript
       ? run('pnpm', ['run', steps], checkout, process.platform === 'win32')

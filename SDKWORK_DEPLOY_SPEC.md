@@ -1,6 +1,6 @@
 # SDKWork Application Deploy Standard
 
-- Version: 1.1
+- Version: 1.2
 - Scope: per-application deployment manifest, install layouts, adaptive Web, Nginx site generation, client package release orchestration
 - Related: `SDKWORK_WORKSPACE_SPEC.md`, `NAMING_SPEC.md`, `RUNTIME_DIRECTORY_SPEC.md`, `APPLICATION_DEPLOY_LAYOUT_SPEC.md`, `APP_RUNTIME_TOPOLOGY_SPEC.md`, `DEPLOYMENT_SPEC.md`, `NGINX_SPEC.md`, `SDKWORK_WEBSERVER_SPEC.md`, `APP_MANIFEST_SPEC.md`, `GITHUB_WORKFLOW_SPEC.md`, `RELEASE_SPEC.md`, `CONFIG_SPEC.md`, `API_SPEC.md`, `PNPM_SCRIPT_SPEC.md`
 
@@ -667,3 +667,90 @@ See `examples/deploy/`.
 - [x] multi-domain API filtering follows `cloudPublicHosts`.
 - [x] nginx validate/reload hooks are security-gated for production operations.
 - [x] Deploy API Server orchestrates remote `nginx apply` across registered application roots.
+
+## 16. OEM Deployment And Remote Access (Normative)
+
+This section is the deployment boundary for `OEM_DEPLOYMENT_SPEC.md`. An OEM
+deployment selects one release-enabled binding through an explicit
+`--oem-domain <domain>` (or `SDKWORK_OEM_DOMAIN`); the catalog default is never
+a release or deployment input. The domain, origins, tenant, anchors, and
+artifact identity MUST come from the same binding selected for packaging.
+
+### 16.1 Artifact And Binding Gate
+
+- Before deployment, the lane MUST verify that the artifact metadata (OEM key,
+  domain, binding digest, surface-config hash) matches the selected binding and
+  the domain-named surface-config set. A build artifact for another OEM, a
+  staged binding, or an artifact without OEM identity MUST fail closed.
+- The release access-token env hook (`PACKAGING_SPEC.md` §4.0) MUST have passed
+  for every packaged surface; a deployment lane MUST NOT rewrite a token/env
+  carrier after packaging.
+- The deployment lane MUST use the selected binding's `environments.<environment>`
+  origins and `cluster.databaseProfileRef`; it MUST NOT use another OEM's API,
+  Deploy, IAM, gateway, or database.
+- The lane MUST read the OEM env configuration produced for the same domain
+  selection as the artifact (`etc/oem/<key>/config/<domain>/`), and MUST verify
+  the packaged runtime document's OEM key, binding digest, API origin, and
+  application origin before uploading it. Rewriting a default-brand build's
+  base URL or token into another OEM's origin is forbidden; it mixes the
+  default token with the customer IAM server and yields
+  `40103 invalid or expired IAM access token`.
+
+### 16.2 Remote Host And Passwordless Login
+
+Every OEM domain has one domain-owned remote deployment host. Its canonical
+production target is the platform API role host:
+
+```text
+ssh ubuntu@api.<brand.primaryDomain>
+```
+
+For example, the SDKWork OEM deployment target is `ubuntu@api.sdkwork.com`.
+Other lifecycle targets follow the same API role-host formula
+`api-<tier>.<brand.primaryDomain>` (`api-dev`, `api-test`, `api-staging`,
+`api-demo`, and bare `api` for production). The login user is always `ubuntu`.
+The target host MUST equal the host of the binding's
+`environments.<environment>.apiBaseUrl` (production `api.<domain>`); an apex,
+`www`, a sibling brand, or a hand-typed host is not a valid target.
+
+Rules:
+
+- Remote access is configured per OEM domain as key-based passwordless SSH for
+  `ubuntu@api.<brand.primaryDomain>`. Deployment MUST be non-interactive
+  (`BatchMode=yes` semantics); it MUST NOT prompt for a password, fall back to
+  password authentication, disable host-key verification, or retry against
+  another host/domain when the key, known-host entry, or operator is missing.
+- A missing/unreadable private key, unavailable ssh-agent, failed key auth,
+  host-key mismatch, unreachable host, or missing domain-local operator MUST
+  fail with the domain, expected `ubuntu@api.<domain>` target, and the failed
+  condition named. There is no silent fallback to local deploy or a sibling OEM.
+- An explicit `--host`/deploy-host override MAY be used only when it resolves to
+  the same `ubuntu@api.<tier>.<domain>` target; otherwise the command fails.
+- The `ubuntu` OS account, key/certificate store, and remote deploy directory are
+  deployment infrastructure, not repository secrets. Private keys and operator
+  profiles MUST remain outside every checkout, scoped to the same OEM domain.
+- Local operator credentials MUST use the domain-isolated profile/bundle paths
+  from `IAM_APPLICATION_BOOTSTRAP_SPEC.md` §5.2 (`~/.sdkwork/iam-bootstrap/<domain>/`
+  and `~/.sdkwork/oem/<domain>/<application-code>/credentials/`). A shared flat
+  profile or another domain's operator is never a fallback.
+- The server's default invite-free login (`login_required=false`) is not a
+  deployment credential. An OEM token refresh still calls the selected
+  binding's IAM API (`appAccessTokens.create`); an anonymous/no-login or fixture
+  credential MUST NOT authorize a deployment.
+
+### 16.3 Tooling And Evidence
+
+- `bin/` deployment entrypoints and the Deploy Server remote orchestration MUST
+  accept the OEM domain input and derive the remote target from the selected
+  binding; they MUST record the resolved OEM key, domain, binding digest, remote
+  `ubuntu@api.<domain>` target, artifact digest, and health/readiness result in
+  the deployment evidence.
+- A deploy plan/check with a missing OEM domain for an OEM-hosting repository
+  MUST fail before contacting SSH. A release/deploy run with a staged binding
+  MUST fail before contacting SSH.
+- The missing-domain/preflight error MUST name the required OEM env
+  configuration path pattern and the command that materializes it, so the
+  operator is not left with a generic "invalid or expired IAM access token"
+  after deploying a default-brand environment.
+- The deployment preflight is read-only; it MUST NOT print tokens, private keys,
+  or operator passwords.

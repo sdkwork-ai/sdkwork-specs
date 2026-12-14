@@ -1,6 +1,6 @@
 # AGENTS.md Standard
 
-- Version: 1.5
+- Version: 1.6
 - Scope: repository, application, and component-level `AGENTS.md` files used by SDKWork agents and AI-assisted development tools, plus tool compatibility shims such as `CLAUDE.md`, `GEMINI.md`, and `CODEX.md`
 - Related: `SOUL.md`, `SDKWORK_WORKSPACE_SPEC.md`, `APP_MANIFEST_SPEC.md`, `COMPONENT_SPEC.md`, `DOCUMENTATION_SPEC.md`, `GOVERNANCE_SPEC.md`, `CODE_STYLE_SPEC.md`, `DESTRUCTIVE_OPERATION_SPEC.md`, `ROLLBACK_RESTRICTION_SPEC.md`, `NAMING_SPEC.md`, `TEST_SPEC.md`
 
@@ -128,6 +128,8 @@ Some cross-repository disciplines are propagated into every repository `AGENTS.m
 - must not be hand-edited between markers; edit the owning sync tool (and its authority spec) and re-run the tool instead.
 
 Existing managed blocks include `SDKWORK-NAMING-STANDARD` (Rust naming and dependency declaration), `SDKWORK-SDK-GENERATION-STANDARD` (generated SDK output is generator-owned; never hand-edit `sdks/` generated output), `SDKWORK-DESTRUCTIVE-OPERATION-STANDARD` (deletion-by-explicit-path discipline; no `git rm -r`, no `git clean -f*`, no wildcard deletion in scripts or shell), and `SDKWORK-ROLLBACK-RESTRICTION-STANDARD` (fix-forward discipline; no `git reset`, no `git checkout -f`/`git switch -f`, no reflex `git revert`, no stash discard, no ref deletion, no `git rebase`, no force push as a defect remedy; recovery is additive with an explicit enumerated pathspec). Validators and agents may rely on these markers to detect stale or missing disciplines.
+
+Every repository and application root `AGENTS.md` `MUST` also carry the `SDKWORK-OEM-DEPLOYMENT-STANDARD` guided block produced by `tools/sync-agent-oem-standard.mjs`. The block is deliberately a **progressive-loading router**, not a copy of the OEM specs: it names the ordered authority sections (`OEM_DEPLOYMENT_SPEC.md`, `OEM_SURFACE_CONFIG_SPEC.md`, `APP_ACCESS_TOKEN_SPEC.md`, `IAM_APPLICATION_BOOTSTRAP_SPEC.md`, `PACKAGING_SPEC.md`, `RELEASE_SPEC.md`, `GITHUB_WORKFLOW_SPEC.md`, `SDKWORK_DEPLOY_SPEC.md` §16, and `OEM_BRANDING_SPEC.md`) and the key OEM rules — explicit `--oem-domain` for release/token generation, domain-named surface configs, domain-isolated operator profiles/bundles, the release access-token hook, and the `ssh ubuntu@api.<brand.primaryDomain>` key-based remote deployment target. An agent `MUST` load a listed authority section only when the current task reaches that boundary, and `MUST NOT` eagerly read every OEM spec for unrelated work. The block is tool-owned: do not hand-edit between its markers; refresh with `node ../sdkwork-specs/tools/sync-agent-oem-standard.mjs --root . --apply`.
 
 Every repository and application root `AGENTS.md` `MUST` also carry the `SDKWORK-TENANT-IDENTITY-STANDARD` managed sync block defined by `API_SPEC.md` section 10. It states that the caller's tenant and organization are server-resolved from the verified credential, that a client `MUST NOT` decode a JWT to obtain them or pass its own tenant id as an ambient selector, and that the only permitted client-supplied tenant and organization ids are *target* ids of a `backend-admin` or platform-scoped administration operation (tenant and organization CRUD, cross-tenant membership, installation or application provisioning) verified server-side. This discipline is propagated mechanically because per-repository hand-written guidance repeatedly lost it, and the failure it prevents is a request aborted before dispatch that makes routing, account-group selection, and mock accounts unreachable. It is tool-owned on the same terms as the other managed blocks: do not hand-edit it, do not restate its rules in an authored section, and re-run `node ../sdkwork-specs/tools/sync-agent-tenant-identity-standard.mjs --root . --apply` to refresh it.
 
@@ -282,6 +284,9 @@ Validation should check:
 - `AGENTS.md` carries the current `SDKWORK-ROLLBACK-RESTRICTION-STANDARD`
   managed block; verify with
   `node ../sdkwork-specs/tools/sync-agent-rollback-restriction-standard.mjs --root . --check`.
+- `AGENTS.md` carries the current `SDKWORK-OEM-DEPLOYMENT-STANDARD` managed block and keeps its
+  OEM authorities behind progressive loading; verify with
+  `node ../sdkwork-specs/tools/sync-agent-oem-standard.mjs --root . --check`.
 - A classified `sdkwork-*-admin` / `sdkwork-*-portal` independent module
   carries the current `SDKWORK-FRONTEND-ONLY-NO-RUST-BACKEND-STANDARD`
   managed block and contains no authored Rust backend surface outside a

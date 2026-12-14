@@ -175,9 +175,14 @@ function buildBinding(options) {
   const environments = Object.fromEntries(OEM_ENVIRONMENTS.map((environment) => {
     const suffix = ENVIRONMENT_SUFFIX[environment];
     return [environment, {
+      // The SDKWork OEM deployment colocated its API, Deploy and IAM roles on
+      // the platform gateway role host; remote operator access is key-based
+      // `ssh ubuntu@api[-tier].<domain>` (SDKWORK_DEPLOY_SPEC §16). Keep the
+      // three origins on that same role host unless an operator explicitly
+      // splits the roles after scaffolding (the binding schema allows it).
       apiBaseUrl: `https://api${suffix}.${primaryDomain}`,
-      deployBaseUrl: `https://deploy${suffix}.${primaryDomain}`,
-      iamBaseUrl: `https://iam${suffix}.${primaryDomain}`,
+      deployBaseUrl: `https://api${suffix}.${primaryDomain}`,
+      iamBaseUrl: `https://api${suffix}.${primaryDomain}`,
       tenantId,
       organizationId,
       publicHosts: [primaryDomain],

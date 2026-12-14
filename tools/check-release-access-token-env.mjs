@@ -51,6 +51,7 @@ function parseArgs(argv) {
     requireAnchor: false,
     surfaceIds: [],
     oem: '',
+    oemDomain: '',
   };
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index];
@@ -68,7 +69,7 @@ function parseArgs(argv) {
       options.requireAnchor = true;
       continue;
     }
-    if (token === '--root' || token === '--profiles' || token === '--surface' || token === '--oem') {
+    if (token === '--root' || token === '--profiles' || token === '--surface' || token === '--oem' || token === '--oem-domain') {
       const value = String(argv[index + 1] ?? '').trim();
       if (!value) throw new Error(`${token} requires a value.`);
       if (token === '--root') {
@@ -77,6 +78,8 @@ function parseArgs(argv) {
         options.profiles = value.split(',').map((profile) => profile.trim()).filter(Boolean);
       } else if (token === '--oem') {
         options.oem = value;
+      } else if (token === '--oem-domain') {
+        options.oemDomain = value;
       } else {
         options.surfaceIds.push(...value.split(',').map((entry) => entry.trim()).filter(Boolean));
       }
@@ -164,6 +167,7 @@ export function checkReleaseAccessTokenEnv(
     surfaceIds = [],
     env = process.env,
     oem = '',
+    oemDomain = '',
   } = {},
 ) {
   const root = path.resolve(rootDir);
@@ -195,6 +199,7 @@ export function checkReleaseAccessTokenEnv(
         rootDir: root,
         profileId,
         oem,
+        domain: oemDomain,
         env,
         deploymentConfigPath: DEFAULT_DEPLOYMENT_CONFIG_PATH,
       });
@@ -268,7 +273,7 @@ export function checkReleaseAccessTokenEnv(
     const excluded = new Set(surface.excludeProfiles ?? []);
     for (const profileId of releaseProfiles) {
       const filePath = profilePath(appRoot, format, profileId);
-      if (excluded.has(profileId) && !existsSync(filePath)) {
+      if (excluded.has(profileId)) {
         continue;
       }
       let appId = manifestAppId;

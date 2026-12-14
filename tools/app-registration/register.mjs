@@ -1605,6 +1605,7 @@ export async function registerApplications(options = {}, dependencies = {}) {
         deployOwnerType: options.deployOwnerType,
         ignoreRecordedAnchor: options.ignoreRecordedAnchor === true,
         includeServersOnly: options.includeServersOnly === true,
+        defaultPermissionScope: options.defaultPermissionScope,
         anchorGroup,
         deployAppKind: options.deployAppKind,
         fixAppTypes: options.fixAppTypes === true,

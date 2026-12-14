@@ -32,6 +32,13 @@ function createRoot() {
       apiGatewayBaseUrl: 'SDKWORK_APP_API',
       clientApiGatewayBaseUrl: 'VITE_SDKWORK_APP_API',
     },
+    surfaces: {
+      'application.public-ingress': {
+        connectivityPlane: 'application',
+        httpUrlEnv: 'APP_PUBLIC_HTTP_URL',
+        clientHttpEnv: 'VITE_APP_PUBLIC_HTTP_URL',
+      },
+    },
   }, null, 2));
   write(root, 'etc/client-env.materialization.json', JSON.stringify({
     schemaVersion: 1,
@@ -60,9 +67,14 @@ function createRoot() {
             sources: ['SDKWORK_APP_API', 'VITE_SDKWORK_APP_API'],
             required: true,
           },
+          VITE_APP_PUBLIC_HTTP_URL: {
+            sources: ['VITE_APP_PUBLIC_HTTP_URL', 'APP_PUBLIC_HTTP_URL'],
+            required: true,
+          },
         },
         requiredOutputKeys: [
           'VITE_SDKWORK_API_BASE_URL',
+          'VITE_APP_PUBLIC_HTTP_URL',
           'VITE_SDKWORK_ENVIRONMENT',
           'VITE_SDKWORK_DEPLOYMENT_PROFILE',
           'VITE_SDKWORK_PROFILE_ID',
@@ -101,6 +113,8 @@ function createRoot() {
     'APP_PROFILE_ID=cloud.production',
     'SDKWORK_APP_API=https://api.default.example.com',
     'VITE_SDKWORK_APP_API=https://api.default.example.com',
+    'APP_PUBLIC_HTTP_URL=https://router.default.example.com',
+    'VITE_APP_PUBLIC_HTTP_URL=https://router.default.example.com',
     '',
   ].join('\n'));
   write(root, 'etc/oem/oem.catalog.json', JSON.stringify({
@@ -141,6 +155,13 @@ function createRoot() {
             demo: 'api-demo',
             production: 'api',
           }[environment]}.acme.example.com`,
+          applicationBaseUrl: `https://${{
+            development: 'app-dev',
+            test: 'app-test',
+            staging: 'app-staging',
+            demo: 'app-demo',
+            production: 'app',
+          }[environment]}.acme.example.com`,
           deployBaseUrl: 'https://deploy.acme.example.com',
           iamBaseUrl: 'https://iam.acme.example.com',
           tenantId: '200001',
@@ -162,12 +183,18 @@ test('client materialization writes the OEM brand, API origin, and token anchor'
   const root = createRoot();
   try {
     materializeTopologyEnv({ root, oem: 'acme' });
-    materializeClientEnv({ rootDir: root, oem: 'acme' });
+    assert.throws(
+      () => materializeClientEnv({ rootDir: root, oem: 'acme' }),
+      /requires an explicit OEM domain/u,
+    );
+    materializeClientEnv({ rootDir: root, oem: 'acme', oemDomain: 'acme.example.com' });
     const profilePath = path.join(root, 'apps', 'app-pc', '.env.cloud.production');
     const values = parseClientEnvDotenv(readFileSync(profilePath, 'utf8'));
     assert.equal(values.VITE_SDKWORK_OEM, 'acme');
     assert.equal(values.VITE_SDKWORK_BRAND_NAME, 'Acme');
     assert.equal(values.VITE_SDKWORK_API_BASE_URL, 'https://api.acme.example.com');
+    assert.equal(values.VITE_APP_PUBLIC_HTTP_URL, 'https://app.acme.example.com');
+    assert.equal(values.VITE_APP_PUBLIC_HTTP_URL.includes('default.example.com'), false);
     const token = decodeApplicationAccessToken(values.SDKWORK_ACCESS_TOKEN);
     assert.equal(token.payload.app_id, '9001');
     assert.equal(token.payload.aud, '9001');

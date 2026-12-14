@@ -23,7 +23,7 @@
     "align-brand-domains": "node tools/align-brand-domains.mjs --root .. --write",
     "check:oem-workspace": "node tools/audit-oem-workspace.mjs --workspace ..",
     "check:oem-workspace:strict": "node tools/audit-oem-workspace.mjs --workspace .. --strict",
-    "test:oem": "node --test tools/oem-binding.test.mjs tools/check-oem-binding-standard.test.mjs tools/oem-scaffold.test.mjs tools/audit-oem-workspace.test.mjs",
+    "test:oem": "node --test tools/oem-binding.test.mjs tools/check-oem-binding-standard.test.mjs tools/oem-scaffold.test.mjs tools/audit-oem-workspace.test.mjs tools/oem-client-env.test.mjs tools/oem-surface-config.test.mjs tools/oem-access-token-refresh.test.mjs tools/release-access-token-hook.test.mjs",
     "check:app-runtime-env-workspace": "node tools/check-app-runtime-env-workspace.mjs --workspace .. --report",
     "check:app-runtime-env-workspace:strict": "node tools/check-app-runtime-env-workspace.mjs --workspace ..",
     "check:unified-postgres-profile": "node tools/check-unified-postgres-profile.mjs",

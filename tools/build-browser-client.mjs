@@ -26,7 +26,11 @@ import {
   resolveBrowserDistOutDir,
 } from './browser-dist-layout.mjs';
 import { ensureBuildAccessToken } from './ensure-build-access-token.mjs';
-import { resolveSelectedOem } from './oem-binding.mjs';
+import { loadOemCatalog, readMaterialization, resolveSelectedOem } from './oem-binding.mjs';
+import { assertOemSurfaceConfigFile } from './oem-surface-config.mjs';
+import { resolveSurfaceOutputPath } from './materialize-client-env.mjs';
+import { prepareOemBuildContext } from './oem-build-context.mjs';
+import { runReleaseAccessTokenHook } from './release-access-token-hook.mjs';
 
 const SPECS_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ENVIRONMENT_ALIASES = Object.freeze({
@@ -423,6 +427,7 @@ export async function buildBrowserClient(options) {
   const environment = normalizeEnvironmentAlias(options.environment ?? 'prod');
   const deploymentProfile = String(options.deploymentProfile ?? 'standalone').trim();
   const oem = String(options.oem ?? '').trim();
+  const oemDomain = String(options.oemDomain ?? '').trim();
   const dryRun = options.dryRun === true;
   const skipTypecheck = options.skipTypecheck === true;
 
@@ -434,13 +439,76 @@ export async function buildBrowserClient(options) {
   }
 
   const app = resolveBrowserAppRoot({ repositoryRoot, architecture });
-  const selectedOem = resolveSelectedOem({ rootDir: repositoryRoot, oem });
+  const selectedOem = resolveSelectedOem({ rootDir: repositoryRoot, oem, domain: oemDomain });
   if (selectedOem && selectedOem.binding.release?.enabled === false) {
     throw new Error(
       `OEM binding ${selectedOem.key} is staged (release.enabled=false) and cannot build; `
       + 'complete registration and set release.enabled=true before building.',
     );
   }
+  const effectiveOemDomain = oemDomain || String(process.env.SDKWORK_OEM_DOMAIN ?? '').trim();
+  if (loadOemCatalog(repositoryRoot) && deploymentProfile === 'cloud' && !effectiveOemDomain) {
+    throw new Error(
+      'this OEM-hosting repository requires an explicit OEM domain for a cloud browser build: '
+      + 'pass --oem-domain <domain> (or set SDKWORK_OEM_DOMAIN). Use the generated OEM env config '
+      + 'etc/oem/<key>/config/<domain>/<domain>.<surfaceId>.<profileId>.env; the catalog default is '
+      + 'never a release selection. Run node <sdkwork-specs>/tools/oem-build-context.mjs --root . '
+      + '--oem-domain <domain> if it is missing.',
+    );
+  }
+  if (selectedOem && effectiveOemDomain) {
+    // A domain-selected build must read the OEM-domain-named configuration that
+    // the build context generated, and the carrier Vite is about to load must
+    // be byte-identical to it. A sibling OEM's materialization can never leak
+    // into this build (`OEM_SURFACE_CONFIG_SPEC.md`).
+    if (!dryRun) {
+      prepareOemBuildContext({ rootDir: repositoryRoot, oemDomain: effectiveOemDomain });
+    }
+    const materialization = readMaterialization(repositoryRoot);
+    const surface = (materialization?.surfaces ?? []).find(
+      (candidate) => candidate.format === 'vite'
+        && path.resolve(repositoryRoot, String(candidate.root ?? '.')) === path.resolve(app.root),
+    );
+    if (!surface) {
+      throw new Error(
+        `OEM domain ${effectiveOemDomain} selected ${app.relative}, but no Vite surface in `
+        + 'etc/client-env.materialization.json declares this app root.',
+      );
+    }
+    const profileId = `${deploymentProfile}.${environment}`;
+    const carrierPath = resolveSurfaceOutputPath(repositoryRoot, surface, profileId);
+    if (!existsSync(carrierPath)) {
+      throw new Error(
+        `OEM runtime carrier is missing for ${surface.id}/${profileId}: `
+        + `${path.relative(repositoryRoot, carrierPath).replaceAll('\\', '/')}; `
+        + `run OEM build-context materialization for ${effectiveOemDomain} first.`,
+      );
+    }
+    const verifiedConfig = assertOemSurfaceConfigFile({
+      rootDir: repositoryRoot,
+      domain: effectiveOemDomain,
+      surfaceId: String(surface.id),
+      profileId,
+      format: 'vite',
+      content: readFileSync(carrierPath, 'utf8'),
+    });
+    console.log(
+      `[build-browser-client] using OEM env config: `
+      + `${path.relative(repositoryRoot, verifiedConfig.filePath).replaceAll('\\', '/')} `
+      + `(${selectedOem.key}/${effectiveOemDomain})`,
+    );
+  }
+  // Release/build hook: every browser build (PC/H5) must have a valid access
+  // token carrier matrix for its app root. The hook is format-agnostic; the
+  // same validation is required for Flutter, mini-program, Harmony, native
+  // mobile, desktop, server and container packaging lanes.
+  runReleaseAccessTokenHook({
+    rootDir: repositoryRoot,
+    appRoot: app.root,
+    oemDomain: effectiveOemDomain,
+    env: process.env,
+    phase: dryRun ? 'pre-build-dry-run' : 'pre-build',
+  });
   const viteMode = `${deploymentProfile}.${environment}`;
   const outDir = resolveBrowserDistOutDir(environment, deploymentProfile);
   const buildEnv = {
@@ -579,6 +647,7 @@ export async function buildBrowserClientFromAppSurface(options) {
     dryRun: options.dryRun,
     environment: options.environment,
     oem: options.oem,
+    oemDomain: options.oemDomain,
     repositoryRoot: path.resolve(options.repositoryRoot ?? path.join(appRoot, '..', '..')),
     skipTypecheck: options.skipTypecheck === true,
   });
@@ -648,8 +717,10 @@ export function canonicalAppSurfaceBuildCommand(appRoot, environmentAlias, deplo
 }
 
 async function main() {
+  const rawArgs = process.argv.slice(2);
+  const cliArgs = rawArgs.filter((arg) => arg !== '--');
   const { values } = parseArgs({
-    args: process.argv.slice(2),
+    args: cliArgs,
     options: {
       'app-root': { type: 'string' },
       architecture: { type: 'string' },
@@ -659,13 +730,14 @@ async function main() {
       environment: { type: 'string', default: 'prod' },
       help: { type: 'boolean', short: 'h' },
       oem: { type: 'string', default: '' },
+      'oem-domain': { type: 'string', default: '' },
       root: { type: 'string', default: '.' },
     },
   });
 
   if (values.help) {
-    console.log('Usage: node tools/build-browser-client.mjs --root <repo> --architecture pc|h5 --environment dev|test|staging|demo|prod [--deployment-profile standalone|cloud] [--oem <key>] [--skip-typecheck]');
-    console.log('       node tools/build-browser-client.mjs --app-root <apps/...> --environment dev|test|staging|demo|prod [--deployment-profile standalone|cloud] [--oem <key>]');
+    console.log('Usage: node tools/build-browser-client.mjs --root <repo> --architecture pc|h5 --environment dev|test|staging|demo|prod [--deployment-profile standalone|cloud] [--oem-domain <domain>] [--oem <key>] [--skip-typecheck]');
+    console.log('       node tools/build-browser-client.mjs --app-root <apps/...> --environment dev|test|staging|demo|prod [--deployment-profile standalone|cloud] [--oem-domain <domain>] [--oem <key>]');
     return;
   }
 
@@ -676,6 +748,7 @@ async function main() {
       dryRun: values['dry-run'],
       environment: values.environment,
       oem: values.oem,
+      oemDomain: values['oem-domain'],
       skipTypecheck: values['skip-typecheck'],
     });
     return;
@@ -691,6 +764,7 @@ async function main() {
     dryRun: values['dry-run'],
     environment: values.environment,
     oem: values.oem,
+    oemDomain: values['oem-domain'],
     repositoryRoot: values.root,
     skipTypecheck: values['skip-typecheck'],
   });

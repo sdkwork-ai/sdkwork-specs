@@ -65,6 +65,12 @@ Rules:
   - `release.published` for release packaging and configured deployments.
   - `workflow_dispatch` for manual deployment-profile/platform/profile/architecture/format selection.
 - Manual dispatch inputs `MUST` use event-safe expressions such as `github.event.inputs.*` with tag and release fallbacks for non-manual events.
+- An OEM-hosting repository `MUST` expose an explicit OEM domain input on packaging/release
+  workflows (for example `oem_domain`) and pass it to every build/package job. A release job
+  `MUST` fail before building when the input is empty; an environment default, the catalog
+  default, or a bare OEM key is not accepted. The selected domain, OEM key, binding digest,
+  and surface-config hash `MUST` be recorded in the release artifact metadata
+  (`OEM_SURFACE_CONFIG_SPEC.md` §5); the workflow must not rewrite the domain after packaging.
 - Production deployments `MUST` use GitHub Environments for approval rules and environment-scoped secrets.
 - Application workflows `MUST NOT` request broader GitHub permissions than the reusable framework requires unless the exception is documented and reviewed.
 - Application repositories `MUST NOT` keep copied packaging/release workflow
@@ -220,6 +226,14 @@ Rules:
   `validate-config` and before planning or building. The check `MUST` fail the
   workflow when a declared `test`, `staging`, `demo`, or `production` client
   surface has no valid public application access token; it is not bypassable.
+  Packaging/release runs `MUST` enforce the deployment anchor
+  (`--require-anchor` semantics), rejecting a pending placeholder token, and
+  `MUST` carry the explicit OEM domain when `etc/oem/oem.catalog.json` exists.
+  The package job `MUST` also run the pre-package access-token env hook for its
+  target/app (`PACKAGING_SPEC.md` §4.0) before the package phase for every
+  runtime target/platform — H5, PC, Flutter Android/iOS/Harmony, mini-program,
+  native iOS/Android/Harmony, desktop, server and container — so the check is
+  not limited to repositories that happen to use one packager.
 - The framework `MUST` provide standard environment variables to every package
   target lifecycle step:
   - `SDKWORK_APP_ID`

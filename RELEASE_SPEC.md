@@ -90,6 +90,9 @@ Production release evidence should include:
 - artifact names, checksums, and storage locations.
 - canonical artifact evidence document binding artifact id, digest, version,
   source commit, package id, profile support, SBOM, provenance, and signature.
+- for an OEM-hosting repository, the selected OEM key, domain, binding digest,
+  surface, runtime target, profile id, domain-named surface-config file and its
+  SHA-256, read back from the packaged artifact (`OEM_SURFACE_CONFIG_SPEC.md` §5).
 - signing evidence where required.
 - SBOM and provenance where required.
 - migration plan and status when relevant.
@@ -104,6 +107,11 @@ Rules:
 - Releases for composable applications `MUST` include the applicable `COMPOSABLE_ARCHITECTURE_SPEC.md` closure-matrix evidence required by `QUALITY_GATE_SPEC.md`; skipped rows must be named as not applicable with reason.
 - Required composition evidence includes the applicable outputs from `check-component-port-bindings.mjs`, `check-frontend-composition.mjs`, `check-rust-backend-composition.mjs`, `check-permission-composition.mjs`, `check-route-path-collisions.mjs`, `resolve-composition.mjs --write`, `check-composition-resolver.mjs`, and `verify-repo.mjs`.
 - Release artifacts must not contain secrets, private keys, local env overrides, or user-private runtime state.
+- A release artifact for an OEM-hosting repository that does not name its selected OEM identity
+  and domain is not releasable. The release gate must fail when the explicit domain was not
+  supplied or the post-package readback cannot prove the packaged carrier/config matches the
+  binding; publishing a second OEM under the same artifact name or a sibling OEM's config is a
+  release defect, not a documentation issue.
 - Release artifacts must not contain `cloud.development` endpoints, developer
   origins, local tunnel config, or development credentials. Public production
   runtime config is a versioned deployment/publication input with its own

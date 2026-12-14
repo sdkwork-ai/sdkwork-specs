@@ -152,6 +152,11 @@
       "additionalProperties": false,
       "properties": {
         "apiBaseUrl": { "type": "string", "format": "uri" },
+        "applicationBaseUrl": {
+          "type": "string",
+          "format": "uri",
+          "description": "Primary browser/application entry origin for this lifecycle. When omitted, the materializer derives https://<publicHosts[0]>; an explicit value is required when the entry uses a non-default scheme or port."
+        },
         "deployBaseUrl": { "type": "string", "format": "uri" },
         "iamBaseUrl": { "type": "string", "format": "uri" },
         "tenantId": { "type": "string", "pattern": "^[0-9]+$" },

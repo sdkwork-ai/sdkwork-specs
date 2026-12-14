@@ -14,6 +14,7 @@ sdkwork_entry_usage() {
   docker-image.sh  <build|push|save|load|update|inspect|doctor> [--image-tag <v>] [-o <file>] [-i <file>]
   docker-deploy.sh <install|upgrade|rollback|status|logs|down|start|stop|restart|check-config|doctor> --environment <env>
                    [--replicas N] [--host wsl|ssh://[user@]host[:port]]
+                   [--oem-domain <domain>]
                    [--image-tag <v>] [--deps external|embedded] [--to <version>]
                    [--host-port <BASE>] [--edge-http <P>] [--edge-https <P>] [--domain <HOST>]
                    [--purge] [--skip-backup] [--yes] [--dry-run]
@@ -41,7 +42,7 @@ sdkwork_entry_usage() {
   apps-build.sh    <app-type> <environment>[:<profile>] [--dry-run] | doctor
   apps-package.sh  <app-type> <environment>[:<profile>] [--out <dir>] [--dry-run] | doctor
   apps-deploy.sh   <app-type> <install|upgrade|rollback|status> <environment>[:<profile>]
-                   [--host wsl|ssh://[user@]host[:port]] [--yes] [--dry-run] | doctor
+                   [--host wsl|ssh://[user@]host[:port]] [--oem-domain <domain>] [--yes] [--dry-run] | doctor
   apps-pkg-installer.sh <app-type> <platform> <environment>[:<profile>]
                    [--arch x64|arm64] [--format <fmt>] [--out <dir>] [--dry-run] | doctor
 
@@ -120,6 +121,7 @@ sdkwork_entry_docker_image() {
   while (($#)); do
     case "$1" in
       --image-tag) tag="$(sdkwork_need_value --image-tag "${2-}")"; shift 2 ;;
+      --oem-domain) SDKWORK_BIN_OEM_DOMAIN="$(sdkwork_need_value --oem-domain "${2-}")"; shift 2 ;;
       -o|--out)    out_file="$(sdkwork_anchor_invocation_path "$(sdkwork_need_value --out "${2-}")")"; shift 2 ;;
       -i|--in)     file="$(sdkwork_anchor_invocation_path "$(sdkwork_need_value --in "${2-}")")"; shift 2 ;;
       --dry-run)   SDKWORK_BIN_DRY_RUN=1; shift ;;
@@ -127,8 +129,13 @@ sdkwork_entry_docker_image() {
       *) sdkwork_die "${SDKWORK_BIN_E_USAGE}" "unknown option '$1' for docker-image.sh" ;;
     esac
   done
+  sdkwork_entry_export_oem_domain
   local ref
   ref="$(sdkwork_image_ref "${SDKWORK_IMAGE_NAME}" "${tag}")"
+
+  case "${action}" in
+    build|push|save) sdkwork_entry_require_oem_release_selection "docker-image ${action}" ;;
+  esac
 
   case "${action}" in
     doctor)
@@ -194,6 +201,60 @@ sdkwork_entry_docker_image() {
 }
 
 # ----------------------------------------------------------------------------
+# OEM deployment target resolution (SDKWORK_DEPLOY_SPEC.md §16)
+# ----------------------------------------------------------------------------
+# Each OEM domain owns a key-based passwordless Ubuntu login at the API role host:
+# production `ubuntu@api.<domain>`, tiers `ubuntu@api-<tier>.<domain>`. The
+# target is derived only from the selected binding's domain — never from a
+# sibling brand, an apex, or a hand-typed host.
+sdkwork_oem_deploy_host() {
+  local domain="${1:-}" environment="${2:-}" normalized suffix=""
+  domain="$(printf '%s' "${domain}" | tr '[:upper:]' '[:lower:]' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+  [[ -n "${domain}" ]] || sdkwork_die "${SDKWORK_BIN_E_ENV}" "--oem-domain is required for an OEM-hosting deployment"
+  case "${domain}" in
+    *[!a-z0-9.-]*|.*|*..*|*.) sdkwork_die "${SDKWORK_BIN_E_ENV}" "invalid OEM domain '${1}'" ;;
+  esac
+  case "${environment}" in
+    development|dev|local) suffix="-dev" ;;
+    test) suffix="-test" ;;
+    staging) suffix="-staging" ;;
+    demo) suffix="-demo" ;;
+    production|prod|"") suffix="" ;;
+    *) sdkwork_die "${SDKWORK_BIN_E_ENV}" "unknown environment '${environment}' for OEM deploy target" ;;
+  esac
+  printf 'ubuntu@api%s.%s' "${suffix}" "${domain}"
+}
+
+# OEM-hosting repositories are selected by an explicit domain, never by the
+# catalog default. Deployments must use the env configuration generated for
+# that same selection; the diagnostic names both so an operator cannot fall
+# through to a default-brand build whose token the customer IAM rejects.
+sdkwork_entry_require_oem_deployment_selection() {
+  local action="${1:-}" domain="${SDKWORK_BIN_OEM_DOMAIN:-}"
+  [[ -n "${SDKWORK_MODULE_ROOT:-}" && -f "${SDKWORK_MODULE_ROOT}/etc/oem/oem.catalog.json" ]] || return 0
+  case "${action}" in
+    status|logs|check-config|doctor) return 0 ;;
+  esac
+  [[ -n "${domain}" ]] && return 0
+  sdkwork_die "${SDKWORK_BIN_E_ENV}" \
+    "OEM hosting is enabled for ${SDKWORK_MODULE_ID}; '${action}' requires --oem-domain <domain> (or SDKWORK_OEM_DOMAIN). Use the matching OEM env config under etc/oem/<key>/config/<domain>/<domain>.<surfaceId>.<profileId>.<env|json>; materialize it with: node ${SDKWORK_SPECS_ROOT}/tools/oem-build-context.mjs --root . --oem-domain <domain>. The catalog default is never a deployment input."
+}
+
+sdkwork_entry_export_oem_domain() {
+  if [[ -n "${SDKWORK_BIN_OEM_DOMAIN:-}" ]]; then
+    export SDKWORK_OEM_DOMAIN="${SDKWORK_BIN_OEM_DOMAIN}"
+  fi
+}
+
+sdkwork_entry_require_oem_release_selection() {
+  local lane="${1:-build}"
+  [[ -n "${SDKWORK_MODULE_ROOT:-}" && -f "${SDKWORK_MODULE_ROOT}/etc/oem/oem.catalog.json" ]] || return 0
+  [[ -n "${SDKWORK_BIN_OEM_DOMAIN:-}" ]] && return 0
+  sdkwork_die "${SDKWORK_BIN_E_ENV}" \
+    "OEM hosting is enabled for ${SDKWORK_MODULE_ID}; ${lane} requires --oem-domain <domain> (or SDKWORK_OEM_DOMAIN). Use the matching OEM env config under etc/oem/<key>/config/<domain>/<domain>.<surfaceId>.<profileId>.<env|json>; materialize it with: node ${SDKWORK_SPECS_ROOT}/tools/oem-build-context.mjs --root . --oem-domain <domain>. The catalog default is never a release build or package input."
+}
+
+# ----------------------------------------------------------------------------
 # bin/docker-deploy.sh — image deployment (§4.2)
 # ----------------------------------------------------------------------------
 sdkwork_entry_docker_deploy() {
@@ -205,12 +266,14 @@ sdkwork_entry_docker_deploy() {
   # the bundle deploy.sh, which applies them above the env-file defaults. Empty
   # when not requested, so the bundle keeps its env-file fallbacks unchanged.
   local host_port="" edge_http="" edge_https="" domain=""
+  local host_explicit=0
   local log_instance="1" log_service="" log_tail="" log_since="" log_follow=0 log_export=""
   while (($#)); do
     case "$1" in
       --environment) SDKWORK_BIN_ENVIRONMENT="$(sdkwork_need_value --environment "${2-}")"; shift 2 ;;
       --replicas)    replicas="$(sdkwork_need_value --replicas "${2-}")"; shift 2 ;;
-      --host)        SDKWORK_BIN_HOST="$(sdkwork_need_value --host "${2-}")"; shift 2 ;;
+      --host)        SDKWORK_BIN_HOST="$(sdkwork_need_value --host "${2-}")"; host_explicit=1; shift 2 ;;
+      --oem-domain)  SDKWORK_BIN_OEM_DOMAIN="$(sdkwork_need_value --oem-domain "${2-}")"; shift 2 ;;
       --image-tag)   SDKWORK_BIN_IMAGE_TAG="$(sdkwork_need_value --image-tag "${2-}")"; shift 2 ;;
       --deps)        deps="$(sdkwork_need_value --deps "${2-}")"; shift 2 ;;
       --host-port)   host_port="$(sdkwork_need_value --host-port "${2-}")"; shift 2 ;;
@@ -241,6 +304,18 @@ sdkwork_entry_docker_deploy() {
   fi
 
   sdkwork_validate_environment "${SDKWORK_BIN_ENVIRONMENT}" >/dev/null
+  sdkwork_entry_export_oem_domain
+  sdkwork_entry_require_oem_deployment_selection "${action}"
+  if [[ -n "${SDKWORK_BIN_OEM_DOMAIN:-}" ]]; then
+    local oem_target
+    oem_target="$(sdkwork_oem_deploy_host "${SDKWORK_BIN_OEM_DOMAIN}" "${SDKWORK_BIN_ENVIRONMENT}")"
+    if (( host_explicit )); then
+      [[ "${SDKWORK_BIN_HOST}" == "${oem_target}" || "${SDKWORK_BIN_HOST}" == "ssh://${oem_target}" ]] \
+        || sdkwork_die "${SDKWORK_BIN_E_ENV}" "--host ${SDKWORK_BIN_HOST} does not match the OEM domain target ${oem_target}; use --oem-domain and omit --host"
+    else
+      SDKWORK_BIN_HOST="ssh://${oem_target}"
+    fi
+  fi
   # A forwarded --image-tag reaches docker refs, compose interpolation, and the
   # bundle deploy.sh argv; validate it with the shared DOCKER_SPEC.md §2.1 rule
   # before anything is pushed or executed.
@@ -588,10 +663,13 @@ sdkwork_entry_apps_build() {
   while (($#)); do
     case "$1" in
       --dry-run) SDKWORK_BIN_DRY_RUN=1; shift ;;
+      --oem-domain) SDKWORK_BIN_OEM_DOMAIN="$(sdkwork_need_value --oem-domain "${2-}")"; shift 2 ;;
       -h|--help) sdkwork_entry_usage; return 0 ;;
       *) sdkwork_die "${SDKWORK_BIN_E_USAGE}" "unknown option '$1' for apps-build.sh" ;;
     esac
   done
+  sdkwork_entry_export_oem_domain
+  sdkwork_entry_require_oem_release_selection "apps-build"
   sdkwork_evidence "apps-build ${app_type} ${SDKWORK_BIN_ENVIRONMENT}:${SDKWORK_BIN_PROFILE}"
   sdkwork_build_app "${app_type}" "${SDKWORK_BIN_ENVIRONMENT}" "${SDKWORK_BIN_PROFILE}"
 }
@@ -611,10 +689,13 @@ sdkwork_entry_apps_package() {
     case "$1" in
       --out) out="$(sdkwork_anchor_invocation_path "$(sdkwork_need_value --out "${2-}")")"; shift 2 ;;
       --dry-run) SDKWORK_BIN_DRY_RUN=1; shift ;;
+      --oem-domain) SDKWORK_BIN_OEM_DOMAIN="$(sdkwork_need_value --oem-domain "${2-}")"; shift 2 ;;
       -h|--help) sdkwork_entry_usage; return 0 ;;
       *) sdkwork_die "${SDKWORK_BIN_E_USAGE}" "unknown option '$1' for apps-package.sh" ;;
     esac
   done
+  sdkwork_entry_export_oem_domain
+  sdkwork_entry_require_oem_release_selection "apps-package"
   mkdir -p "${out}"
   sdkwork_evidence "apps-package ${app_type} ${SDKWORK_BIN_ENVIRONMENT}:${SDKWORK_BIN_PROFILE} -> ${out}"
   sdkwork_package_app "${app_type}" "${SDKWORK_BIN_ENVIRONMENT}" "${SDKWORK_BIN_PROFILE}" "${out}"
@@ -639,10 +720,13 @@ sdkwork_entry_apps_pkg_installer() {
       --format) format="$(sdkwork_need_value --format "${2-}")"; shift 2 ;;
       --out)    out="$(sdkwork_anchor_invocation_path "$(sdkwork_need_value --out "${2-}")")"; shift 2 ;;
       --dry-run) SDKWORK_BIN_DRY_RUN=1; shift ;;
+      --oem-domain) SDKWORK_BIN_OEM_DOMAIN="$(sdkwork_need_value --oem-domain "${2-}")"; shift 2 ;;
       -h|--help) sdkwork_entry_usage; return 0 ;;
       *) sdkwork_die "${SDKWORK_BIN_E_USAGE}" "unknown option '$1' for apps-pkg-installer.sh" ;;
     esac
   done
+  sdkwork_entry_export_oem_domain
+  sdkwork_entry_require_oem_release_selection "apps-pkg-installer"
   sdkwork_validate_arch "${arch}" >/dev/null
   if ! declare -F sdkwork_installer_app >/dev/null 2>&1; then
     sdkwork_die "${SDKWORK_BIN_E_STATE}" \
@@ -663,6 +747,7 @@ sdkwork_entry_apps_deploy() {
   if [[ $# -ge 1 && "$1" == "doctor" ]]; then sdkwork_bin_doctor; return 0; fi
   [[ $# -ge 3 ]] || { sdkwork_entry_usage; return "${SDKWORK_BIN_E_USAGE}"; }
   local app_type="$1" action="$2" spec="$3"; shift 3
+  local host_explicit=0
   case "${action}" in
     install|upgrade|rollback|status) ;;
     *) sdkwork_die "${SDKWORK_BIN_E_USAGE}" "unknown action '${action}' (install|upgrade|rollback|status)" ;;
@@ -671,13 +756,28 @@ sdkwork_entry_apps_deploy() {
   sdkwork_split_env_profile "${spec}"
   while (($#)); do
     case "$1" in
-      --host) SDKWORK_BIN_HOST="$(sdkwork_need_value --host "${2-}")"; shift 2 ;;
+      --host) SDKWORK_BIN_HOST="$(sdkwork_need_value --host "${2-}")"; host_explicit=1; shift 2 ;;
+      --oem-domain) SDKWORK_BIN_OEM_DOMAIN="$(sdkwork_need_value --oem-domain "${2-}")"; shift 2 ;;
       --yes) SDKWORK_BIN_YES=1; shift ;;
       --dry-run) SDKWORK_BIN_DRY_RUN=1; shift ;;
       -h|--help) sdkwork_entry_usage; return 0 ;;
       *) sdkwork_die "${SDKWORK_BIN_E_USAGE}" "unknown option '$1' for apps-deploy.sh" ;;
     esac
   done
+  sdkwork_entry_export_oem_domain
+  if [[ -n "${SDKWORK_BIN_OEM_DOMAIN:-}" ]]; then
+    local oem_target
+    oem_target="$(sdkwork_oem_deploy_host "${SDKWORK_BIN_OEM_DOMAIN}" "${SDKWORK_BIN_ENVIRONMENT}")"
+    if (( host_explicit )); then
+      [[ "${SDKWORK_BIN_HOST}" == "${oem_target}" || "${SDKWORK_BIN_HOST}" == "ssh://${oem_target}" ]] \
+        || sdkwork_die "${SDKWORK_BIN_E_ENV}" "--host ${SDKWORK_BIN_HOST} does not match the OEM domain target ${oem_target}; use --oem-domain and omit --host"
+    else
+      SDKWORK_BIN_HOST="ssh://${oem_target}"
+    fi
+  fi
+  if [[ "${action}" != "status" ]]; then
+    sdkwork_entry_require_oem_deployment_selection "${action}"
+  fi
   if [[ "${action}" != "status" ]]; then sdkwork_confirm_production; fi
   sdkwork_evidence "apps-deploy ${app_type} ${action} env=${SDKWORK_BIN_ENVIRONMENT}:${SDKWORK_BIN_PROFILE} host=${SDKWORK_BIN_HOST}"
   sdkwork_deploy_app "${app_type}" "${action}" "${SDKWORK_BIN_ENVIRONMENT}" "${SDKWORK_BIN_PROFILE}" "${SDKWORK_BIN_HOST}"

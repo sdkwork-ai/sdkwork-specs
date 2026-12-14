@@ -46,6 +46,7 @@ import {
   loadOemCatalog,
   validateOemCatalogSet,
 } from './oem-binding.mjs';
+import { verifyOemSurfaceConfigSetIntegrity } from './oem-surface-config.mjs';
 import { DEFAULT_PRODUCT_BASE_DOMAINS } from './webserver/host-registry.mjs';
 
 const DEPLOYMENT_INDEX = path.join('etc', 'sdkwork.deployment.config.json');
@@ -198,6 +199,38 @@ function auditOemHosting(moduleDir, findings) {
   }
   if (releaseEnabled.length === 0) {
     findings.push(finding('warning', 'oem', 'no release-enabled binding; the repository ships no OEM build yet'));
+  }
+  for (const key of releaseEnabled) {
+    try {
+      verifyOemSurfaceConfigSetIntegrity({ rootDir: moduleDir, key });
+    } catch (error) {
+      findings.push(finding(
+        'error',
+        key,
+        `OEM surface-config set is incomplete for release-enabled binding: `
+          + `${error instanceof Error ? error.message : String(error)}`,
+      ));
+    }
+  }
+  const agentsPath = path.join(moduleDir, 'AGENTS.md');
+  if (!existsSync(agentsPath)
+    || !readFileSync(agentsPath, 'utf8').includes('SDKWORK-OEM-DEPLOYMENT-STANDARD')) {
+    findings.push(finding(
+      'error',
+      'agents',
+      'OEM-hosting module AGENTS.md must carry the SDKWORK-OEM-DEPLOYMENT-STANDARD block; '
+        + 'run sdkwork-specs/tools/sync-agent-oem-standard.mjs --root . --apply.',
+    ));
+  }
+  const packageWorkflow = path.join(moduleDir, '.github', 'workflows', 'package.yml');
+  if (existsSync(packageWorkflow)
+    && !readFileSync(packageWorkflow, 'utf8').includes('oem_domain')) {
+    findings.push(finding(
+      'error',
+      'workflow',
+      '.github/workflows/package.yml must declare and forward the oem_domain input for an '
+        + 'OEM-hosting module (GITHUB_WORKFLOW_SPEC.md).',
+    ));
   }
   if (releaseEnabled.length > 1) {
     findings.push(finding(

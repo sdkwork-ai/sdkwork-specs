@@ -41,6 +41,7 @@ import { buildStoreSubmissionPlans, SUPPORTED_STORE_MARKETS } from './lib/app-pu
 import { checkRemoteVersion } from './lib/app-publish/version-check.mjs';
 import { ReportBuilder } from './lib/app-publish/report.mjs';
 import { detectGithubRepoSlug, isPreRelease, releaseTag, toDisplayPath } from './lib/app-publish/util.mjs';
+import { runReleaseAccessTokenHook } from './release-access-token-hook.mjs';
 
 const SPECS_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -64,6 +65,7 @@ function parseCli() {
       stores: { type: 'boolean', default: false },
       market: { type: 'string' },
       report: { type: 'string' },
+      'oem-domain': { type: 'string' },
       help: { type: 'boolean', default: false },
     },
     allowNegative: true,
@@ -96,6 +98,7 @@ Options:
   --stores                      emit per-market store submission plans (publish.stores)
   --market <id>                 limit store plans to one market (${SUPPORTED_STORE_MARKETS.join(', ')})
   --report <path>               write JSON report to this path
+  --oem-domain <domain>         required for an OEM-hosting repository; also read from SDKWORK_OEM_DOMAIN
   --help                        show usage
 
 Credentials (env):
@@ -199,6 +202,32 @@ async function processApp(item, opts, report, uploader) {
   if (!opts['allow-pre-release'] && isPreRelease(version)) {
     report.add(makeItem(item, appKey, version, platforms.join('+'), 'skipped', 'pre-release version (use --allow-pre-release)', 0));
     console.log(`  skipped: pre-release version`);
+    return;
+  }
+
+  // Pre-package interception: validate the access-token env matrix and the
+  // domain-named OEM config set before ANY packager runs. The same hook is
+  // format-agnostic (use your own packaging lane to call
+  // tools/release-access-token-hook.mjs if it is not routed through this
+  // orchestrator).
+  try {
+    const hook = runReleaseAccessTokenHook({
+      rootDir: item.repoRoot,
+      appRoot: item.appRoot,
+      oemDomain: opts['oem-domain'] ?? process.env.SDKWORK_OEM_DOMAIN ?? '',
+      phase: 'pre-package',
+    });
+    if (hook.skipped) {
+      console.log(`  access-token hook: skipped (${hook.reason})`);
+    } else {
+      console.log(
+        `  access-token hook: passed (${hook.checkedTokenFiles} token files, ${hook.checkedCarrierFiles} carrier files)`,
+      );
+    }
+  } catch (error) {
+    const detail = `access-token hook failed: ${error instanceof Error ? error.message : String(error)}`;
+    report.add(makeItem(item, appKey, version, 'access-token', 'failed', detail, 0));
+    console.log(`  access-token hook: failed — ${detail}`);
     return;
   }
 

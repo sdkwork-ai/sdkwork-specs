@@ -87,6 +87,17 @@ function workspaceFixture() {
       },
     },
   });
+  writeFileSync(
+    path.join(alpha, 'AGENTS.md'),
+    '<!-- SDKWORK-OEM-DEPLOYMENT-STANDARD: v1 -->\n',
+    'utf8',
+  );
+  mkdirSync(path.join(alpha, '.github', 'workflows'), { recursive: true });
+  writeFileSync(
+    path.join(alpha, '.github', 'workflows', 'package.yml'),
+    'name: Package\non: workflow_dispatch\njobs:\n  package:\n    with:\n      oem_domain: x\n',
+    'utf8',
+  );
   // Single-identity application module with one browser surface.
   const beta = path.join(root, 'sdkwork-beta');
   writeJson(path.join(beta, 'agent.app.config.json'), { app: { id: 'sdkwork-beta' } });
