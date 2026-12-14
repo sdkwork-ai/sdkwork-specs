@@ -829,6 +829,15 @@ another customer's binding in place:
 6. **A family rebrand** additionally updates `etc/brand-domains.json` (primary and order) and the
    release branding (`OEM_BRANDING_SPEC.md` §11) in the same release; a customer-managed rebrand
    `MUST NOT` touch the family registry.
+7. **A rebrand that targets an unregistered domain is a customer-managed rebrand.** If a rebrand
+   started by putting the new domain into `etc/brand-domains.json` `bases`/`primary`, move it back:
+   `primary`/`bases` stay on registered product bases, the new domain moves to `customerManaged`,
+   and the binding declares `brand.domainClass: "customer-managed"`. The authored default runtime
+   sources (`cloudApiBaseUrl`, `.env.cloud.*`, `runtime-env.<profile>.json`) stay on the registered
+   family; the `--oem <key>` build rewrites the API base to the binding's origin. A registry entry
+   for a customer domain, or an authored source that dials it without a binding, is the
+   migration-in-disguise this section forbids — and it is exactly what produces a fleet-wide CORS
+   re-derivation instead of a local one (`CORS_SPEC.md` §5.2.1).
 
 ## 11. Acceptance Checklist
 
@@ -866,3 +875,6 @@ another customer's binding in place:
 - [ ] The workspace audit classifies every checkout and passes in `--strict` mode.
 - [ ] A rebrand follows §10.5: a new binding key, the predecessor kept until cutover, and no
       hand-duplicated domain literal.
+- [ ] A rebrand to an unregistered domain is declared as `customerManaged` plus a customer-managed
+      binding; the family registry and the authored default runtime sources stay on registered
+      product bases, so no CORS carrier or other module needs re-derivation.
