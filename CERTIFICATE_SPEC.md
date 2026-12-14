@@ -1,7 +1,7 @@
 # Certificate And TLS Lifecycle Standard
 
-- Version: 1.2
-- Scope: TLS certificate inventory layout, coverage-key (domain) directory naming for any public or customer domain, ACME issuance, renewal and atomic publication, TLS serving policy, container and nginx assembly, expiry monitoring, migration from the retired `letsencrypt/` layout
+- Version: 1.5
+- Scope: TLS certificate inventory layout, coverage-key (domain) directory naming for any public or customer domain, ACME issuance (including TencentCloud DNSPod `dns-01`), renewal worker and atomic publication, multi-coverage-key host renewal (one templated timer instance per coverage key), TLS serving policy, container and nginx assembly, expiry monitoring, migration from the retired `letsencrypt/` layout
 - Related: `RUNTIME_DIRECTORY_SPEC.md`, `NGINX_SPEC.md`, `SDKWORK_WEBSERVER_SPEC.md`, `SDKWORK_DEPLOY_SPEC.md`, `DEPLOYMENT_SPEC.md`, `DOCKER_SPEC.md`, `PACKAGING_SPEC.md`, `SECURITY_SPEC.md`, `OPERATIONS_SPEC.md`, `OBSERVABILITY_SPEC.md`, `APP_RUNTIME_TOPOLOGY_NAMING.md`, `APPLICATION_FACTORY_DEPLOYMENT_SPEC.md`, `MIGRATION_SPEC.md`, `TEST_SPEC.md`
 
 This standard is the single authority for where SDKWork stores TLS
@@ -140,7 +140,7 @@ collide):
 
 | Directory | Purpose | Contents |
 | --- | --- | --- |
-| `_acme/` | ACME account and challenge credentials | `accounts/<ca>/account.key` (`0600`), `dns/<provider>.secret` (`0600`), staging state |
+| `_acme/` | ACME account and challenge credentials | `accounts/<ca>/` is the persistent lego storage root for that CA (lego layout: `accounts/<server>/<email>.json` + `<email>.key` (`0600`), `certificates/<cert-name>.{crt,key,issuer.crt,json}`), `dns/<provider>.secret` (`0600`, dotenv form sourced by the renewal worker), `renew-state/<coverage-key>.json` worker backoff state, staging state |
 | `_ca/` | Private CA and mTLS trust material, group-readable by the edge | `chain.pem`, `crl.pem`, `clients.pem`; optional `ca.key` (`0600 root:root`) for signing; a development self-signed CA may use `dev-ca.pem`/`dev-ca.key` and `MUST NOT` be used in production |
 | `_legacy/` | Optional read-only archive during migration | Never referenced by a live configuration |
 
@@ -339,6 +339,10 @@ Rules:
   use `letsencrypt-staging` or a private CA.
 - The issuing CA `MUST` be authorized by a CAA record (RFC 8659) for every
   covered name. A CAA change `MUST` be applied before the first issuance.
+  Absence of a CAA record permits any CA, so a platform zone `SHOULD`
+  publish `0 issue "letsencrypt.org"` together with
+  `0 issuewild "letsencrypt.org"` before first issuance (adding a second
+  issuer such as ZeroSSL to CAA is a deliberate, recorded change).
 - A CA profile is a configuration value, never a path segment. The inventory
   layout is identical for every profile.
 
@@ -357,6 +361,43 @@ Rules:
 - DNS credentials `MUST` be scoped to the minimal zone and stored `0600`.
 - The issuance worker `MUST NOT` log DNS credentials, account keys, or
   challenge tokens.
+- TencentCloud DNSPod zones use the lego `tencentcloud` provider with
+  `--dns-provider tencentcloud`; credentials live in
+  `_acme/dns/tencentcloud.secret` (`0600`) as dotenv lines
+  `TENCENTCLOUD_SECRET_ID=…` / `TENCENTCLOUD_SECRET_KEY=…`, sourced by the
+  renewal worker, never logged and never committed. The credential `MUST`
+  be a sub-account scoped to DNSPod record create/describe/delete on the
+  one zone (not a root/cloud-wide key). Provider propagation is checked
+  against the authoritative nameservers; when a stub resolver has cached a
+  stale `_acme-challenge` TXT answer, the worker passes
+  `--dns-propagation-disable-rns` so authoritative evidence is sufficient
+  (the CA still validates from its own vantage point). Leftover
+  `_acme-challenge` TXT values from an interrupted run are inert (multiple
+  TXT values coexist) and `MAY` be deleted by the operator through the
+  provider API; a stale value from a manual attempt `MUST` be removed
+  before first production issuance so propagation checks are unambiguous.
+  A wildcard-plus-apex SAN pair presents two TXT values at the same
+  `_acme-challenge` FQDN; when the provider's authoritative nodes sync
+  unevenly the CA can observe "No TXT record found" for the second value
+  even though the create API succeeded (observed on DNSPod 2026-12-14:
+  wildcard validated, apex rejected). Unless an apex vhost actually
+  exists, prefer the wildcard-only certificate (`--no-apex`, section 3.2
+  makes the apex SAN optional); if the apex SAN is required, add a fixed
+  propagation wait long enough for every authoritative node to sync.
+  Zone discovery is a separate resolver dependency from propagation: lego
+  finds the hosted zone by walking SOA lookups through the recursive
+  resolvers before it calls the provider API. A zone whose apex is a `CNAME`
+  (for example `sdkwork.com` → `console.noaper.com`, observed 2026-12-14)
+  makes a stub resolver answer SOA/NS queries with only the CNAME chain, so
+  zone discovery walks past the zone to the public suffix and the provider
+  reports `zone com. not found` even though the create API would succeed.
+  For such zones the worker `MUST` pass an explicit `--dns-resolvers` list
+  whose resolvers return the real SOA (`223.5.5.5:53` on the reference host;
+  `SDKWORK_CERT_DNS_RESOLVERS` in the per-key renewal env file, section 6.8)
+  in addition to `--dns-propagation-disable-rns`. Verify resolver behaviour
+  with `dig SOA <zone> @<resolver>` before first issuance on a new zone
+  shape; the authoritative nameservers and public resolvers above return
+  the SOA where the host stub resolver does not.
 
 ### 5.3 Keys And Certificates
 
@@ -366,7 +407,11 @@ Rules:
 - Private keys `MUST` be PKCS#8 PEM (`BEGIN PRIVATE KEY`).
 - Every renewal `MUST` use a new private key; key reuse is forbidden.
 - The ACME account key `MUST` be ECDSA P-256, stored once per CA under
-  `_acme/accounts/<ca>/account.key` (`0600`), and never copied to another host.
+  `_acme/accounts/<ca>/` in the lego storage layout (`0600`), and never
+  copied to another host. Renewal issuance `MUST` reuse that persistent
+  lego path (`--lego-path`); a fresh temporary lego path per issuance
+  creates a new ACME account every time and is forbidden for renewals
+  (it also defeats lego's own duplicate-certificate guard).
 - The CSR `MUST` request exactly the SAN set recorded in `meta.json`; extra
   SANs are a validation error.
 - SAN consolidation is preferred over per-host certificates: one certificate
@@ -464,8 +509,20 @@ Rules:
 
 - Reload `MUST` be preceded by a configuration test and `MUST` be idempotent.
 - The worker `MUST` verify the reloaded certificate by opening a TLS
-  connection with SNI for the coverage key and comparing the leaf
-  fingerprint with the published generation.
+  connection with SNI for a host COVERED by the published certificate and
+  comparing the leaf fingerprint with the published generation. The probe
+  SNI `MUST NOT` be the bare coverage key (apex) for a wildcard-only
+  certificate (`*.example.com` with no apex SAN, section 3.5): the apex is
+  not COVERED, so the edge answers with its default-server certificate and
+  the comparison false-mismatches, rolling back a healthy generation
+  (observed on `api.birdcoder.com` 2026-12-14: SNI `birdcoder.cn` presented
+  the default `*.birdcoder.com` certificate). The shipped worker therefore
+  derives the probe host as `api.<coverage-key>` for a wildcard domain and
+  the exact domain for an exact-host certificate, overridable per coverage
+  key with `--probe-host` / `SDKWORK_CERT_PROBE_HOST` (section 6.8); the
+  override `MUST` name a real virtual host served by that coverage key on
+  the edge being probed, and a wildcard host on an edge with no
+  `api.<coverage-key>` vhost `MUST` set the override explicitly.
 - A reload failure `MUST` roll back `current` to the previous generation,
   reload again, and alert. It `MUST NOT` leave the edge serving a certificate
   different from `meta.json`.
@@ -474,6 +531,12 @@ Rules:
 - When several edges or standalone deployments reference one coverage key, the
   reload step `MUST` cover each of them; record the consumers in the runbook
   and run one successful SNI probe per consumer host.
+- The shipped generator implements this table directly: `--reload` runs
+  `sdkwork-webserver tls reload --coverage-key <key>` when that binary is
+  present and otherwise falls back to the nginx row (`nginx -t`, then
+  `nginx -s reload`) for host-nginx edges. The renewal worker (section 6.8)
+  additionally SNI-probes the published fingerprint and rolls back on
+  mismatch.
 
 ### 6.6 Worker Command Contract
 
@@ -488,6 +551,14 @@ The issuance worker `MUST` expose these operations, with
 | `tls reload --coverage-key <key>` | Reload the edge for one coverage key |
 | `tls revoke --coverage-key <key> --reason <reason>` | Revoke, publish the next generation, and mark the key compromised |
 | `tls inventory [--json]` | Emit the inventory summary defined by section 6.4 |
+
+For host-nginx edges without an `sdkwork-webserver` binary, the shipped
+host worker (`bin/cert-renew.sh`, section 6.8) implements the `renew`
+row (due check, issuance, publication, reload, probe, rollback, backoff)
+and `bin/cert-verify.sh` implements the read side of `status`/`inventory`
+from `meta.json`. The `sdkwork-webserver tls …` family remains the
+edge-native form where that binary exists; both forms share the same
+inventory and lifecycle rules.
 
 ### 6.7 Retention, Revocation, And Audit
 
@@ -506,10 +577,19 @@ The standard ships a Node.js generator and POSIX shell entrypoints:
 
 ```bash
 bin/cert-generate.sh --domain '*.sdkwork.com' --ca acme \
-  --email ops@example.com --dns-provider cloudflare
+  --email ops@example.com --dns-provider cloudflare \
+  --lego-path /etc/sdkwork/certs/_acme/accounts/letsencrypt
+bin/cert-generate.sh --domain '*.birdcoder.com' --ca acme \
+  --email ops@birdcoder.com --dns-provider tencentcloud \
+  --lego-path /etc/sdkwork/certs/_acme/accounts/letsencrypt \
+  --dns-propagation-disable-rns --reload
 bin/cert-generate.sh --domain '*.example.com' --ca self-signed \
   --certs-root "$HOME/.sdkwork/certs"
 bin/cert-verify.sh --certs-root /etc/sdkwork/certs --require-wildcard
+bin/cert-renew.sh --coverage-key birdcoder.com \
+  --email ops@birdcoder.com --dns-provider tencentcloud
+bin/cert-renew.sh --coverage-key birdcoder.com \
+  --email ops@birdcoder.com --dry-run
 ```
 
 `tools/certificates/generate.mjs` and `tools/certificates/verify.mjs` provide
@@ -525,6 +605,114 @@ the same commands without the shell wrapper. Modes:
 Every mode publishes a new `versions/<generation>/`; it `MUST NOT` overwrite an
 existing generation. `--dry-run` prints the plan, `--reload` runs the edge
 reload, and a wildcard ACME request without a DNS provider fails closed.
+
+ACME details the generator handles (verified against lego v5; a v4 binary
+is detected and called with the v4 global-flag shape):
+
+- lego v5 takes every flag on the `run` subcommand
+  (`lego run --path <dir> --accept-tos --email … --dns <provider>`); the
+  generator detects the installed major version and builds the matching
+  shape instead of assuming one.
+- `--lego-path` is the persistent lego storage root. Production issuance
+  and every renewal `MUST` pass the per-CA path
+  (`_acme/accounts/<ca>/`, section 5.3); omitting it keeps the historical
+  throwaway temporary path, which is for one-off manual issuance only.
+- lego's `<cert-name>.crt` bundles leaf + issuer chain. The generator
+  splits it so `cert.pem` is the leaf alone and `fullchain.pem` is exactly
+  `cert.pem` + `chain.pem`; taking the bundled `.crt` as the leaf would
+  duplicate the chain.
+- Staging is isolation, not a publishable generation: `--staging` runs
+  `MUST` use a scratch `--certs-root` and a separate `--lego-path`. A
+  staging certificate presented by a production edge is a defect, and a
+  staging entry in the production lego storage can make the next
+  production `lego run` mistake it for the live certificate.
+- Publication writes a same-filesystem staging directory, `fsync`s the
+  files, renames it to `versions/<generation>/`, and only then flips
+  `current` (section 6.4); an already-existing generation is an error,
+  never an overwrite.
+
+Renewal worker (`tools/certificates/renew.sh`, wrapped by
+`bin/cert-renew.sh`) — one invocation is one daily check for one coverage
+key, implementing section 6.2 end to end:
+
+1. `flock` on `<coverage-key>/.lock`; a held lock skips the run.
+2. Due gate: skip while `meta.json` `renewAfter` is in the future
+   (`--force` overrides).
+3. Failure backoff from `_acme/renew-state/<coverage-key>.json`
+   (30m → 1h → 2h → 4h → 6h, section 6.2); `--force` overrides.
+4. Source `_acme/dns/<provider>.secret`, snapshot the previous `current`,
+   issue via the generator with the persistent `--lego-path` and
+   `--reload`, skipping the recursive-resolver propagation check
+   (section 5.2, overridable with `--dns-resolvers`).
+5. SNI-probe `127.0.0.1:443` with a COVERED host (section 6.5: default
+   `api.<coverage-key>` for a wildcard domain, the exact domain otherwise;
+   override with `--probe-host` / `SDKWORK_CERT_PROBE_HOST`, port with
+   `--probe-port` / `SDKWORK_CERT_PROBE_PORT`, disable with `--no-probe`)
+   and compare the presented fingerprint with `meta.json`; on mismatch
+   roll `current` back to the previous generation, reload again, and
+   record a failure. The probe is skipped on first issuance, when no
+   consumer has switched to the new generation yet.
+6. On success reset the backoff state and prune `versions/` to the active
+   generation plus the two previous ones (section 6.7), enumerating exact
+   generation paths.
+
+Host installation: copy `bin/cert-{generate,verify,renew}.sh` and
+`tools/certificates/` to `/usr/local/lib/sdkwork/certificate-tools`,
+install `tools/certificates/systemd/sdkwork-certificate-renew.{service,timer}`
+to `/etc/systemd/system/`, override the `Environment=` values per host
+(drop-in `sdkwork-certificate-renew.service.d/override.conf`), then
+`systemctl daemon-reload && systemctl enable --now sdkwork-certificate-renew.timer`.
+The timer fires daily with `RandomizedDelaySec=2h` (section 6.2 jitter);
+`Persistent=true` runs a missed check at boot.
+
+Multi-coverage-key hosts: one edge host commonly serves several base
+domains from one inventory (for example `birdcoder.com` and
+`sdkwork.com` on `api.birdcoder.com`), and the plain unit renews exactly
+one coverage key. Such a host `MUST` instead install the templated units
+`tools/certificates/systemd/sdkwork-certificate-renew@.{service,timer}` and
+enable one timer instance per coverage key, named by the coverage key
+itself:
+
+```bash
+install -m 0644 tools/certificates/systemd/sdkwork-certificate-renew@.service \
+  tools/certificates/systemd/sdkwork-certificate-renew@.timer /etc/systemd/system/
+# /etc/sdkwork/certificate-renew/<coverage-key>.env, 0600 root:root, one per key:
+#   SDKWORK_CERT_EMAIL=ops@birdcoder.com
+#   SDKWORK_CERT_DOMAIN=*.sdkwork.com
+#   SDKWORK_CERT_DNS_PROVIDER=tencentcloud
+#   SDKWORK_CERT_NO_APEX=1
+#   SDKWORK_CERT_PROBE_HOST=api.example.com # covered vhost on this edge (§6.5);
+#                                             # default is api.<coverage-key> for
+#                                             # a wildcard, set when that vhost
+#                                             # is not served here
+#   SDKWORK_CERT_DNS_RESOLVERS=223.5.5.5:53   # only for zones whose stub
+#                                             # resolver cannot find the SOA (§5.2)
+systemctl daemon-reload
+systemctl enable --now sdkwork-certificate-renew@birdcoder.com.timer
+systemctl enable --now sdkwork-certificate-renew@sdkwork.com.timer
+```
+
+Rules:
+
+- The instance name (`%i`) is the coverage key; `cert-renew.sh` reads the
+  remaining per-key values (`SDKWORK_CERT_EMAIL`, `SDKWORK_CERT_DOMAIN`,
+  `SDKWORK_CERT_DNS_PROVIDER`, `SDKWORK_CERT_NO_APEX`,
+  `SDKWORK_CERT_PROBE_HOST`, `SDKWORK_CERT_DNS_RESOLVERS`) from the
+  environment file named `/etc/sdkwork/certificate-renew/%i.env`.
+- The env file `MUST NOT` contain DNS provider credentials; those stay in
+  `_acme/dns/<provider>.secret` (`0600`, section 2.5) and are sourced by the
+  worker per issuance.
+- A host whose inventory defines a coverage key `MUST` have exactly
+  one enabled renewal timer for that key: either the plain timer (single-key
+  hosts) or one template instance, never both, and never none. Migrating a
+  host from the plain unit to template instances means disabling the plain
+  timer and enabling one instance per coverage key in the same maintenance
+  step, then dry-running every instance (`cert-renew.sh --coverage-key <key>
+  --email <addr> --dry-run`).
+- All instances on one host `MAY` share one ACME account email and the
+  persistent lego path (`_acme/accounts/<ca>/`, section 5.3); each coverage
+  key still locks (`<key>/.lock`), backs off (`_acme/renew-state/<key>.json`),
+  and probes independently.
 
 ## 7. TLS Serving Policy
 
@@ -699,7 +887,12 @@ node tools/check-certificate-standard.mjs --root <module-root> --certs-root /etc
 node tools/check-certificate-standard.mjs --root <module-root> \
   --certs-root /etc/sdkwork/certs --require-wildcard
 bin/cert-verify.sh --certs-root /etc/sdkwork/certs --require-wildcard
+bin/cert-renew.sh --coverage-key <key> --email <addr> --dry-run
 node --test tools/check-certificate-standard.test.mjs
+node --test tools/certificates/generate.test.mjs
+node --test tools/certificates/systemd-units.test.mjs
+systemd-analyze verify /etc/systemd/system/sdkwork-certificate-renew*@*.service \
+  /etc/systemd/system/sdkwork-certificate-renew*@*.timer
 ```
 
 The checker validates:
@@ -754,6 +947,10 @@ topology gate; the certificate checker validates the certificate side only.
       staging or a private CA.
 - [ ] Renewal triggers at `max(30 days, 1/3 lifetime)`, backs off on failure,
       and publishes through one atomic `current` rename.
+- [ ] On a multi-coverage-key host, exactly one renewal timer instance is
+      enabled per coverage key (plain unit or template instance, never both),
+      each dry-run passes, and DNS credentials exist only in
+      `_acme/dns/<provider>.secret`, never in a systemd env file.
 - [ ] Reload is configuration-tested, idempotent, and verified by a TLS probe;
       failure rolls back to the previous generation.
 - [ ] TLS 1.0/1.1, HPKP, forbidden ciphers, and session tickets are absent;

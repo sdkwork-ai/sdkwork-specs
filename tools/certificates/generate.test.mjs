@@ -148,6 +148,56 @@ test('imports a fullchain and private key', { skip: !hasOpenSSL }, () => {
   cleanup(root);
 });
 
+test('readLegoOutput splits a bundled lego .crt into leaf and chain', { skip: !hasOpenSSL }, async () => {
+  const { readLegoOutput, parseCertificate } = await import('./lib.mjs');
+  const root = makeRoot();
+  const certsRoot = path.join(root, 'certs');
+  const generated = run(GENERATE, [
+    '--domain', '*.example.com',
+    '--ca', 'self-signed',
+    '--certs-root', certsRoot,
+    '--days', '2',
+  ]);
+  assert.equal(generated.status, 0, generated.stderr);
+
+  // lego (v5) writes certificates/<cert-name>.crt bundling leaf + issuer
+  // chain, a separate .issuer.crt, and the .key — flat files, not a
+  // subdirectory, and the .crt is NOT the leaf alone.
+  const legoDir = path.join(root, 'lego');
+  const certDir = path.join(legoDir, 'certificates');
+  fs.mkdirSync(certDir, { recursive: true });
+  const inventory = path.join(certsRoot, 'example.com');
+  fs.copyFileSync(path.join(inventory, 'fullchain.pem'), path.join(certDir, '_.example.com.crt'));
+  fs.copyFileSync(path.join(inventory, 'chain.pem'), path.join(certDir, '_.example.com.issuer.crt'));
+  fs.copyFileSync(path.join(inventory, 'privkey.pem'), path.join(certDir, '_.example.com.key'));
+
+  const output = readLegoOutput(legoDir);
+  assert.equal(output.certPem.split('BEGIN CERTIFICATE').length - 1, 1);
+  assert.equal(output.chainPem.split('BEGIN CERTIFICATE').length - 1, 1);
+  assert.deepEqual(parseCertificate(output.certPem).wildcards, ['*.example.com']);
+  cleanup(root);
+});
+
+test('ACME dry-run with --lego-path prints the persistent lego run command', () => {
+  const root = makeRoot();
+  const certsRoot = path.join(root, 'certs');
+  const legoPath = path.join(root, 'lego-store');
+  const result = run(GENERATE, [
+    '--domain', '*.example.com',
+    '--ca', 'acme',
+    '--email', 'ops@example.com',
+    '--dns-provider', 'tencentcloud',
+    '--lego-path', legoPath,
+    '--certs-root', certsRoot,
+    '--dry-run',
+  ]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /--path /u);
+  assert.ok(result.stdout.includes(legoPath), result.stdout);
+  assert.match(result.stdout, /--dns tencentcloud/u);
+  cleanup(root);
+});
+
 test('ACME dry-run prints the wildcard dns-01 command without lego', () => {
   const root = makeRoot();
   const certsRoot = path.join(root, 'certs');

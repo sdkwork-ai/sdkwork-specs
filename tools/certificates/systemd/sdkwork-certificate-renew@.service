@@ -1,0 +1,39 @@
+# SDKWork certificate renewal check, one instance per coverage key
+# (CERTIFICATE_SPEC.md sections 6.2, 6.8).
+#
+# Multi-base-domain hosts (for example birdcoder.com plus sdkwork.com on one
+# edge) enable one template instance per coverage key:
+#
+#   systemctl enable --now sdkwork-certificate-renew@birdcoder.com.timer
+#   systemctl enable --now sdkwork-certificate-renew@sdkwork.com.timer
+#
+# Each instance reads /etc/sdkwork/certificate-renew/<coverage-key>.env
+# (0600 root:root, dotenv form) with the per-key values the renewal worker
+# also accepts from the environment:
+#
+#   SDKWORK_CERT_EMAIL=ops@birdcoder.com
+#   SDKWORK_CERT_DOMAIN=*.sdkwork.com
+#   SDKWORK_CERT_DNS_PROVIDER=tencentcloud
+#   SDKWORK_CERT_NO_APEX=1
+#   SDKWORK_CERT_PROBE_HOST=api.sdkwork.com   (COVERED vhost on this edge;
+#                                             default api.<key> for a wildcard)
+#   SDKWORK_CERT_DNS_RESOLVERS=223.5.5.5:53   (only when the stub resolver
+#                                             cannot find the zone, section 5.2)
+#
+# The coverage key itself is the instance name (%i); the DNS provider
+# credential stays in _acme/dns/<provider>.secret (section 2.5) and MUST NOT
+# be copied into the env file. The plain sdkwork-certificate-renew.service
+# remains for single-key hosts; a plain unit and a template instance for the
+# same coverage key MUST NOT both be enabled.
+#
+# Install the certificate tooling at /usr/local/lib/sdkwork/certificate-tools
+# (bin/ + tools/certificates/ from sdkwork-specs) before enabling the timer.
+[Unit]
+Description=SDKWork certificate renewal check for %i
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/sdkwork/certificate-renew/%i.env
+ExecStart=/usr/local/lib/sdkwork/certificate-tools/bin/cert-renew.sh --coverage-key %i

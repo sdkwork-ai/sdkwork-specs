@@ -1,0 +1,27 @@
+# SDKWork certificate renewal check (CERTIFICATE_SPEC.md sections 6.2, 6.8).
+#
+# Template: override the Environment= values per host/coverage key, e.g.
+# with a drop-in at
+# /etc/systemd/system/sdkwork-certificate-renew.service.d/override.conf:
+#
+#   [Service]
+#   Environment=SDKWORK_CERT_COVERAGE_KEY=birdcoder.com
+#   Environment=SDKWORK_CERT_DOMAIN=*.birdcoder.com
+#   Environment=SDKWORK_CERT_EMAIL=ops@birdcoder.com
+#   Environment=SDKWORK_CERT_DNS_PROVIDER=tencentcloud
+#   Environment=SDKWORK_CERT_NO_APEX=1   (wildcard-only certificate, §5.2)
+#
+# Install the certificate tooling at /usr/local/lib/sdkwork/certificate-tools
+# (bin/ + tools/certificates/ from sdkwork-specs) before enabling the timer.
+[Unit]
+Description=SDKWork certificate renewal check
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Environment=SDKWORK_CERT_COVERAGE_KEY=example.com
+Environment=SDKWORK_CERT_DOMAIN=*.example.com
+Environment=SDKWORK_CERT_EMAIL=ops@example.com
+Environment=SDKWORK_CERT_DNS_PROVIDER=tencentcloud
+ExecStart=/usr/local/lib/sdkwork/certificate-tools/bin/cert-renew.sh --coverage-key ${SDKWORK_CERT_COVERAGE_KEY} --domain ${SDKWORK_CERT_DOMAIN} --email ${SDKWORK_CERT_EMAIL} --dns-provider ${SDKWORK_CERT_DNS_PROVIDER}

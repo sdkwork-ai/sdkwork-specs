@@ -1,0 +1,12 @@
+# Daily renewal check in a randomized window (CERTIFICATE_SPEC.md section 6.2).
+[Unit]
+Description=Daily SDKWork certificate renewal check
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=2h
+Persistent=true
+Unit=sdkwork-certificate-renew.service
+
+[Install]
+WantedBy=timers.target

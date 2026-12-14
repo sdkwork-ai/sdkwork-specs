@@ -2,7 +2,7 @@
 
 Authority: `CERTIFICATE_SPEC.md` sections 2, 3, 5, 6, and 11.
 
-These tools issue, import, publish, and verify certificates in the canonical
+These tools issue, import, publish, renew, and verify certificates in the canonical
 inventory:
 
 ```text
@@ -24,12 +24,21 @@ switched with one rename. An existing generation is never overwritten.
 Wildcard (production, `dns-01`):
 
 ```sh
+# Persistent lego storage is mandatory for renewal reuse (CERTIFICATE_SPEC.md §5.3):
 bin/cert-generate.sh \
   --domain '*.sdkwork.com' \
   --ca acme \
   --email ops@example.com \
-  --dns-provider cloudflare
+  --dns-provider cloudflare \
+  --lego-path /etc/sdkwork/certs/_acme/accounts/letsencrypt
 ```
+
+TencentCloud DNSPod zones use `--dns-provider tencentcloud` with
+`TENCENTCLOUD_SECRET_ID` / `TENCENTCLOUD_SECRET_KEY` from
+`/etc/sdkwork/certs/_acme/dns/tencentcloud.secret` (`0600`, dotenv).
+Add `--dns-propagation-disable-rns` when a stub resolver has cached a
+stale `_acme-challenge` TXT answer. Staging runs must use a scratch
+`--certs-root` and a separate `--lego-path`.
 
 `--dns-provider manual` prints a DNS TXT challenge and waits for confirmation.
 For an exact host, `--ca acme` uses `http-01` with `--webroot`
@@ -68,6 +77,36 @@ bin/cert-generate.sh --domain '*.sdkwork.com' --import-dir /root/imported-cert
 The import directory must contain `privkey.pem` plus either `fullchain.pem` or
 `cert.pem` and optional `chain.pem`.
 
+## Renew (host worker)
+
+`bin/cert-renew.sh` is the daily renewal check (`CERTIFICATE_SPEC.md` §6.2/§6.8):
+coverage-key lock, `renewAfter` due gate, failure backoff
+(30m → 1h → 2h → 4h → 6h), SNI probe with rollback, and generation
+retention pruning. It runs on the host as root, never in a container:
+
+```sh
+bin/cert-renew.sh --coverage-key sdkwork.com --email ops@example.com \
+  --dns-provider cloudflare
+bin/cert-renew.sh --coverage-key sdkwork.com --email ops@example.com --dry-run
+```
+
+Install `tools/certificates/systemd/sdkwork-certificate-renew.{service,timer}`
+on the host and override the `Environment=` values per coverage key
+(drop-in), then `systemctl enable --now sdkwork-certificate-renew.timer`.
+
+Multi-coverage-key hosts (one edge serving several base domains, for
+example `birdcoder.com` plus `sdkwork.com`) use the templated units
+`sdkwork-certificate-renew@.{service,timer}` instead: one timer instance
+per coverage key (`systemctl enable --now
+sdkwork-certificate-renew@sdkwork.com.timer`), with per-key values in
+`/etc/sdkwork/certificate-renew/<coverage-key>.env` (`0600 root:root`:
+`SDKWORK_CERT_EMAIL`, `SDKWORK_CERT_DOMAIN`, `SDKWORK_CERT_DNS_PROVIDER`,
+optional `SDKWORK_CERT_NO_APEX=1` and `SDKWORK_CERT_DNS_RESOLVERS` — the
+latter for zones whose stub resolver cannot find the SOA, see
+`CERTIFICATE_SPEC.md` §5.2). DNS credentials stay only in
+`_acme/dns/<provider>.secret`. Never enable the plain timer and a template
+instance for the same coverage key (`CERTIFICATE_SPEC.md` §6.8).
+
 ## Verify
 
 ```sh
@@ -83,13 +122,16 @@ wildcard SAN `*.<coverage-key>`. Use it for platform base-domain inventories.
 ## Reload And Safety
 
 - `--reload` invokes `sdkwork-webserver tls reload --coverage-key <key>` when
-  the binary is on `PATH`; otherwise the command is printed.
+  the binary is on `PATH`; on host-nginx edges it falls back to
+  `nginx -t && nginx -s reload` (CERTIFICATE_SPEC.md §6.5).
 - ACME runs on the host, never inside a container.
 - `--dry-run` prints the ACME command or the publication plan without writing
   the inventory.
 - A wildcard ACME request requires `--dns-provider`; `http-01` cannot issue a
   wildcard.
-- `--staging` uses the Let's Encrypt staging directory.
+- `--staging` uses the Let's Encrypt staging directory; it must use a
+  scratch `--certs-root` and a separate `--lego-path` so a staging
+  certificate can never be published to or mistaken for production.
 
 ## Align Module Documentation
 
