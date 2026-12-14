@@ -107,6 +107,16 @@ function isApplicationRoot(dir) {
   return isFile(path.join(dir, 'index.html')) || isFile(path.join(dir, 'agent.app.config.json'));
 }
 
+/**
+ * Backups, vendored upstream trees, and test fixtures are not deployable application roots.
+ * Their configs are never built for release and must not be forced into this policy.
+ */
+function isNonDeployableTree(dir) {
+  const relative = path.relative(repositoryRoot, dir).replaceAll('\\', '/');
+  return /(^|\/)(backup|backups|external|vendor|third_party)(\/|$)/u.test(relative)
+    || /(^|\/)tests?\/fixtures?(\/|$)/u.test(relative);
+}
+
 function viteConfigOf(dir) {
   return readDir(dir).map((entry) => entry.name).find((name) => VITE_CONFIG_NAMES.has(name)) ?? null;
 }
@@ -160,9 +170,9 @@ for (const { dir, pkg } of packages) {
   const relative = path.relative(repositoryRoot, dir).replaceAll('\\', '/') || '.';
   const dependencies = pkg.dependencies ?? {};
   const ownsReact = Boolean(dependencies.react || dependencies['react-dom']);
-  const applicationRoot = isApplicationRoot(dir);
+  const applicationRoot = isApplicationRoot(dir) && !isNonDeployableTree(dir);
 
-  if (ownsReact && !applicationRoot) {
+  if (ownsReact && !applicationRoot && !isNonDeployableTree(dir)) {
     violations.push(
       `${relative}: library "${pkg.name ?? '?'}" declares `
       + `${[dependencies.react ? 'react' : null, dependencies['react-dom'] ? 'react-dom' : null].filter(Boolean).join(' + ')} `
@@ -185,12 +195,25 @@ for (const { dir, pkg } of packages) {
   }
 }
 
+/**
+ * A repository that still hosts a React 18 application is a deliberate separate migration;
+ * its lockfile legitimately resolves both React lines until that application is migrated.
+ */
+const hostsReact18Application = packages.some(({ dir, pkg }) => {
+  if (!isApplicationRoot(dir) || isNonDeployableTree(dir)) {
+    return false;
+  }
+  const spec = pkg.dependencies?.react ?? pkg.devDependencies?.react;
+  return Boolean(spec && /^[\^~]?18\./u.test(String(spec)));
+});
+
 // Rule C — one React version per workspace lockfile.
 const lockPath = path.join(repositoryRoot, 'pnpm-lock.yaml');
-if (isFile(lockPath)) {
+if (isFile(lockPath) && !hostsReact18Application) {
   const lock = fs.readFileSync(lockPath, 'utf8');
   const versions = new Set();
-  for (const match of lock.matchAll(/^ {2}react@([\d][^(:]*?)(?:\(|:)/gmu)) {
+  // Snapshot keys only: an override key (`react@19.2.4: 19.3.1`) pins a range, it does not resolve one.
+  for (const match of lock.matchAll(/^ {2}react@([\d.]+)(?:\([^)]*\))?:\s*$/gmu)) {
     versions.add(match[1]);
   }
   if (versions.size > 1) {
