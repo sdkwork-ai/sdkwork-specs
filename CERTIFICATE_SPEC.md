@@ -1,7 +1,7 @@
 # Certificate And TLS Lifecycle Standard
 
-- Version: 1.3
-- Scope: TLS certificate inventory layout, coverage-key (domain) directory naming for any public or customer domain, ACME issuance (including TencentCloud DNSPod `dns-01`), renewal worker and atomic publication, TLS serving policy, container and nginx assembly, expiry monitoring, migration from the retired `letsencrypt/` layout
+- Version: 1.4
+- Scope: TLS certificate inventory layout, coverage-key (domain) directory naming for any public or customer domain, ACME issuance (including TencentCloud DNSPod `dns-01`), renewal worker and atomic publication, multi-coverage-key host renewal (one templated timer instance per coverage key), TLS serving policy, container and nginx assembly, expiry monitoring, migration from the retired `letsencrypt/` layout
 - Related: `RUNTIME_DIRECTORY_SPEC.md`, `NGINX_SPEC.md`, `SDKWORK_WEBSERVER_SPEC.md`, `SDKWORK_DEPLOY_SPEC.md`, `DEPLOYMENT_SPEC.md`, `DOCKER_SPEC.md`, `PACKAGING_SPEC.md`, `SECURITY_SPEC.md`, `OPERATIONS_SPEC.md`, `OBSERVABILITY_SPEC.md`, `APP_RUNTIME_TOPOLOGY_NAMING.md`, `APPLICATION_FACTORY_DEPLOYMENT_SPEC.md`, `MIGRATION_SPEC.md`, `TEST_SPEC.md`
 
 This standard is the single authority for where SDKWork stores TLS
@@ -384,6 +384,20 @@ Rules:
   exists, prefer the wildcard-only certificate (`--no-apex`, section 3.2
   makes the apex SAN optional); if the apex SAN is required, add a fixed
   propagation wait long enough for every authoritative node to sync.
+  Zone discovery is a separate resolver dependency from propagation: lego
+  finds the hosted zone by walking SOA lookups through the recursive
+  resolvers before it calls the provider API. A zone whose apex is a `CNAME`
+  (for example `sdkwork.com` → `console.noaper.com`, observed 2026-12-14)
+  makes a stub resolver answer SOA/NS queries with only the CNAME chain, so
+  zone discovery walks past the zone to the public suffix and the provider
+  reports `zone com. not found` even though the create API would succeed.
+  For such zones the worker `MUST` pass an explicit `--dns-resolvers` list
+  whose resolvers return the real SOA (`223.5.5.5:53` on the reference host;
+  `SDKWORK_CERT_DNS_RESOLVERS` in the per-key renewal env file, section 6.8)
+  in addition to `--dns-propagation-disable-rns`. Verify resolver behaviour
+  with `dig SOA <zone> @<resolver>` before first issuance on a new zone
+  shape; the authoritative nameservers and public resolvers above return
+  the SOA where the host stub resolver does not.
 
 ### 5.3 Keys And Certificates
 
@@ -637,6 +651,51 @@ to `/etc/systemd/system/`, override the `Environment=` values per host
 The timer fires daily with `RandomizedDelaySec=2h` (section 6.2 jitter);
 `Persistent=true` runs a missed check at boot.
 
+Multi-coverage-key hosts: one edge host commonly serves several base
+domains from one inventory (for example `birdcoder.com` and
+`sdkwork.com` on `api.birdcoder.com`), and the plain unit renews exactly
+one coverage key. Such a host `MUST` instead install the templated units
+`tools/certificates/systemd/sdkwork-certificate-renew@.{service,timer}` and
+enable one timer instance per coverage key, named by the coverage key
+itself:
+
+```bash
+install -m 0644 tools/certificates/systemd/sdkwork-certificate-renew@.service \
+  tools/certificates/systemd/sdkwork-certificate-renew@.timer /etc/systemd/system/
+# /etc/sdkwork/certificate-renew/<coverage-key>.env, 0600 root:root, one per key:
+#   SDKWORK_CERT_EMAIL=ops@birdcoder.com
+#   SDKWORK_CERT_DOMAIN=*.sdkwork.com
+#   SDKWORK_CERT_DNS_PROVIDER=tencentcloud
+#   SDKWORK_CERT_NO_APEX=1
+#   SDKWORK_CERT_DNS_RESOLVERS=223.5.5.5:53   # only for zones whose stub
+#                                             # resolver cannot find the SOA (§5.2)
+systemctl daemon-reload
+systemctl enable --now sdkwork-certificate-renew@birdcoder.com.timer
+systemctl enable --now sdkwork-certificate-renew@sdkwork.com.timer
+```
+
+Rules:
+
+- The instance name (`%i`) is the coverage key; `cert-renew.sh` reads the
+  remaining per-key values (`SDKWORK_CERT_EMAIL`, `SDKWORK_CERT_DOMAIN`,
+  `SDKWORK_CERT_DNS_PROVIDER`, `SDKWORK_CERT_NO_APEX`,
+  `SDKWORK_CERT_DNS_RESOLVERS`) from the environment file named
+  `/etc/sdkwork/certificate-renew/%i.env`.
+- The env file `MUST NOT` contain DNS provider credentials; those stay in
+  `_acme/dns/<provider>.secret` (`0600`, section 2.5) and are sourced by the
+  worker per issuance.
+- A host whose inventory defines a coverage key `MUST` have exactly
+  one enabled renewal timer for that key: either the plain timer (single-key
+  hosts) or one template instance, never both, and never none. Migrating a
+  host from the plain unit to template instances means disabling the plain
+  timer and enabling one instance per coverage key in the same maintenance
+  step, then dry-running every instance (`cert-renew.sh --coverage-key <key>
+  --email <addr> --dry-run`).
+- All instances on one host `MAY` share one ACME account email and the
+  persistent lego path (`_acme/accounts/<ca>/`, section 5.3); each coverage
+  key still locks (`<key>/.lock`), backs off (`_acme/renew-state/<key>.json`),
+  and probes independently.
+
 ## 7. TLS Serving Policy
 
 | Area | Requirement |
@@ -813,6 +872,9 @@ bin/cert-verify.sh --certs-root /etc/sdkwork/certs --require-wildcard
 bin/cert-renew.sh --coverage-key <key> --email <addr> --dry-run
 node --test tools/check-certificate-standard.test.mjs
 node --test tools/certificates/generate.test.mjs
+node --test tools/certificates/systemd-units.test.mjs
+systemd-analyze verify /etc/systemd/system/sdkwork-certificate-renew*@*.service \
+  /etc/systemd/system/sdkwork-certificate-renew*@*.timer
 ```
 
 The checker validates:
@@ -867,6 +929,10 @@ topology gate; the certificate checker validates the certificate side only.
       staging or a private CA.
 - [ ] Renewal triggers at `max(30 days, 1/3 lifetime)`, backs off on failure,
       and publishes through one atomic `current` rename.
+- [ ] On a multi-coverage-key host, exactly one renewal timer instance is
+      enabled per coverage key (plain unit or template instance, never both),
+      each dry-run passes, and DNS credentials exist only in
+      `_acme/dns/<provider>.secret`, never in a systemd env file.
 - [ ] Reload is configuration-tested, idempotent, and verified by a TLS probe;
       failure rolls back to the previous generation.
 - [ ] TLS 1.0/1.1, HPKP, forbidden ciphers, and session tickets are absent;

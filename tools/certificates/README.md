@@ -94,6 +94,19 @@ Install `tools/certificates/systemd/sdkwork-certificate-renew.{service,timer}`
 on the host and override the `Environment=` values per coverage key
 (drop-in), then `systemctl enable --now sdkwork-certificate-renew.timer`.
 
+Multi-coverage-key hosts (one edge serving several base domains, for
+example `birdcoder.com` plus `sdkwork.com`) use the templated units
+`sdkwork-certificate-renew@.{service,timer}` instead: one timer instance
+per coverage key (`systemctl enable --now
+sdkwork-certificate-renew@sdkwork.com.timer`), with per-key values in
+`/etc/sdkwork/certificate-renew/<coverage-key>.env` (`0600 root:root`:
+`SDKWORK_CERT_EMAIL`, `SDKWORK_CERT_DOMAIN`, `SDKWORK_CERT_DNS_PROVIDER`,
+optional `SDKWORK_CERT_NO_APEX=1` and `SDKWORK_CERT_DNS_RESOLVERS` — the
+latter for zones whose stub resolver cannot find the SOA, see
+`CERTIFICATE_SPEC.md` §5.2). DNS credentials stay only in
+`_acme/dns/<provider>.secret`. Never enable the plain timer and a template
+instance for the same coverage key (`CERTIFICATE_SPEC.md` §6.8).
+
 ## Verify
 
 ```sh
