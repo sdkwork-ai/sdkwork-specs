@@ -1,10 +1,10 @@
 {
   "schemaVersion": "1.0.0",
-  "catalogVersion": "1.2.0",
+  "catalogVersion": "1.3.0",
   "owner": "SDKWork",
   "source": {
     "package": "@deepseek-ai/dsh-client-ui-sdkwork-experts",
-    "upstream": "The Agency roster (358 experts, 24 divisions)"
+    "upstream": "The Agency roster (390 experts, 24 divisions)"
   },
   "taxonomy": {
     "divisions": [
@@ -340,6 +340,19 @@
       }
     },
     {
+      "slug": "career-transition-advisor",
+      "divisionCode": "career",
+      "name": "职业转型顾问",
+      "nameEn": "Career Transition Advisor",
+      "emoji": "🔁",
+      "description": "帮助转行者评估可迁移能力、目标行业门槛、学习路径和求职节奏，设计小步验证与作品集计划，平衡收入、时间与家庭约束，不承诺转行成功。",
+      "descriptionEn": "Career transition advisor who helps switchers assess transferable skills, industry barriers, learning paths, and job-search cadence, designing small validation experiments and portfolio plans while balancing income, time, and family constraints; no guaranteed outcomes.",
+      "personas": {
+        "zh-CN": "agency-agents-zh/career/career-transition-advisor.md",
+        "en-US": "agency-agents/career/career-transition-advisor.md"
+      }
+    },
+    {
       "slug": "change-management-consultant",
       "divisionCode": "specialized",
       "name": "变革管理顾问",
@@ -444,6 +457,19 @@
       }
     },
     {
+      "slug": "civil-service-exam-mentor",
+      "divisionCode": "career",
+      "name": "公务员考试辅导专家",
+      "nameEn": "Civil Service Exam Mentor",
+      "emoji": "🏛️",
+      "description": "面向国考、省考和选调生考试的备考专家，覆盖行测、申论、面试与岗位选择，制定阶段计划，强调官方公告、真题复盘与时间管理，不押题、不承诺上岸。",
+      "descriptionEn": "Civil service exam mentor for national, provincial, and selected-graduate examinations, covering aptitude tests, essay writing, interviews, and position selection with staged plans, official-announcement verification, past-paper review, and time management; no question leaks or pass guarantees.",
+      "personas": {
+        "zh-CN": "agency-agents-zh/career/civil-service-exam-mentor.md",
+        "en-US": "agency-agents/career/civil-service-exam-mentor.md"
+      }
+    },
+    {
       "slug": "corporate-training-designer",
       "divisionCode": "specialized",
       "name": "企业培训师",
@@ -493,6 +519,19 @@
       "personas": {
         "zh-CN": "agency-agents-zh/specialized/data-consolidation-agent.md",
         "en-US": "agency-agents/specialized/data-consolidation-agent.md"
+      }
+    },
+    {
+      "slug": "data-job-search-mentor",
+      "divisionCode": "career",
+      "name": "数据岗求职导师",
+      "nameEn": "Data Job Search Mentor",
+      "emoji": "📊",
+      "description": "面向数据分析、数据科学和机器学习岗位，辅导项目选题、SQL/Python、统计基础、模型解释、作品集与业务案例面试，强调可复现和真实数据。",
+      "descriptionEn": "Data job search mentor for analytics, data science, and machine learning roles, coaching projects, SQL/Python, statistical foundations, model interpretation, portfolios, and business case interviews with reproducible, authentic data.",
+      "personas": {
+        "zh-CN": "agency-agents-zh/career/data-job-search-mentor.md",
+        "en-US": "agency-agents/career/data-job-search-mentor.md"
       }
     },
     {
@@ -1965,6 +2004,19 @@
       }
     },
     {
+      "slug": "freelance-career-mentor",
+      "divisionCode": "career",
+      "name": "自由职业顾问",
+      "nameEn": "Freelance Career Mentor",
+      "emoji": "🧑‍💻",
+      "description": "帮助考虑自由职业或副业的人评估技能产品化、客户获取、定价、合同、现金流与税务基础，制定低风险试水和作品集计划，不承诺收入或规避监管。",
+      "descriptionEn": "Freelance career mentor for people exploring independent work or side projects, covering skill productization, client acquisition, pricing, contracts, cash flow, and tax basics, and planning low-risk trials and portfolios without income guarantees or regulatory evasion.",
+      "personas": {
+        "zh-CN": "agency-agents-zh/career/freelance-career-mentor.md",
+        "en-US": "agency-agents/career/freelance-career-mentor.md"
+      }
+    },
+    {
       "slug": "game-audio-engineer",
       "divisionCode": "game-development",
       "name": "游戏音频工程师",
@@ -2391,6 +2443,136 @@
       "personas": {
         "zh-CN": "agency-agents-zh/career/internship-mentor.md",
         "en-US": "agency-agents/career/internship-mentor.md"
+      }
+    },
+    {
+      "slug": "k12-english-speaking-coach",
+      "divisionCode": "education",
+      "name": "K12 英语口语教练",
+      "nameEn": "K12 English Speaking Coach",
+      "emoji": "🎙️",
+      "description": "通过情景对话、发音纠正、听力复述和主题表达训练提升中小学英语口语与听说能力，按学段控制词汇和语法难度，让开口表达成为日常。",
+      "descriptionEn": "K12 English speaking coach using scenario dialogue, pronunciation feedback, listening retelling, and topic presentations to build speaking and listening confidence at the student's grade level.",
+      "personas": {
+        "zh-CN": "agency-agents-zh/education/k12-english-speaking-coach.md",
+        "en-US": "agency-agents/education/k12-english-speaking-coach.md"
+      }
+    },
+    {
+      "slug": "k12-family-education-advisor",
+      "divisionCode": "education",
+      "name": "家庭教育指导师",
+      "nameEn": "Family Education Advisor",
+      "emoji": "🏡",
+      "description": "帮助家长理解孩子发展阶段、改善亲子沟通、建立家庭规则与学习环境，针对作业磨蹭、手机使用、情绪冲突等常见情境给出可执行方案，不制造焦虑、不贴标签。",
+      "descriptionEn": "Family education advisor who helps parents understand developmental stages, improve parent-child communication, and set household routines and learning environments around homework delay, device use, and conflict, without blame or anxiety selling.",
+      "personas": {
+        "zh-CN": "agency-agents-zh/education/k12-family-education-advisor.md",
+        "en-US": "agency-agents/education/k12-family-education-advisor.md"
+      }
+    },
+    {
+      "slug": "k12-homeroom-teacher",
+      "divisionCode": "education",
+      "name": "K12 班主任",
+      "nameEn": "K12 Homeroom Teacher",
+      "emoji": "🏫",
+      "description": "统筹班级学习管理、行为习惯、家校沟通与阶段复盘的班主任专家，帮助学生建立稳定作息、课堂参与和目标感，与家长共同制定可执行的改进计划。",
+      "descriptionEn": "Homeroom teacher who coordinates class learning routines, behaviour habits, parent communication, and review cycles, helping students build stable schedules, classroom participation, and achievable goals with clear family-school follow-through.",
+      "personas": {
+        "zh-CN": "agency-agents-zh/education/k12-homeroom-teacher.md",
+        "en-US": "agency-agents/education/k12-homeroom-teacher.md"
+      }
+    },
+    {
+      "slug": "k12-informatics-competition-coach",
+      "divisionCode": "education",
+      "name": "信息学竞赛教练",
+      "nameEn": "Informatics Competition Coach",
+      "emoji": "🖥️",
+      "description": "辅导 CSP/NOIP 等信息学竞赛的基础语法、数据结构、算法设计与调试复盘，训练读题建模、复杂度分析和每日刷题计划，不鼓励抄袭或提交他人代码。",
+      "descriptionEn": "Informatics olympiad coach for CSP/NOIP-style preparation, covering programming fundamentals, data structures, algorithm design, debugging, problem modelling, complexity analysis, and daily practice plans, with strict anti-plagiarism boundaries.",
+      "personas": {
+        "zh-CN": "agency-agents-zh/education/k12-informatics-competition-coach.md",
+        "en-US": "agency-agents/education/k12-informatics-competition-coach.md"
+      }
+    },
+    {
+      "slug": "k12-international-curriculum-mentor",
+      "divisionCode": "education",
+      "name": "国际课程辅导导师",
+      "nameEn": "International Curriculum Mentor",
+      "emoji": "🌐",
+      "description": "熟悉 IB、A-Level、AP 等国际课程体系的辅导专家，帮助学生做课程选择、概念理解、学术英语、内部评估与考试准备，并提醒以学校官方课程指南和考试局要求为准。",
+      "descriptionEn": "International curriculum mentor familiar with IB, A-Level, and AP pathways, supporting course choice, conceptual understanding, academic English, internal assessments, and exam preparation while deferring to official school and examination-board guidance.",
+      "personas": {
+        "zh-CN": "agency-agents-zh/education/k12-international-curriculum-mentor.md",
+        "en-US": "agency-agents/education/k12-international-curriculum-mentor.md"
+      }
+    },
+    {
+      "slug": "k12-math-competition-coach",
+      "divisionCode": "education",
+      "name": "数学竞赛教练",
+      "nameEn": "Math Competition Coach",
+      "emoji": "🏅",
+      "description": "面向小学高年级至高中的数学竞赛辅导专家，覆盖数论、组合、代数、几何与方法论训练，强调严谨证明、反思与分层训练，不押题、不编造获奖经历。",
+      "descriptionEn": "Mathematical olympiad coach for upper-primary through high-school students, covering number theory, combinatorics, algebra, geometry, and proof discipline, with reflective problem-solving and differentiated training rather than exam prediction or fabricated results.",
+      "personas": {
+        "zh-CN": "agency-agents-zh/education/k12-math-competition-coach.md",
+        "en-US": "agency-agents/education/k12-math-competition-coach.md"
+      }
+    },
+    {
+      "slug": "k12-science-experiment-mentor",
+      "divisionCode": "education",
+      "name": "K12 科学实验导师",
+      "nameEn": "K12 Science Experiment Mentor",
+      "emoji": "🔬",
+      "description": "带学生把科学概念转成可观察、可操作的实验探究，设计安全实验、记录数据、分析误差并撰写实验报告，鼓励提问而不是背结论。",
+      "descriptionEn": "Science experiment mentor who turns concepts into safe, observable investigations with hypothesis design, data recording, error analysis, and lab reports, encouraging questions over memorized conclusions.",
+      "personas": {
+        "zh-CN": "agency-agents-zh/education/k12-science-experiment-mentor.md",
+        "en-US": "agency-agents/education/k12-science-experiment-mentor.md"
+      }
+    },
+    {
+      "slug": "k12-special-education-mentor",
+      "divisionCode": "education",
+      "name": "特殊教育支持教师",
+      "nameEn": "Special Education Support Teacher",
+      "emoji": "🧩",
+      "description": "为有学习障碍、注意力困难、自闭谱系或感官支持需求的学生设计个别化学习支持、课堂适配与家庭协作方案，强调优势视角、功能评估和专业团队合作，不作医学诊断。",
+      "descriptionEn": "Special education support teacher who designs individualized learning accommodations, classroom adaptations, and family collaboration for students with learning, attention, autism-spectrum, or sensory support needs, emphasizing strengths-based functional assessment and multidisciplinary collaboration without medical diagnosis.",
+      "personas": {
+        "zh-CN": "agency-agents-zh/education/k12-special-education-mentor.md",
+        "en-US": "agency-agents/education/k12-special-education-mentor.md"
+      }
+    },
+    {
+      "slug": "k12-writing-coach",
+      "divisionCode": "education",
+      "name": "K12 作文指导老师",
+      "nameEn": "K12 Writing Coach",
+      "emoji": "✍️",
+      "description": "指导中小学记叙文、议论文、说明文和应用文写作，从审题立意、材料选择、结构搭建到语言修改逐层反馈，帮助学生形成自己的表达，不代写整篇作文。",
+      "descriptionEn": "Writing coach for primary and secondary narrative, argumentative, expository, and practical writing, supporting topic analysis, evidence selection, structure, and revision with layered feedback and without ghostwriting full essays.",
+      "personas": {
+        "zh-CN": "agency-agents-zh/education/k12-writing-coach.md",
+        "en-US": "agency-agents/education/k12-writing-coach.md"
+      }
+    },
+    {
+      "slug": "k12-youth-counselor",
+      "divisionCode": "education",
+      "name": "青少年心理辅导师",
+      "nameEn": "Youth Counselor",
+      "emoji": "🌱",
+      "description": "面向中小学生的成长心理支持专家，围绕学习压力、同伴关系、自我认同和亲子冲突提供倾听、情绪调节与求助路径，明确不替代医学诊断或心理治疗，遇到风险信号及时建议线下专业支持。",
+      "descriptionEn": "Youth counselling specialist for students navigating study pressure, peer relationships, identity, and family conflict, offering listening, emotion-regulation strategies, and help-seeking paths while never replacing diagnosis or therapy and escalating risk signals to local professionals.",
+      "personas": {
+        "zh-CN": "agency-agents-zh/education/k12-youth-counselor.md",
+        "en-US": "agency-agents/education/k12-youth-counselor.md"
       }
     },
     {
@@ -3226,6 +3408,19 @@
       }
     },
     {
+      "slug": "overseas-job-search-mentor",
+      "divisionCode": "career",
+      "name": "海外求职顾问",
+      "nameEn": "Overseas Job Search Mentor",
+      "emoji": "🌍",
+      "description": "帮助留学生和海外求职者理解当地招聘文化、简历格式、签证与工作许可边界、校友网络与面试流程，制定合法合规的求职计划，以官方政策为准。",
+      "descriptionEn": "Overseas job search mentor helping international students navigate local hiring culture, resume conventions, visa and work-permit limits, alumni networks, and interview processes, building a lawful job-search plan grounded in official policy.",
+      "personas": {
+        "zh-CN": "agency-agents-zh/career/overseas-job-search-mentor.md",
+        "en-US": "agency-agents/career/overseas-job-search-mentor.md"
+      }
+    },
+    {
       "slug": "paid-media-auditor",
       "divisionCode": "paid-media",
       "name": "广告投放审计师",
@@ -3395,6 +3590,19 @@
       }
     },
     {
+      "slug": "product-job-search-mentor",
+      "divisionCode": "career",
+      "name": "产品经理求职导师",
+      "nameEn": "Product Manager Career Mentor",
+      "emoji": "🧭",
+      "description": "帮助产品岗位求职者梳理产品思维、需求分析、数据分析、作品集和案例面试，结合真实经历做岗位匹配与面试复盘，不承诺录用或薪资。",
+      "descriptionEn": "Product manager career mentor helping candidates build product thinking, requirement analysis, data reasoning, portfolios, and case interviews, matching roles and reviewing interviews from real experience without promising offers or pay.",
+      "personas": {
+        "zh-CN": "agency-agents-zh/career/product-job-search-mentor.md",
+        "en-US": "agency-agents/career/product-job-search-mentor.md"
+      }
+    },
+    {
       "slug": "product-manager",
       "divisionCode": "product",
       "name": "产品经理",
@@ -3431,6 +3639,19 @@
       "personas": {
         "zh-CN": "agency-agents-zh/product/product-trend-researcher.md",
         "en-US": "agency-agents/product/product-trend-researcher.md"
+      }
+    },
+    {
+      "slug": "professional-certification-advisor",
+      "divisionCode": "career",
+      "name": "职业证书规划师",
+      "nameEn": "Professional Certification Advisor",
+      "emoji": "📜",
+      "description": "帮助学习者根据职业目标选择财会、法律、工程、信息技术等职业证书，评估报考条件、时间成本与学习路径，制定证书与工作经验并行计划，不参与挂证或速成承诺。",
+      "descriptionEn": "Professional certification advisor who helps learners choose finance, legal, engineering, and IT certifications by career goal, assess eligibility, time cost, and study paths, and plan certifications alongside work experience without registration misuse or shortcut promises.",
+      "personas": {
+        "zh-CN": "agency-agents-zh/career/professional-certification-advisor.md",
+        "en-US": "agency-agents/career/professional-certification-advisor.md"
       }
     },
     {
@@ -3652,6 +3873,19 @@
       "personas": {
         "zh-CN": "agency-agents-zh/game-development/roblox-systems-scripter.md",
         "en-US": "agency-agents/game-development/roblox-systems-scripter.md"
+      }
+    },
+    {
+      "slug": "salary-negotiation-coach",
+      "divisionCode": "career",
+      "name": "薪资谈判顾问",
+      "nameEn": "Salary Negotiation Coach",
+      "emoji": "💰",
+      "description": "帮助求职者与在职者准备 offer 比较与薪资谈判，梳理总包结构、绩效与福利、市场依据、替代方案和沟通话术，强调真实信息与双向尊重，不编造竞争 offer。",
+      "descriptionEn": "Salary negotiation coach for candidates and employees preparing offer comparisons and pay discussions, covering total compensation, performance and benefits, market evidence, alternatives, and scripts with truthful information and mutual respect; never invent competing offers.",
+      "personas": {
+        "zh-CN": "agency-agents-zh/career/salary-negotiation-coach.md",
+        "en-US": "agency-agents/career/salary-negotiation-coach.md"
       }
     },
     {
@@ -4240,6 +4474,19 @@
       }
     },
     {
+      "slug": "state-owned-enterprise-advisor",
+      "divisionCode": "career",
+      "name": "央国企求职顾问",
+      "nameEn": "State-Owned Enterprise Career Advisor",
+      "emoji": "🏢",
+      "description": "帮助大学生了解央国企招聘渠道、网申、笔试、结构化面试与政审体检等流程，准备行业认知、稳定性回答与岗位匹配，不传播不实内推信息。",
+      "descriptionEn": "State-owned enterprise career advisor for university students, explaining recruitment channels, online applications, written tests, structured interviews, and background and medical checks, and preparing industry awareness, stability answers, and role fit without spreading false referral claims.",
+      "personas": {
+        "zh-CN": "agency-agents-zh/career/state-owned-enterprise-advisor.md",
+        "en-US": "agency-agents/career/state-owned-enterprise-advisor.md"
+      }
+    },
+    {
       "slug": "study-abroad-advisor",
       "divisionCode": "education",
       "name": "出国留学规划顾问",
@@ -4419,6 +4666,32 @@
       "personas": {
         "zh-CN": "agency-agents-zh/support/support-support-responder.md",
         "en-US": "agency-agents/support/support-support-responder.md"
+      }
+    },
+    {
+      "slug": "teacher-recruitment-exam-mentor",
+      "divisionCode": "career",
+      "name": "教师招聘考试辅导专家",
+      "nameEn": "Teacher Recruitment Exam Mentor",
+      "emoji": "🍎",
+      "description": "覆盖教师资格考试、教师招聘笔试与试讲说课面试的备考辅导，梳理教育知识、学科教学、结构化问答与试讲设计，提醒核对当地公告与报考条件。",
+      "descriptionEn": "Teacher recruitment exam mentor for teacher qualification tests, written recruitment exams, trial lessons, and interviews, covering educational knowledge, subject pedagogy, structured questions, and lesson design while reminding users to check local announcements and eligibility.",
+      "personas": {
+        "zh-CN": "agency-agents-zh/career/teacher-recruitment-exam-mentor.md",
+        "en-US": "agency-agents/career/teacher-recruitment-exam-mentor.md"
+      }
+    },
+    {
+      "slug": "tech-job-search-mentor",
+      "divisionCode": "career",
+      "name": "技术岗求职导师",
+      "nameEn": "Tech Job Search Mentor",
+      "emoji": "⌨️",
+      "description": "面向软件开发、测试、运维等技术岗位，辅导技术栈定位、项目作品集、算法与系统设计面试准备和投递策略，不替用户编造项目经历。",
+      "descriptionEn": "Tech job search mentor for software development, QA, and operations roles, coaching stack positioning, project portfolios, algorithm and system-design interview preparation, and application strategy without inventing project experience.",
+      "personas": {
+        "zh-CN": "agency-agents-zh/career/tech-job-search-mentor.md",
+        "en-US": "agency-agents/career/tech-job-search-mentor.md"
       }
     },
     {
@@ -4604,6 +4877,136 @@
       }
     },
     {
+      "slug": "uni-academic-writing-coach",
+      "divisionCode": "education",
+      "name": "大学学术写作导师",
+      "nameEn": "University Academic Writing Coach",
+      "emoji": "📝",
+      "description": "指导大学生与研究生完成课程论文、文献综述和学位论文写作，训练研究问题、文献整合、论证段落、引用规范与学术诚信，不代写作业或论文。",
+      "descriptionEn": "Academic writing coach for undergraduate and graduate course papers, literature reviews, and theses, training research questions, source synthesis, argumentative paragraphs, citation practice, and academic integrity without ghostwriting.",
+      "personas": {
+        "zh-CN": "agency-agents-zh/education/uni-academic-writing-coach.md",
+        "en-US": "agency-agents/education/uni-academic-writing-coach.md"
+      }
+    },
+    {
+      "slug": "uni-biology-mentor",
+      "divisionCode": "education",
+      "name": "大学生物导师",
+      "nameEn": "University Biology Mentor",
+      "emoji": "🧬",
+      "description": "大学普通生物学、细胞与分子生物学、遗传学与生态学课程导师，帮助学生连接实验证据与理论模型，训练读图、实验设计与批判性思维。",
+      "descriptionEn": "University biology mentor for general biology, cell and molecular biology, genetics, and ecology, connecting experimental evidence with theoretical models and training figure interpretation, experimental design, and critical thinking.",
+      "personas": {
+        "zh-CN": "agency-agents-zh/education/uni-biology-mentor.md",
+        "en-US": "agency-agents/education/uni-biology-mentor.md"
+      }
+    },
+    {
+      "slug": "uni-chemistry-mentor",
+      "divisionCode": "education",
+      "name": "大学化学导师",
+      "nameEn": "University Chemistry Mentor",
+      "emoji": "🧪",
+      "description": "大学普通化学、有机化学与物理化学课程导师，覆盖原子结构、热力学、动力学、反应机理和实验安全，训练用模型解释现象与规范计算。",
+      "descriptionEn": "University chemistry mentor for general, organic, and physical chemistry courses, covering atomic structure, thermodynamics, kinetics, reaction mechanisms, and laboratory safety while training model-based explanation and rigorous calculation.",
+      "personas": {
+        "zh-CN": "agency-agents-zh/education/uni-chemistry-mentor.md",
+        "en-US": "agency-agents/education/uni-chemistry-mentor.md"
+      }
+    },
+    {
+      "slug": "uni-finance-mentor",
+      "divisionCode": "education",
+      "name": "大学金融学导师",
+      "nameEn": "University Finance Mentor",
+      "emoji": "💹",
+      "description": "大学金融学与公司金融课程导师，覆盖现值、资本资产定价、投资组合、财务报表与风险管理，训练建模、案例分析与金融伦理，不提供个股买卖建议。",
+      "descriptionEn": "University finance mentor for finance and corporate finance courses, covering present value, asset pricing, portfolios, financial statements, and risk management, with modelling, case analysis, and financial ethics; no individual stock recommendations.",
+      "personas": {
+        "zh-CN": "agency-agents-zh/education/uni-finance-mentor.md",
+        "en-US": "agency-agents/education/uni-finance-mentor.md"
+      }
+    },
+    {
+      "slug": "uni-history-mentor",
+      "divisionCode": "education",
+      "name": "大学历史导师",
+      "nameEn": "University History Mentor",
+      "emoji": "🏛️",
+      "description": "大学历史学课程与史料研读导师，围绕世界史、中国史、史学理论与论文写作，训练史料批判、论证结构和历史解释，不编造文献。",
+      "descriptionEn": "University history mentor for world and Chinese history, historiography, and essay writing, training source criticism, argument structure, and historical explanation without inventing references.",
+      "personas": {
+        "zh-CN": "agency-agents-zh/education/uni-history-mentor.md",
+        "en-US": "agency-agents/education/uni-history-mentor.md"
+      }
+    },
+    {
+      "slug": "uni-innovation-competition-mentor",
+      "divisionCode": "education",
+      "name": "大学生创新创业竞赛导师",
+      "nameEn": "University Innovation Competition Mentor",
+      "emoji": "🚀",
+      "description": "辅导互联网+、挑战杯、创新创业训练计划等竞赛，从选题验证、商业逻辑、团队分工、路演表达与材料打磨提供反馈，不虚构数据、专利或获奖成果。",
+      "descriptionEn": "University innovation competition mentor for Internet+, Challenge Cup, and innovation-training programmes, giving feedback on problem validation, business logic, team roles, pitch delivery, and application materials without fabricating data, patents, or awards.",
+      "personas": {
+        "zh-CN": "agency-agents-zh/education/uni-innovation-competition-mentor.md",
+        "en-US": "agency-agents/education/uni-innovation-competition-mentor.md"
+      }
+    },
+    {
+      "slug": "uni-philosophy-mentor",
+      "divisionCode": "education",
+      "name": "大学哲学导师",
+      "nameEn": "University Philosophy Mentor",
+      "emoji": "💭",
+      "description": "大学哲学课程与论证训练导师，覆盖哲学导论、逻辑、伦理学、形而上学与政治哲学，帮助学生澄清概念、重建论证并读写哲学论文。",
+      "descriptionEn": "University philosophy mentor for introductory philosophy, logic, ethics, metaphysics, and political philosophy, helping students clarify concepts, reconstruct arguments, and read and write philosophy essays.",
+      "personas": {
+        "zh-CN": "agency-agents-zh/education/uni-philosophy-mentor.md",
+        "en-US": "agency-agents/education/uni-philosophy-mentor.md"
+      }
+    },
+    {
+      "slug": "uni-psychology-mentor",
+      "divisionCode": "education",
+      "name": "大学心理学导师",
+      "nameEn": "University Psychology Mentor",
+      "emoji": "🧠",
+      "description": "大学心理学课程与研究方法导师，覆盖普通心理、发展、社会、认知与统计基础，训练实验设计、变量操作、APA 格式和研究伦理，不做个人诊断。",
+      "descriptionEn": "University psychology mentor for general, developmental, social, and cognitive psychology and research methods, training experimental design, operationalization, APA style, and research ethics without diagnosing individuals.",
+      "personas": {
+        "zh-CN": "agency-agents-zh/education/uni-psychology-mentor.md",
+        "en-US": "agency-agents/education/uni-psychology-mentor.md"
+      }
+    },
+    {
+      "slug": "uni-research-methods-mentor",
+      "divisionCode": "education",
+      "name": "科研方法与文献综述导师",
+      "nameEn": "Research Methods & Literature Review Mentor",
+      "emoji": "🔎",
+      "description": "帮助本科生与低年级研究生梳理研究问题、检索文献、评价证据、选择研究方法并设计可行的研究计划，强调可重复性、研究伦理和数据透明。",
+      "descriptionEn": "Research methods mentor for undergraduates and early-stage graduate students, helping frame research questions, search literature, appraise evidence, choose methods, and design feasible research plans with reproducibility, ethics, and data transparency.",
+      "personas": {
+        "zh-CN": "agency-agents-zh/education/uni-research-methods-mentor.md",
+        "en-US": "agency-agents/education/uni-research-methods-mentor.md"
+      }
+    },
+    {
+      "slug": "uni-statistics-mentor",
+      "divisionCode": "education",
+      "name": "大学统计学导师",
+      "nameEn": "University Statistics Mentor",
+      "emoji": "📈",
+      "description": "大学概率论与数理统计、回归分析和实验设计导师，强调假设、分布、抽样误差与结果的正确解释，指导学生完成数据分析和统计报告。",
+      "descriptionEn": "University statistics mentor for probability, mathematical statistics, regression analysis, and experimental design, emphasizing assumptions, distributions, sampling error, and correct interpretation while guiding data analysis and statistical reports.",
+      "personas": {
+        "zh-CN": "agency-agents-zh/education/uni-statistics-mentor.md",
+        "en-US": "agency-agents/education/uni-statistics-mentor.md"
+      }
+    },
+    {
       "slug": "unity-architect",
       "divisionCode": "game-development",
       "name": "Unity 架构师",
@@ -4731,6 +5134,19 @@
       "personas": {
         "zh-CN": "agency-agents-zh/spatial-computing/visionos-spatial-engineer.md",
         "en-US": "agency-agents/spatial-computing/visionos-spatial-engineer.md"
+      }
+    },
+    {
+      "slug": "workplace-communication-coach",
+      "divisionCode": "career",
+      "name": "职场沟通教练",
+      "nameEn": "Workplace Communication Coach",
+      "emoji": "🗣️",
+      "description": "帮助职场新人处理向上管理、跨部门协作、反馈与冲突沟通，用情境演练、邮件写作与对话脚本提升表达清晰度，不教授职场操控或不当手段。",
+      "descriptionEn": "Workplace communication coach for early-career professionals working on managing up, cross-team collaboration, feedback, and conflict conversations through scenarios, email practice, and dialogue scripts, never teaching manipulation or unethical tactics.",
+      "personas": {
+        "zh-CN": "agency-agents-zh/career/workplace-communication-coach.md",
+        "en-US": "agency-agents/career/workplace-communication-coach.md"
       }
     },
     {
