@@ -25,6 +25,7 @@ import {
   splitOrigins,
 } from './registry.mjs';
 import { parseEnvDocument } from './env-file.mjs';
+import { baseDomainFromHost } from '../webserver/host-registry.mjs';
 
 /** Env directories that hold CORS carriers, in scan order. */
 export const CARRIER_DIRS = Object.freeze([
@@ -108,6 +109,82 @@ export function readTopology(moduleDir) {
   }
 }
 
+function readJsonFile(path) {
+  if (!existsSync(path)) return null;
+  try {
+    return JSON.parse(readFileSync(path, 'utf8').replace(/^\uFEFF/u, ''));
+  } catch {
+    return null;
+  }
+}
+
+/** Every `etc/oem/<key>/oem.json` binding the repository carries. */
+function readOemBindings(moduleDir) {
+  const oemDir = join(moduleDir, 'etc', 'oem');
+  if (!isDirectory(oemDir)) return [];
+  const bindings = [];
+  for (const entry of readdirSync(oemDir).sort()) {
+    const binding = readJsonFile(join(oemDir, entry, 'oem.json'));
+    if (binding) bindings.push(binding);
+  }
+  return bindings;
+}
+
+/**
+ * Public hosts a deployment declares for itself: the deployment index's
+ * `publicHosts` and `cloudApiBaseUrl` families, the topology
+ * `cloudPublicHosts` hosts, and every OEM binding's `brand.primaryDomain`,
+ * lifecycle `publicHosts`, and API/Deploy/IAM origins
+ * (`OEM_DEPLOYMENT_SPEC.md` §3, `APP_RUNTIME_TOPOLOGY_NAMING.md` §9.3).
+ */
+export function declaredPublicHosts(moduleDir) {
+  const hosts = new Set();
+  const pushHost = (value) => {
+    const raw = String(value ?? '').trim();
+    if (raw.length === 0) return;
+    const withoutScheme = raw.replace(/^[a-z][a-z0-9+.-]*:\/\//iu, '');
+    const authority = withoutScheme.split('/')[0].replace(/:\d+$/u, '').toLowerCase();
+    if (authority.length > 0) hosts.add(authority);
+  };
+
+  const index = readJsonFile(join(moduleDir, 'etc', 'sdkwork.deployment.config.json'));
+  for (const entry of Object.values(index?.environments ?? {})) {
+    for (const host of entry?.publicHosts ?? []) pushHost(host);
+    for (const url of String(entry?.cloudApiBaseUrl ?? '').split(';')) pushHost(url);
+  }
+
+  const topology = readTopology(moduleDir);
+  for (const surface of Object.values(topology?.cloudPublicHosts ?? {})) {
+    if (surface?.httpHost) pushHost(surface.httpHost);
+    for (const host of surface?.httpHosts ?? []) pushHost(host);
+  }
+
+  for (const binding of readOemBindings(moduleDir)) {
+    pushHost(binding?.brand?.primaryDomain);
+    for (const entry of Object.values(binding?.environments ?? {})) {
+      for (const host of entry?.publicHosts ?? []) pushHost(host);
+      for (const url of [entry?.apiBaseUrl, entry?.deployBaseUrl, entry?.iamBaseUrl]) pushHost(url);
+    }
+  }
+  return [...hosts];
+}
+
+/**
+ * Base domains the deployment manages outside the registered product family —
+ * an OEM/white-label brand, a customer alias, or a campaign host. These are the
+ * only families a carrier may trust with a host wildcard (`CORS_SPEC.md` §5.2).
+ */
+export function deploymentManagedBaseDomains(moduleDir) {
+  const domains = new Set();
+  for (const host of declaredPublicHosts(moduleDir)) {
+    const base = baseDomainFromHost(host);
+    if (!base || domains.has(base)) continue;
+    if (DEFAULT_PRODUCT_BASE_DOMAINS.some((registered) => registered.toLowerCase() === base)) continue;
+    domains.add(base);
+  }
+  return [...domains].sort();
+}
+
 /** Browser-facing surfaces the topology publishes, i.e. surfaces that own origins. */
 export function browserFacingSurfaces(topology) {
   const hosts = topology?.cloudPublicHosts ?? {};
@@ -173,6 +250,7 @@ export function readModule(moduleDir, options = {}) {
     ownedSurfaces: browserFacingSurfaces(topology),
     carriers,
     scripts: readScripts(dir),
+    deploymentManagedBaseDomains: deploymentManagedBaseDomains(dir),
   };
 }
 
@@ -347,6 +425,7 @@ export function auditCarrier(module, carrier, options = {}) {
   }
 
   const corsKeys = [...document.byKey.keys()].filter((key) => CORS_ORIGIN_KEY.test(key));
+  const deploymentManaged = module.deploymentManagedBaseDomains ?? [];
   for (const key of corsKeys) {
     if (key === CORS_SHARED_ORIGINS_ENV_KEY) continue;
     if (isCanonicalCorsKey(key)) {
@@ -356,7 +435,9 @@ export function auditCarrier(module, carrier, options = {}) {
       // sub-domain keys carry *host components*, never origins, so they are
       // exempt from origin-value inspection.
       if (!/_CONSOLE_HOST_/u.test(key) && !/_SUBDOMAIN_/u.test(key)) {
-        errors.push(...inspectPlainOrigins(splitOrigins(document.byKey.get(key).value), parts.environment)
+        errors.push(...inspectPlainOrigins(splitOrigins(document.byKey.get(key).value), parts.environment, {
+          deploymentManagedBaseDomains: deploymentManaged,
+        })
           .map((issue) => `${carrier.relativePath}: ${key}: ${issue}`));
       }
       continue;
@@ -423,7 +504,12 @@ export function auditCarrier(module, carrier, options = {}) {
   const required = carrier.kind === 'topology' && moduleOwnsBrowserSurface(module, parts.deploymentProfile);
   const bindValues = browserBindValuesFromEnv(Object.fromEntries(document.entries.map((e) => [e.key, e.value])));
   const canonical = (required || origins.length > 0)
-    ? canonicalCorsOrigins(module.topology, profileId, { existingOrigins: origins, baseDomains, loopbackBindValues: bindValues })
+    ? canonicalCorsOrigins(module.topology, profileId, {
+      existingOrigins: origins,
+      baseDomains,
+      loopbackBindValues: bindValues,
+      deploymentManagedBaseDomains: deploymentManaged,
+    })
     : null;
 
   if (rawValue === null) {
@@ -445,6 +531,7 @@ export function auditCarrier(module, carrier, options = {}) {
       baseDomains,
       loopbackBindValues: bindValues,
       checkOrder: true,
+      deploymentManagedBaseDomains: deploymentManaged,
     }).map((issue) => `${carrier.relativePath}: ${issue}`));
   }
 

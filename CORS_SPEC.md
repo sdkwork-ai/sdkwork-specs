@@ -262,6 +262,56 @@ Rules:
   browser before it reaches the network, and an operator console that is
   legitimately served over plain HTTP must still be able to preflight.
 
+### 5.2 Deployment-Managed Origin Family (OEM / Customer-Managed Domain)
+
+An OEM or white-label installation — and a deployment that serves a
+customer-managed alias such as a campaign host — serves browsers on a base
+domain that is **not** in the registered product registry (§3). Sections 5 and
+5.1 cannot express it, and enumerating its hosts is impossible because the
+family is operator data that changes per customer.
+
+The deployment declares that domain as a public host of the installation:
+
+- the deployment index `etc/sdkwork.deployment.config.json`
+  `environments.<environment>.publicHosts` and its `cloudApiBaseUrl` family; and
+- the selected OEM binding `etc/oem/<key>/oem.json`
+  (`OEM_DEPLOYMENT_SPEC.md` §3): `brand.primaryDomain` plus
+  `environments.<environment>.publicHosts`, `apiBaseUrl`, `deployBaseUrl` and
+  `iamBaseUrl`.
+
+Every base domain of those declared hosts that is outside the registered
+registry is a **deployment-managed origin family**. A carrier materializes it as
+the apex plus the host wildcards the web framework matches:
+
+```text
+https://<base-domain>        # the apex; a host wildcard never matches it
+https://*.<base-domain>      # exactly one label
+https://**.<base-domain>     # one or more labels, any depth
+```
+
+plus the plain-HTTP counterparts outside production (production is `https` only,
+§4.1).
+
+Rules:
+
+- The family is **derived from the deployment's own declaration**, never
+  hard-coded in a carrier, a scanner, or a build tool. Onboarding a new OEM
+  domain is one `publicHosts`/binding declaration followed by the carrier
+  derivation (`node scripts/derive-cors-allowed-origins.mjs --apply` in the
+  module that owns the gateway carriers). No source change and no framework
+  release.
+- A carrier `MUST NOT` hard-code a specific customer domain: the declared public
+  hosts are the only authority, so the same source tree serves every OEM.
+- The scanner accepts a host wildcard, and the apex of such a family, only when
+  its base domain belongs to the module's declared public hosts. A wildcard for
+  any other domain is a defect: a carrier cannot widen CORS to an unrelated
+  third-party domain.
+- A host wildcard on a **registered** base domain is not deployment-managed
+  data; that space stays governed by §5 (console labels) and §5.1 (registered
+  sub-domain rule).
+- The admin-managed layer (§2 layer 3) remains the mechanism for one-off
+  origins; it is not the mechanism for a whole OEM family.
+
 ## 6. Carrier Contract Per Profile
 
 Every deployable root that declares a browser-facing surface in
@@ -292,6 +342,7 @@ Process-host and deploy-bundle carriers:
 | `sdkwork-webserver/deployments/docker/env/<environment>.env` | `SDKWORK_CORS_ALLOWED_ORIGINS`, `SDKWORK_CORS_CONSOLE_HOST_*`, `SDKWORK_MODULE_API_GATEWAY_CORS_ALLOWED_ORIGINS`, `SDKWORK_MODULE_API_GATEWAY_CORS_CONSOLE_HOST_*` | Injected as an env file; the `MODULE_API_GATEWAY_*` keys are what the embedded gateway router consumes. Keep both console-host key families in sync. |
 | Gateway TOML `[cors]` | `allowAnyOrigin`, `allowedOrigins` | Must stay consistent with the env carrier of the same profile; checked by `tools/check-source-config-standard.mjs`. |
 | Deploy bundle `bundle/env/<environment>.env` | as parent repository | Incrementally unpacked without `--delete`; a deploy never rewrites a deployed value. |
+| Deployment index `etc/sdkwork.deployment.config.json` / `etc/oem/<key>/oem.json` | `publicHosts`, `cloudApiBaseUrl`, `brand.primaryDomain`, OEM `publicHosts`/`apiBaseUrl` | The declaration §5.2 derives a deployment-managed origin family from; onboarding an OEM domain is declared here only. |
 
 Naming rules:
 
@@ -416,6 +467,10 @@ hand-edit a label list in a carrier; the label list is derived.
 - [ ] A process that must accept arbitrary first-party hosts (brand-chosen,
       apex, or nested names) uses §5.1 with registered base domains and both
       keys; every other module uses the exact §5 pattern.
+- [ ] An OEM or customer-managed domain is declared as a public host (deployment
+      index or OEM binding) and reaches the carriers through §5.2; no carrier
+      hard-codes a customer domain, and a host wildcard outside the declared
+      families is rejected.
 - [ ] `check-cors-standard` and `check-source-config-standard` pass for the
       workspace.
 - [ ] The workspace root `pnpm check:all` runs `check:cors-standard` and

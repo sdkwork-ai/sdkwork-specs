@@ -11,6 +11,7 @@ import {
   DEFAULT_PRODUCT_BASE_DOMAINS,
   LIFECYCLE_ENVIRONMENTS,
   auxiliarySurfaceRoleHost,
+  baseDomainFromHost,
   environmentSuffix,
   isRegisteredBaseDomain,
   normalizeHost,
@@ -194,6 +195,66 @@ export function isRegisteredHostOrigin(origin) {
   return isRegisteredBaseDomain(url.hostname);
 }
 
+/**
+ * Whether `value` is a registrable two-label base domain (`example.com`,
+ * `sdkwork.cn`). Deployment-managed families are exactly registrable domains:
+ * a whole-registry statement such as `*.com` or a bare label is refused.
+ */
+export function isRegistrableBaseDomain(value) {
+  const domain = String(value ?? '');
+  if (domain.length === 0 || domain !== domain.trim() || domain !== domain.toLowerCase()) return false;
+  const labels = domain.split('.');
+  if (labels.length !== 2) return false;
+  if (!/^[a-z]{2,63}$/u.test(labels[1])) return false;
+  return labels.every((label) => label.length <= 63 && /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/u.test(label));
+}
+
+/**
+ * Parse a host-wildcard allowlist entry (`scheme://*.base` or
+ * `scheme://**.base`) into its components, or `null` when `origin` is not one.
+ */
+export function parseHostWildcardOrigin(origin) {
+  if (typeof origin !== 'string' || origin !== origin.trim()) return null;
+  const match = /^(https?):\/\/(\*\*?\.)([a-z0-9.-]+)$/iu.exec(origin);
+  if (!match) return null;
+  const scheme = match[1].toLowerCase();
+  const baseDomain = match[3].toLowerCase();
+  if (!isRegistrableBaseDomain(baseDomain)) return null;
+  return {
+    scheme,
+    labels: match[2] === '**.' ? Infinity : 1,
+    baseDomain,
+  };
+}
+
+/** Registrable base domain of an exact `http(s)` origin, or `null`. */
+export function baseDomainOfOrigin(origin) {
+  if (!/^https?:\/\//u.test(String(origin ?? ''))) return null;
+  let url;
+  try {
+    url = new URL(origin);
+  } catch {
+    return null;
+  }
+  if (url.port !== '' || url.username !== '' || url.password !== '') return null;
+  const domain = baseDomainFromHost(url.hostname);
+  return isRegistrableBaseDomain(domain) ? domain : null;
+}
+
+/**
+ * Whether an origin belongs to an operator-declared deployment-managed domain
+ * family (OEM/white-label brand, customer alias, campaign host).
+ *
+ * The family list is operator data derived from the deployment index's
+ * declared public hosts, never a repository constant: adding an OEM domain is
+ * a deployment declaration, not a code change (CORS_SPEC.md section 5.2).
+ */
+export function isDeploymentManagedOrigin(origin, deploymentManagedBaseDomains = []) {
+  const wildcard = parseHostWildcardOrigin(origin);
+  const domain = wildcard ? wildcard.baseDomain : baseDomainOfOrigin(origin);
+  return domain !== null && deploymentManagedBaseDomains.includes(domain);
+}
+
 /** Loopback or custom-scheme origin allowed as a profile-local development extra. */
 export function isLocalExtraOrigin(origin) {
   if (DESKTOP_OR_CUSTOM_SCHEME.test(origin)) return true;
@@ -301,6 +362,7 @@ export function canonicalCorsOrigins(topology, profileId, options = {}) {
     existingOrigins = [],
     baseDomains = DEFAULT_PRODUCT_BASE_DOMAINS,
     loopbackBindValues = [],
+    deploymentManagedBaseDomains = [],
   } = options;
   const parts = profileIdParts(profileId);
   const environment = parts?.environment ?? 'production';
@@ -308,7 +370,9 @@ export function canonicalCorsOrigins(topology, profileId, options = {}) {
   const hostOrigins = corsHostOriginsForProfile(topology, profileId, baseDomains);
   const known = new Set([...seeds, ...hostOrigins, ...CORS_CLIENT_ORIGINS]);
   const extras = [...new Set(existingOrigins.map((origin) => String(origin).trim()).filter((origin) => origin.length > 0))]
-    .filter((origin) => !known.has(origin) && isExactOrigin(origin) && !isInvalidExtra(origin, environment));
+    .filter((origin) => !known.has(origin)
+      && (isExactOrigin(origin) || parseHostWildcardOrigin(origin) !== null)
+      && !isInvalidExtra(origin, environment, { deploymentManagedBaseDomains }));
   return [...seeds, ...hostOrigins, ...CORS_CLIENT_ORIGINS, ...extras];
 }
 
@@ -317,8 +381,12 @@ export function canonicalCorsOrigins(topology, profileId, options = {}) {
  * example the platform gateway hosts of a module also served from
  * `api.<base-domain>` — are permitted and preserved.
  */
-function isInvalidExtra(origin, environment) {
-  if (!isRegisteredHostOrigin(origin)) return true;
+function isInvalidExtra(origin, environment, { deploymentManagedBaseDomains = [] } = {}) {
+  const wildcard = parseHostWildcardOrigin(origin);
+  if (!isRegisteredHostOrigin(origin) && !isDeploymentManagedOrigin(origin, deploymentManagedBaseDomains)) {
+    return true;
+  }
+  if (wildcard && isProductionEnvironment(environment) && wildcard.scheme !== 'https') return true;
   if (isProductionLikeEnvironment(environment) && LOOPBACK_ORIGIN.test(origin)) return true;
   if (isProductionEnvironment(environment) && !origin.startsWith('https://')) return true;
   return false;
@@ -333,7 +401,21 @@ export function formatOrigins(origins) {
  * is acceptable for that environment. `duplicated origin` is reported separately
  * because it is a property of the list, not of one entry.
  */
-export function originEnvironmentViolation(origin, environment) {
+export function originEnvironmentViolation(origin, environment, options = {}) {
+  const { deploymentManagedBaseDomains = [] } = options;
+  const wildcard = parseHostWildcardOrigin(origin);
+  if (wildcard) {
+    // CORS_SPEC.md section 5.2: a whole-family wildcard is accepted only for a
+    // base domain the deployment itself declares as a public host, so a carrier
+    // can never widen CORS to an unrelated third-party domain.
+    if (!deploymentManagedBaseDomains.includes(wildcard.baseDomain)) {
+      return `host wildcard ${JSON.stringify(origin)} is not a declared deployment-managed base domain`;
+    }
+    if (isProductionEnvironment(environment) && wildcard.scheme !== 'https') {
+      return `${environment} wildcard origin ${origin} must use https`;
+    }
+    return null;
+  }
   if (!isExactOrigin(origin)) return `origin ${JSON.stringify(origin)} is not an exact origin`;
   if (isProductionLikeEnvironment(environment) && LOOPBACK_ORIGIN.test(origin)
     && !isEdgeLoopbackSeedOrigin(origin, environment)) {
@@ -347,6 +429,7 @@ export function originEnvironmentViolation(origin, environment) {
     return `production origin ${origin} must use https`;
   }
   if (isClientOrigin(origin) || isLocalExtraOrigin(origin)) return null;
+  if (isDeploymentManagedOrigin(origin, deploymentManagedBaseDomains)) return null;
   if (!isRegisteredHostOrigin(origin)) return `origin ${origin} is outside the registered product domain family`;
   return null;
 }
@@ -363,14 +446,14 @@ export function isEnvironmentInvalidOrigin(origin, environment) {
  * allowlists owned by another mechanism (gateway sidecar, module-gateway
  * attach), whose completeness is not derived here.
  */
-export function inspectPlainOrigins(origins, environment) {
+export function inspectPlainOrigins(origins, environment, options = {}) {
   const issues = [];
   for (const [index, origin] of origins.entries()) {
     if (origins.indexOf(origin) !== index) {
       issues.push(`duplicated origin ${origin}`);
       continue;
     }
-    const violation = originEnvironmentViolation(origin, environment);
+    const violation = originEnvironmentViolation(origin, environment, options);
     if (violation !== null) issues.push(violation);
   }
   return issues;
@@ -382,11 +465,16 @@ export function inspectPlainOrigins(origins, environment) {
  * Set `options.checkOrder` to also report a non-canonical entry order.
  */
 export function inspectCorsOrigins(origins, topology, profileId, options = {}) {
-  const { baseDomains = DEFAULT_PRODUCT_BASE_DOMAINS, loopbackBindValues = [], checkOrder = false } = options;
+  const {
+    baseDomains = DEFAULT_PRODUCT_BASE_DOMAINS,
+    loopbackBindValues = [],
+    checkOrder = false,
+    deploymentManagedBaseDomains = [],
+  } = options;
   const parts = profileIdParts(profileId);
   if (!parts) return [`${profileId}: profile id must be <deployment-profile>.<environment>`];
   const { environment } = parts;
-  const issues = inspectPlainOrigins(origins, environment)
+  const issues = inspectPlainOrigins(origins, environment, { deploymentManagedBaseDomains })
     .map((issue) => `${profileId}: ${issue}`);
 
   const hostOrigins = corsHostOriginsForProfile(topology, profileId, baseDomains);
@@ -404,6 +492,7 @@ export function inspectCorsOrigins(origins, topology, profileId, options = {}) {
       existingOrigins: origins,
       baseDomains,
       loopbackBindValues,
+      deploymentManagedBaseDomains,
     });
     if (expected.join(',') !== origins.join(',')) {
       issues.push(`${profileId}: allowlist order is not canonical; run align-cors-standard.mjs`);

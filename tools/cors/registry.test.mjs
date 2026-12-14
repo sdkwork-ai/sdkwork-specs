@@ -230,6 +230,56 @@ test('edge loopback seeds stay legal in a production plain allowlist', () => {
   );
 });
 
+test('deployment-managed origin families accept the apex and any sub-domain depth', () => {
+  // CORS_SPEC.md section 5.2: an OEM/white-label or customer-managed domain is
+  // operator data, so the carrier declares the family (apex + host wildcards)
+  // and the scanner trusts it only because the deployment declares a public
+  // host on that base domain.
+  const family = { deploymentManagedBaseDomains: ['acme.dev'] };
+  assert.deepEqual(
+    inspectPlainOrigins(
+      [
+        'https://acme.dev',
+        'https://*.acme.dev',
+        'https://**.acme.dev',
+        ...edgeLoopbackSeedOrigins('production'),
+      ],
+      'production',
+      family,
+    ),
+    [],
+  );
+  // Without the deployment declaration the same entries are refused, so a
+  // carrier can never widen CORS to an unrelated third-party domain.
+  const undeclared = inspectPlainOrigins(
+    ['https://acme.dev', 'https://**.acme.dev'],
+    'production',
+  ).join('\n');
+  assert.match(undeclared, /not a declared deployment-managed base domain/u);
+  assert.match(undeclared, /outside the registered product domain family/u);
+  // Even a declared family stays https-only in production, and a wildcard never
+  // matches the apex, which is why the apex is declared as an exact origin.
+  assert.match(
+    inspectPlainOrigins(['http://**.acme.dev'], 'production', family).join('\n'),
+    /must use https/u,
+  );
+  assert.match(
+    inspectPlainOrigins(['http://acme.dev'], 'production', family).join('\n'),
+    /must use https/u,
+  );
+  // A registered-family wildcard is not deployment-managed data: the registered
+  // sub-domain rule (section 5.1) owns that space.
+  assert.match(
+    inspectPlainOrigins(['https://**.sdkwork.com'], 'production').join('\n'),
+    /not a declared deployment-managed base domain/u,
+  );
+  // Non-production carriers may carry the plain-HTTP counterpart.
+  assert.deepEqual(
+    inspectPlainOrigins(['http://**.acme.dev', 'http://acme.dev'], 'demo', family),
+    [],
+  );
+});
+
 test('profileFromFileName resolves deployment profiles, instance variants and templates', () => {
   assert.deepEqual(profileFromFileName('standalone.production.env'), { deploymentProfile: 'standalone', environment: 'production', variant: null });
   assert.deepEqual(profileFromFileName('cloud.demo.env'), { deploymentProfile: 'cloud', environment: 'demo', variant: null });
