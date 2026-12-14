@@ -4,7 +4,7 @@ Authority: `SOUL.md` section 5 (data ownership), `DOMAIN_SPEC.md` section 2 (dom
 
 ## 1. Purpose and scope
 
-SDKWork's expert market presents 342 domain experts grouped into 24 divisions, plus a set of built-in expert teams. These are product data, not presentation data: the same expert catalog feeds the `sdkwork-agents` managed-agent tables, the SDKWork Agents App API, the DSH expert market surface, and any future channel that lists experts.
+SDKWork's expert market presents 358 domain experts grouped into 24 divisions, plus a set of built-in expert teams. These are product data, not presentation data: the same expert catalog feeds the `sdkwork-agents` managed-agent tables, the SDKWork Agents App API, the DSH expert market surface, and any future channel that lists experts.
 
 This spec fixes **who owns that data and how it is initialized**:
 

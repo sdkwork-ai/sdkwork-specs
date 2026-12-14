@@ -505,7 +505,7 @@ export function buildCatalog(source) {
 
   return {
     schemaVersion: '1.0.0',
-    catalogVersion: '1.1.0',
+    catalogVersion: '1.2.0',
     owner: 'SDKWork',
     source: {
       package: '@deepseek-ai/dsh-client-ui-sdkwork-experts',
