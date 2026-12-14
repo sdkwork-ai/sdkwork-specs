@@ -1,10 +1,10 @@
 # OEM Branding Standard
 
-- Version: 2.0
-- Scope: OEM, white-label, and multi-brand assemblies — brand declaration, installed OS identity, update feed, release artifact naming, packaging-input hygiene, display branding, the OEM profile boundary, application-family versus release-brand split, documentation duties, verification, and onboarding a new brand
+- Version: 2.2
+- Scope: OEM, white-label, and multi-brand assemblies — brand declaration, installed OS identity, update feed, release artifact naming, packaging-input hygiene, display branding and product positioning, the OEM profile boundary, application-family versus release-brand split, documentation duties, verification, and onboarding a new brand
 - Related: `NAMING_SPEC.md` §4.1, `RELEASE_SPEC.md`, `GITHUB_WORKFLOW_SPEC.md`, `PACKAGING_SPEC.md`, `APP_MANIFEST_SPEC.md`, `DESKTOP_APP_ARCHITECTURE_SPEC.md`, `ICON_SPEC.md`, `I18N_SPEC.md`, `TEST_SPEC.md`, `QUALITY_GATE_SPEC.md`, `DOCUMENTATION_SPEC.md`, `APP_RUNTIME_TOPOLOGY_SPEC.md`, `APP_RUNTIME_TOPOLOGY_NAMING.md`
 
-This standard defines how one source tree ships as more than one branded product without either product's release, installation, update feed, or documentation carrying the other's identity. Version 2.0 adds the two identities that shipped-broken in the reference implementation and were not covered by 1.0: the Windows installation identity derived from the application id, and the update feed repository.
+This standard defines how one source tree ships as more than one branded product without either product's release, installation, update feed, documentation, or in-product copy carrying the other's identity. Version 2.0 adds the two identities that shipped-broken in the reference implementation and were not covered by 1.0: the Windows installation identity derived from the application id, and the update feed repository. Version 2.1 adds the display-copy contract: a product name is not enough — positioning, product key, vendor, links, and the default brand selection must name the shipped product too, and an upstream sync must re-apply them. Version 2.2 adds the domain-role contract: the root domain and the API domain are different roles of one registrable base, the binding and browser env must derive their hosts from it, and a sync must re-apply the family rather than keep upstream's.
 
 ## 0. Quick Reference
 
@@ -13,7 +13,9 @@ This standard defines how one source tree ships as more than one branded product
 | What is a release brand? | The selected identity one build ships: app id, release repository, artifact prefix, display name, home, product name, executable, protocol, command, and port block |
 | Where is it declared? | One validated brand manifest per brand (`brands/<key>.json`); never in a build script, workflow step, or local dotenv |
 | What must carry it? | Every published file name and sidecar, published-file Actions artifacts, bundle directories, installed OS registrations, the update feed, and the install/deploy documentation for the shipped brand |
+| What must the product call itself? | Its own name **and** its own positioning, product key, vendor, links, and default brand selection — a rebranded name over the reference product's copy is still the reference product on screen |
 | What must not carry it? | Package ids, container image references, environment variable names, wire identities, ports, and other products' names |
+| How do the root domain and the API domain relate? | One registrable base is the root (`<base>`, product site); the API is the derived `api[-tier].<base>` host, the login/console is `platform[-tier].<base>`, and docs are `docs.<base>` — the apex is never an API base |
 | What must own the app id? | The brand manifest: electron-builder hashes it into the Windows installer GUID that decides the install directory, uninstall registration, and update identity |
 | What must own the update feed? | The brand manifest's `releaseRepository`: one repository has one `latest` pointer, so two brands never share it |
 | How is it proven? | Derivation gates over every name-producing file, artifact readback of the packaged identity and feed, and a side-by-side installation check |
@@ -76,6 +78,16 @@ This standard defines how one source tree ships as more than one branded product
 - Display surfaces that paint before a deployment profile is available `MUST` fall back to the shipped brand's display name, never to the dictionary substitution token or a predecessor name.
 - Startup and installer artwork is build-time identity: an OEM build `MUST` replace the rasters it ships with, and a runtime profile `MUST NOT` select another image. Artwork generation `MUST` take the display name from the manifest.
 - Changing a display name `MUST NOT` change any manifest identity field in the same change; the two are separate decisions with separate review.
+- **Product positioning is brand-owned data, not a dictionary literal.** Every surface that says what the product is — an About-style hero line, a welcome headline, a store description — `MUST` render a per-language value the brand ships, or the deployment profile's own line (`brand.tagline`). A build that keeps the reference product's positioning after a rebrand is a defect even when the name is correct: the name renders, and the product still describes itself as something it no longer is.
+- **Product facts shown for an installation `MUST` name the shipped product.** The product key `MUST` be the application code the assembly declares once, the vendor the brand manifest's company name, and the icon and links the brand's own destinations. A product profile that reports the reference product's name, key, vendor, or links is a defect, and it is not cosmetic: it overrides the dictionary name on a connected surface, so one response can put another product's name back on the About hero.
+- **A published name projection `MUST` actually be published.** A build that documents a per-locale name map for the pre-plugin boot surface and the locale registry, and then never injects it, ships one literal name everywhere. The gate `MUST` check the injection, not only the reader.
+- **Every tool that selects a brand `MUST` default to the same shipped brand.** Packaging, the web build, and the development lanes each resolve a default; two defaults for one shipped brand means one lane ships another product's title. The gate `MUST` fail the drifting default.
+- **An upstream merge `MUST` re-apply the brand name and the product name.** A fork that syncs upstream takes upstream's structure and its new copy, but the shipped identity — display name, positioning, vendor, product key, links, and default selection — is the deployment's own. The merge is incomplete until the display-copy gate is green again.
+- **Every published surface carries the brand, not only the root surface.** A repository that publishes more than one store entry (a desktop app, a web app, a companion PC/H5/mobile surface) `MUST` brand each surface's app manifest: `name`, `displayName`, `description`, release-note copy, artifact labels, and the launch URL. A rebrand that stops at the root manifest leaves sibling entries on the predecessor product, and the store lists both.
+- **A store entry's launch URL `MUST` open the product on the brand's own host** (`harness[-tier].<root>` or the surface's role host), never the predecessor deployment's host. Platform store and CDN pages may stay on the framework domain; the application launch may not.
+- **Shipped defaults outside a dictionary `MUST` still name the brand.** A provider card's display name, the native installer's compile-time fallback, the documentation site title, and generated user scripts are display copy too; a fallback that carries the predecessor product is a defect even when every packaged build overrides it.
+- **A runtime message outside a dictionary `MUST` read the brand, not a literal.** Signed-out or no-client copy that cannot use the dictionary token `MUST` resolve the deployment's name at runtime (the page brand reader) or interpolate the brand variable; a hardcoded name bypasses substitution and survives every rebrand.
+- **A resolver's fallback `MUST` be the shipped brand, never the substitution token.** When a display resolver is called without a brand (a new call site, a fixture, a native dialog path), it `MUST` render the shipped display name; falling back to the token ships the predecessor product name on any surface that forgets the brand argument. Fixtures and snapshots are part of the proof: one that pins the token is a defect the copy gate catches.
 
 ## 7. OEM Profile Boundary (Normative)
 
@@ -86,6 +98,28 @@ This standard defines how one source tree ships as more than one branded product
 - An IAM or deep-link callback scheme `MUST` equal the brand protocol, and the OAuth client id `MUST` derive from that scheme, so a tenant registers one public client per installed brand. Registering the scheme of a sibling brand is a defect.
 - Product-surface defaults `MUST` be explicit booleans with a documented shipped default; a deployment opts a surface in, and the user's own setting still wins.
 - Endpoints and tenant identifiers belong to the deployment profile, not to identity code. A brand with no profile `MUST` either ship a profile or document the shared platform it deliberately uses.
+
+### 7.1 Root Domain versus API Domain (Normative)
+
+A brand answers on one **registrable base domain** — its **root domain** — and every service is a
+**role host** derived from it. The root and the API are different roles of that one base, never two
+interchangeable spellings.
+
+| Role | Host form | What it serves | Rule |
+| --- | --- | --- | --- |
+| Root / product site | `<base>` (optionally `www.<base>`) | The product's own site, privacy, and terms pages | `MUST` be the family primary; `MUST NOT` be used as an API or gateway base |
+| API / gateway | `api.<base>`, `api-<tier>.<base>` | Model, file, deploy, and IAM traffic | `MUST` carry the `api` role label; a sibling brand's `api.` host or the apex is a defect |
+| Login / console | `platform.<base>`, `platform-<tier>.<base>` | Browser sign-in and account pages | `MUST` be a role host of the same base, or a documented customer-managed base |
+| Docs / support | `docs.<base>`, or a path on the root | Product documentation and support entry | `MUST` name the brand's own destinations, never another product's docs site |
+
+- The framework registry (`sdkwork-specs` `DEFAULT_PRODUCT_BASE_DOMAINS`) registers every registrable base a repository may serve. A repository's `etc/brand-domains.json` `primary` `MUST` be the repository's own base, `MUST` appear first in `bases`, and every `environments.<tier>.primary` `MUST` name a base the deployment actually serves that tier on.
+- The selected deployment binding's `brand.primaryDomain` `MUST` equal the family primary, and every lifecycle `apiBaseUrl`, `deployBaseUrl`, and `iamBaseUrl` `MUST` be an `api[-tier].` role host on a base the family declares. The production API `MUST` be on the brand's own root domain.
+- Browser builds read the gateway from the materialized client env, so `VITE_SDKWORK_PRIMARY_DOMAIN` `MUST` be the brand base and the gateway `MUST` be the brand's own `api` host. A cloud profile that routes a browser build to a sibling brand's gateway is a defect even when every CORS origin is allowed.
+- The product site, login, docs, and API hosts `MUST` move together in one change. A rebrand that renames the display name, the package, or the binary but leaves a role host on the predecessor base is a half-rebrand, and the domain gate `MUST` name the surface that stopped matching.
+- Framework and store domains are not brand domains. An application-store URL, CDN, or platform console `MAY` stay on the framework base; the standard `MUST` distinguish those addresses from the brand's root and API hosts rather than "fix" them into the brand base.
+- Server and deployment manifests that name hosts — `deploy.yaml` expose domains, nginx `server_name` and certificate paths, gateway `allowedHosts`, Kubernetes ingress hosts — are part of the same family and `MUST` name the brand's role hosts when the module is provisioned. They are deployment-owned and `MUST` move with the family in the same change; a generator that derives the module identity from the checkout directory name rather than the declared application id is a tooling defect (Section 8), so a renamed checkout `MUST NOT` be regenerated blindly.
+- Generated env is not merged by hand. `etc/topology/*.env` and every `apps/**/.env.*` are outputs of the topology and client-env materializers; after any merge that touches the domain family, the materializers `MUST` be re-run and their `--check` mode `MUST` pass before the merge anchors.
+- An upstream sync `MUST` treat upstream's base domain, family order, binding origins, and generated env as values to resolve, not values to keep: the sync `MUST` re-apply this deployment's root domain, re-run the alignment and materializers, and pass the domain gate. A merge that restores the upstream base as primary, or the upstream `api.` host as a gateway, is incomplete.
 
 ## 8. Application-Family Identity versus Release Brand (Normative)
 
@@ -111,6 +145,8 @@ This standard defines how one source tree ships as more than one branded product
 - The gate `MUST` check for absent files instead of skipping them, so a narrowed corpus cannot pass silently.
 - Tests `MUST` resolve the brand manifest or the naming module instead of repeating a literal artifact name, so a brand change updates one expectation and fails one test rather than passing with a stale name.
 - A gate `MUST` fail with the file and the surface that stopped matching, not only with a count.
+- The display-copy gate `MUST` fail when a person-facing surface names the reference product's positioning, product key, vendor, icon, or links, when the documented per-locale name projection is not published, or when a brand-selecting tool defaults to a brand other than the shipped one.
+- The domain gate `MUST` fail when the family primary or the leading base is not the brand's root domain, when the binding's `primaryDomain` or any lifecycle origin leaves the family or uses the apex as an API base, when a materialized topology or client env is stale, or when a browser build's gateway resolves to a sibling brand's `api.` host.
 - The release assembly `MUST` require the exact published asset set by name for the shipped brand, so an unexpected extra or missing asset fails before publication rather than after.
 - Packaging `MUST` read the built artifact back: packaged product name, updater cache, GitHub feed repository, and runtime version. The standard's packaged-artifact checklist (Section 2) `MUST` be exercised on a real installer before a brand ships.
 - A fork-time preflight (`SHOULD` be a single command) `MUST` report the application-family coherence of Section 8 and the packaging-input state of Section 5, so a new OEM discovers the mismatches before its first release.
@@ -121,17 +157,18 @@ This standard defines how one source tree ships as more than one branded product
 Ordered steps; each records its evidence where the step says so.
 
 1. **Create the application family.** Create the repository and choose one application code; align `app.key`, `specs/topology.spec.json` `appId`/`applicationCode`, `etc/sdkwork.deployment.config.json` and `etc/client-env.materialization.json` `application`, the surface `accessToken.appId`s, the store slug and its install commands, the container image repository, the chart/module names, and the IAM runtime app id to that **one spelling**. The checkout directory is named after the product repository and is not the identity. Evidence: `check-topology`, `check-app-manifest-standard`, deployment materializer dry run, single-slug gate.
-2. **Declare the brand.** Copy `brands/<shipped>.json` to `brands/<key>.json` and change every `desktop` value, `home.dirName`, `displayName`, `companyName`, and `releaseRepository`; claim a port block at least nine ports away from every existing brand. Evidence: loader green, port-collision gate green.
-3. **Decide the shipped brand** (the manifest the repository builds without a selection) and set the repository's default `DSH_BRAND` expectations accordingly. Every other brand `MUST` ship `brands/<key>.oem.json` with its display name and its own IAM callback scheme (step 7 covers the check).
+2. **Declare the brand and its root domain.** Copy `brands/<shipped>.json` to `brands/<key>.json` and change every `desktop` value, `home.dirName`, `displayName`, `companyName`, `links`, and `releaseRepository`; claim a port block at least nine ports away from every existing brand. Register the brand's registrable base in the framework host registry, set it as the family `primary` and the leading base, declare the tier bases, then run the alignment and both materializers (Section 7.1). Evidence: loader green, port-collision gate green, domain gate green, topology and client-env `--check` green.
+3. **Decide the shipped brand** (the manifest the repository builds without a selection) and set the repository's default `DSH_BRAND` expectations accordingly. Every other brand `MUST` ship `brands/<key>.oem.json` with its display name and its own IAM callback scheme (Section 7 covers the check).
 4. **Replace build-time artwork.** Regenerate icons, tray, installer brand and welcome artwork from the brand raster; confirm the generator consumes `displayName` (Section 5/6). Evidence: regenerated assets committed, artwork gate green.
-5. **Translate display copy through a placeholder.** Installer locales and any dictionary that names the product use the brand placeholder; platform usage descriptions interpolate the manifest name; the pre-plugin boot surface shows the shipped name. Evidence: locale gate green, one non-shipped brand renders its own name.
-6. **Clear every packaging input.** Copy `packaging/<platform>.env.example`, confirm it carries no identity value, and delete identity assignments from local dotenv files, presets, workflow `env`, and CI variables. Evidence: packaging preflight refuses a predecessor value and succeeds with none.
-7. **Point the release and update feed at the brand's repository.** Set `releaseRepository`, confirm packaging refuses another repository, and confirm the generated `app-update.yml` names it. Evidence: `latest.yml` in the brand repository, artifact readback green.
-8. **Set the release workflow manifest.** `agent.workflow.json`: `app.name`, `app.repository`, `release.artifactPrefix` = brand prefix, `release.defaultVersion` = package version. Keep legacy tag triggers only as documented compatibility.
-9. **Exercise every release lane.** Package each target unsigned and inspect the artifact matrix in Section 2: product name, cache, feed, GUID/`InstallLocation`, uninstall entry, file properties, package metadata, DMG/zip, and the application-family values from step 1.
-10. **Install two brands side by side.** Install the shipped brand and the sibling; confirm separate directories, homes, userData, protocols, commands, port blocks, uninstall entries, and updater caches; uninstall one and confirm the other is untouched.
-11. **Align documentation.** Replace every release repository, tag, asset name, clone URL, and installed-product name in the guides; run the documentation link and pairing gates. Evidence: verified command output, not prose claims.
-12. **Record the fork contract** in the repository's `AGENTS.md` and `brands/README.md`: the OEM-owned surface inventory, the merged identity rules, and the preflight command. Evidence: `verify-oem-identity` green after an upstream merge rehearsal.
+5. **Translate display copy through a placeholder.** Installer locales and any dictionary that names the product use the brand placeholder; platform usage descriptions interpolate the manifest name; the pre-plugin boot surface shows the shipped name, and the build actually publishes the per-locale name map (Section 6). Evidence: locale gate green, one non-shipped brand renders its own name, boot page shows that name.
+6. **Name and position the product, not the reference product.** Replace the reference product's About-style positioning line with the brand's own per-language line, expose the deployment's line as `brand.tagline`, and confirm the installation product profile reports this brand's name, application code, vendor, icon, and links (Section 6). Set the same shipped default brand in every tool that selects one. Evidence: About surface rendered for two brands, display-copy gate green.
+7. **Clear every packaging input.** Copy `packaging/<platform>.env.example`, confirm it carries no identity value, and delete identity assignments from local dotenv files, presets, workflow `env`, and CI variables. Evidence: packaging preflight refuses a predecessor value and succeeds with none.
+8. **Point the release and update feed at the brand's repository.** Set `releaseRepository`, confirm packaging refuses another repository, and confirm the generated `app-update.yml` names it. Evidence: `latest.yml` in the brand repository, artifact readback green.
+9. **Set the release workflow manifest.** `agent.workflow.json`: `app.name`, `app.repository`, `release.artifactPrefix` = brand prefix, `release.defaultVersion` = package version. Keep legacy tag triggers only as documented compatibility.
+10. **Exercise every release lane.** Package each target unsigned and inspect the artifact matrix in Section 2: product name, cache, feed, GUID/`InstallLocation`, uninstall entry, file properties, package metadata, DMG/zip, and the application-family values from step 1.
+11. **Install two brands side by side.** Install the shipped brand and the sibling; confirm separate directories, homes, userData, protocols, commands, port blocks, uninstall entries, and updater caches; uninstall one and confirm the other is untouched.
+12. **Align documentation.** Replace every release repository, tag, asset name, clone URL, installed-product name, and positioning line in the guides; run the documentation link and pairing gates. Evidence: verified command output, not prose claims.
+13. **Record the fork contract** in the repository's `AGENTS.md` and `brands/README.md`: the OEM-owned surface inventory, the merged identity rules, the display-copy rule (name **and** product name), and the preflight command. Evidence: `verify-oem-identity` green after an upstream merge rehearsal.
 
 ## 12. Conformance Matrix
 
@@ -146,6 +183,10 @@ Ordered steps; each records its evidence where the step says so.
 | Packaging inputs (dotenv, presets, workflow env) | platform config templates | packaging preflight refusal test + input scan |
 | Installer copy and artwork | locale resources + generators | locale/artwork gates + a non-shipped brand render |
 | Boot/startup display surface | boot-brand module | manifest comparison gate |
+| Product positioning and About product facts | brand manifest + OEM profile (`brand.tagline`) + installation product profile | display-copy gate + two-brand About render |
+| Per-locale name projection | web build (`__DSH_APP_NAMES__`) + locale registry | published-global check + boot-page render |
+| Default brand selection | packaging, web build, development lanes | default-selection gate |
+| Root domain, API, login, and docs role hosts | framework registry + `etc/brand-domains.json` + deployment binding + materialized topology/client env | domain gate + topology/client-env `--check` |
 | OEM profile defaults and IAM callback | OEM profile + protocol-derived defaults | profile schema + scheme test |
 | Application family (topology, app key, deployment, hosts) | repository contracts | fork preflight + deployment materializer |
 | Release repository, tags, clone URLs | documentation + release workflow | link gates + release page existence |
@@ -172,6 +213,22 @@ Findings from the `sdkwork-daxuedazi` audit that this standard now forbids but t
 | medium | `agent.app.config.json` store slug, commands, CDN paths, container image, and release metadata still name the predecessor | 4, 8 | part of the family/store migration |
 | medium | `apps/desktop/package.json` homepage and file properties named the predecessor repository | 2, 4 | fixed (homepage) and verified on a signed build |
 | medium | Locale translations name the framework (`DSH`) in startup dialogs | 6 | fixed in the reference implementation (every language renders the brand token) |
+| high | The About surface kept describing the reference product (`你的 AI 编程工作台`) after the rebrand: the name changed, the product did not | 6 | fixed in the reference implementation (per-language positioning line + `brand.tagline` override) |
+| high | The installation product profile still served the predecessor name, vendor, and product key, so a connected About read overwrote the dictionary name | 6 | fixed in the reference implementation (`AI学伴` / `SDKWork` / the declared application code) |
+| high | The documented per-locale name projection (`__DSH_APP_NAMES__`) was never published, so the boot page and every dictionary fell back to one literal | 6 | fixed in the reference implementation (the web build injects the manifest's map) |
+| medium | The vendor fallback on a page without an OEM projection named the product instead of the publisher | 6 | fixed in the reference implementation (`SDKWork`) |
+| medium | The web build shipped a different default brand key than the packaging lanes | 6 | fixed in the reference implementation (one shipped default) |
+| medium | The demo lifecycle default named the predecessor domain | 7 | fixed in the reference implementation (`-demo` on the brand domain) |
+| high | The domain-family primary and its leading base were the predecessor brand, while the application was already served and linked on the new root domain | 7.1 | fixed in the reference implementation (framework registry, `etc/brand-domains.json` primary, aligned deployment index and topology) |
+| high | The deployment binding declared the predecessor `primaryDomain` and predecessor API origins, so the materialized topology env named the old brand, old root domain, and old surface hosts | 7.1 | fixed in the reference implementation (binding brand, primary domain, and every lifecycle origin on the brand root; topology env regenerated) |
+| high | Cloud browser profiles routed the gateway at a sibling brand's `api-<tier>.` host (`dtupay.com`), because the materialized client env followed a stale binding | 7.1 | fixed in the reference implementation (client env regenerated; the domain gate now checks the gateway host) |
+| medium | Generated topology and client env were treated as source, so a rebrand could leave them naming the previous root and API hosts | 7.1 | fixed in the reference implementation (both materializers re-run, `--check` in the merge gate) |
+| high | Three published surface manifests (desktop, web, pad) kept the predecessor product name in `name`/`displayName`/copy, one carried the retired single-slug container image, and every surface's launch URL pointed at a platform host of the predecessor deployment | 6 | fixed in the reference implementation (all eight manifests renamed, launch URLs on the brand ingress, gate extended to every manifest) |
+| medium | The Models page's relay provider card was named after the predecessor product | 6 | fixed in the reference implementation (provider `displayName` is the brand; the route id stays technical) |
+| medium | Signed-out tool messages, skill-suppression transcript text, and the vendored API-key console rows hardcoded the predecessor or deployment name instead of reading/interpolating the brand | 6 | fixed in the reference implementation (runtime brand reader, neutral transcript text, `{{platformName}}` in the vendored rows) |
+| medium | The native installer's compile-time fallback and the documentation site title named the predecessor product | 6 | fixed in the reference implementation (`AI学伴`, universal character names in the C header) |
+| medium | The desktop copy resolver fell back to the dictionary substitution token, so a caller that stated no brand (fatal/welcome fixtures, tray labels) rendered the predecessor product name | 6 | fixed in the reference implementation (`DESKTOP_SHIPPED_BRAND` fallback; snapshots re-recorded to the brand) |
+| medium | The provisioned server-module layout still named the predecessor root host and certificate, and its generator derived the module identity from the checkout directory instead of the declared application id | 7.1, 8 | not migrated in the reference implementation: the module is disabled and stale here; it must be regenerated only after the generator prefers `topology.appId`, then its hosts move with the family |
 | low | Comments and asset filenames describe the predecessor brand | 5 | rename opportunistically; never copy into a new OEM |
 
 ## 14. Acceptance Checklist
@@ -184,6 +241,14 @@ Findings from the `sdkwork-daxuedazi` audit that this standard now forbids but t
 - [ ] Every published file, sidecar, bundle, and published-file Actions artifact starts with the prefix.
 - [ ] No published name, workflow upload name, or documentation command contains a foreign product token.
 - [ ] Installer copy, artwork, usage descriptions, and the boot surface render the selected display name.
+- [ ] The About-style surface renders the brand's own positioning and product facts: no reference-product slogan, product key, vendor, icon, or link remains.
+- [ ] The per-locale name projection is published, and every tool that selects a brand defaults to the shipped one.
+- [ ] Every published surface manifest names the brand and launches on the brand's ingress; no sibling store entry keeps the predecessor product.
+- [ ] Provider cards, native installer fallbacks, the documentation site, and runtime messages outside dictionaries name the brand or read it.
+- [ ] Every display resolver falls back to the shipped brand, and no shipped fixture or snapshot pins the substitution token.
+- [ ] The family primary and leading base are the brand's root domain; the binding's `primaryDomain` and every lifecycle origin derive from it, and the API role is never the apex.
+- [ ] The materialized topology and client env pass `--check`, and no browser build's gateway names a sibling brand's `api.` host.
+- [ ] When a server module is provisioned, its primary host, certificate, expose domains, and gateway allow-list name the brand's role hosts.
 - [ ] The OEM profile carries no identity, and the IAM callback scheme follows the brand protocol for every brand.
 - [ ] The application family is coherent (directory, topology, deployment, app key, surfaces, hosts, credentials) and documented.
 - [ ] The install/deploy guides name the brand's repository, tags, and exact assets.

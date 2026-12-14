@@ -7,6 +7,7 @@ export const LIFECYCLE_ENVIRONMENTS = ['development', 'test', 'staging', 'demo',
 /** Default base domain set for SDKWork-managed cloud products (§9.3). */
 export const DEFAULT_PRODUCT_BASE_DOMAINS = [
   'sdkwork.com',
+  'aidaxuesheng.com',
   'birdcoder.com',
   'dtupay.com',
   'noaper.com',
