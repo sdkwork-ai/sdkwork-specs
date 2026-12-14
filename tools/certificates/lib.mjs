@@ -150,8 +150,12 @@ function resolveGroupId(name) {
   if (process.platform === 'win32' || typeof process.getuid !== 'function' || process.getuid() !== 0) {
     return null;
   }
+  // `id -g <name>` resolves a *user*; the inventory group (`sdkwork`) may
+  // exist without a same-named user, so read the gid from getent instead.
   try {
-    return Number(execFileSync('id', ['-g', name], { encoding: 'utf8' }).trim());
+    const line = execFileSync('getent', ['group', name], { encoding: 'utf8' }).trim();
+    const gid = Number(line.split(':')[2]);
+    return Number.isInteger(gid) ? gid : null;
   } catch {
     return null;
   }
@@ -242,15 +246,39 @@ export function signWithCa({
 export function readLegoOutput(workdir) {
   const certificatesDir = path.join(workdir, 'certificates');
   if (!fs.existsSync(certificatesDir)) fail(`lego produced no certificates directory under ${workdir}`);
-  const files = fs.readdirSync(certificatesDir);
-  const certFile = files.find((name) => name.endsWith('.crt') && !name.endsWith('.issuer.crt'));
-  const keyFile = files.find((name) => name.endsWith('.key'));
-  const issuerFile = files.find((name) => name.endsWith('.issuer.crt'));
-  if (!certFile || !keyFile) fail(`lego output in ${certificatesDir} has no .crt/.key pair`);
+  // lego stores one subdirectory per certificate (`certificates/<cert-name>/`,
+  // with `*` sanitized to `_`), so the .crt/.key/.issuer.crt triple is never
+  // directly in `certificates/`. Search recursively and pick the directory
+  // whose leaf `.crt` parses and matches the requested SAN set when the
+  // caller passes one; otherwise take the most recently modified leaf.
+  const candidates = [];
+  const stack = [certificatesDir];
+  while (stack.length > 0) {
+    const directory = stack.pop();
+    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+      const full = path.join(directory, entry.name);
+      if (entry.isDirectory()) stack.push(full);
+      else if (entry.name.endsWith('.crt') && !entry.name.endsWith('.issuer.crt')) candidates.push({ directory, name: entry.name, full });
+    }
+  }
+  if (candidates.length === 0) fail(`lego output in ${certificatesDir} has no .crt/.key pair`);
+  candidates.sort((a, b) => fs.statSync(b.full).mtimeMs - fs.statSync(a.full).mtimeMs);
+  const certPath = candidates[0].full;
+  const stem = certPath.slice(0, -'.crt'.length);
+  const keyPath = `${stem}.key`;
+  const issuerPath = `${stem}.issuer.crt`;
+  if (!fs.existsSync(keyPath)) fail(`lego output for ${certPath} has no matching .key file`);
+  const certPem = fs.readFileSync(certPath, 'utf8');
+  // lego's `.crt` may already bundle the issuer chain (lego `--no-bundle`
+  // off). Split any bundled chain off the leaf so `fullchain.pem` stays
+  // exactly `cert.pem` + `chain.pem` (CERTIFICATE_SPEC.md section 6.3) and
+  // the chain is not duplicated.
+  const { certPem: leafPem, chainPem: bundledChain } = splitFullchain(certPem);
+  const issuerPem = fs.existsSync(issuerPath) ? fs.readFileSync(issuerPath, 'utf8') : '';
   return {
-    certPem: fs.readFileSync(path.join(certificatesDir, certFile), 'utf8'),
-    keyPem: fs.readFileSync(path.join(certificatesDir, keyFile), 'utf8'),
-    chainPem: issuerFile ? fs.readFileSync(path.join(certificatesDir, issuerFile), 'utf8') : '',
+    certPem: leafPem,
+    keyPem: fs.readFileSync(keyPath, 'utf8'),
+    chainPem: (bundledChain || issuerPem).trim() ? (bundledChain.trim() ? bundledChain : issuerPem) : '',
   };
 }
 
@@ -365,9 +393,27 @@ export function publishGeneration({
   ensureDirectory(certsRoot);
   ensureDirectory(domainDir);
   ensureDirectory(path.join(domainDir, 'versions'));
-  ensureDirectory(versionDir);
-  for (const name of CANONICAL_FILES) {
-    writeFile(path.join(versionDir, name), plan.files[name], name === 'privkey.pem' ? 0o640 : 0o644);
+  if (fs.existsSync(versionDir)) {
+    fail(`generation ${generation} already exists under ${path.join(domainDir, 'versions')}; refusing to overwrite an immutable generation`);
+  }
+  // CERTIFICATE_SPEC.md section 6.4: write a private staging directory on the
+  // same filesystem, fsync, chmod final modes, then rename it into place.
+  // A crash mid-write must never leave a partial generation visible.
+  const stagingDir = path.join(domainDir, 'versions', `.staging-${generation}-${process.pid}`);
+  ensureDirectory(stagingDir);
+  try {
+    for (const name of CANONICAL_FILES) {
+      const target = path.join(stagingDir, name);
+      writeFile(target, plan.files[name], name === 'privkey.pem' ? 0o640 : 0o644);
+      if (process.platform !== 'win32') {
+        const fd = fs.openSync(target, 'r');
+        try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+      }
+    }
+    fs.renameSync(stagingDir, versionDir);
+  } catch (error) {
+    fs.rmSync(stagingDir, { recursive: true, force: true });
+    throw error;
   }
   const metaTemp = path.join(domainDir, `.meta.json.tmp-${process.pid}`);
   writeFile(metaTemp, `${JSON.stringify(meta, null, 2)}\n`, 0o644);

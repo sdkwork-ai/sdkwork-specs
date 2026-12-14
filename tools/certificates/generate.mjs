@@ -64,6 +64,9 @@ function parseArgs(argv) {
     else if (arg === '--days') args.days = Number(argv[++i]);
     else if (arg === '--owner') args.owner = argv[++i];
     else if (arg === '--dns-provider') args.dnsProvider = argv[++i];
+    else if (arg === '--lego-path') args.legoPath = argv[++i];
+    else if (arg === '--dns-resolvers') args.dnsResolvers = argv[++i];
+    else if (arg === '--dns-propagation-disable-rns') args.dnsPropagationDisableRns = true;
     else if (arg === '--webroot') args.webroot = argv[++i];
     else if (arg === '--ca-cert') args.caCert = argv[++i];
     else if (arg === '--ca-key') args.caKey = argv[++i];
@@ -85,7 +88,13 @@ Generate a certificate into /etc/sdkwork/certs/<coverage-key>/.
   --domain <name>        exact host (api.example.com) or wildcard (*.example.com)
   --ca <mode>            acme | self-signed | private-ca (default: acme)
   --email <address>      ACME account email (required for --ca acme)
-  --dns-provider <name>  lego DNS provider for a wildcard (example: cloudflare, manual)
+  --dns-provider <name>  lego DNS provider for a wildcard (example: cloudflare, manual, tencentcloud)
+  --lego-path <dir>      persistent lego storage (account + certificates); REQUIRED for renewal
+                         reuse — a temporary path creates a fresh ACME account per issuance
+  --dns-resolvers <list> lego --dns.resolvers value (comma-separated host:port list)
+  --dns-propagation-disable-rns
+                         skip lego's recursive-resolver propagation check (authoritative
+                         check only); use when a stale TXT answer is cached at a stub resolver
   --webroot <dir>        http-01 webroot for an exact host (default: /var/lib/sdkwork/acme)
   --certs-root <dir>     inventory root (default: $SDKWORK_CERTS_DIR or /etc/sdkwork/certs)
   --key-type <ec|rsa>    leaf key type (default: ec)
@@ -167,22 +176,45 @@ function issuePrivateCa({ domain, args, workdir }) {
   };
 }
 
-function legoCommand({ domain, args, workdir }) {
-  const command = ['lego', '--path', workdir, '--accept-tos', '--email', args.email];
-  if (args.staging) {
-    command.push('--server', 'https://acme-staging-v02.api.letsencrypt.org/directory');
+function legoMajorVersion() {
+  try {
+    const result = spawnSync('lego', ['--version'], { encoding: 'utf8' });
+    const match = /(\d+)\./u.exec(result.stdout ?? '');
+    return match ? Number(match[1]) : null;
+  } catch {
+    return null;
   }
-  command.push('--key-type', args.keyType === 'ec' ? 'ec256' : 'rsa2048');
-  for (const name of domain.sans) command.push('--domains', name);
+}
+
+function legoCommand({ domain, args, workdir }) {
+  const legoPath = args.legoPath ?? workdir;
+  // lego v5 moved every flag from the global command to the `run`
+  // subcommand (`lego run --path ... --email ...`) and upper-cased key
+  // types; lego v4 takes global flags before `run` with lowercase key
+  // types. Detect the installed major so both work; when lego is absent
+  // (dry-run) print the current (v5) shape.
+  const major = legoMajorVersion();
+  const v5 = major === null || major >= 5;
+  const runFlags = [];
+  if (args.staging) {
+    runFlags.push('--server', 'https://acme-staging-v02.api.letsencrypt.org/directory');
+  }
+  runFlags.push('--key-type', args.keyType === 'ec' ? (v5 ? 'EC256' : 'ec256') : (v5 ? 'RSA2048' : 'rsa2048'));
+  for (const name of domain.sans) runFlags.push('--domains', name);
   if (domain.wildcard) {
     const provider = args.dnsProvider ?? 'manual';
-    command.push('--dns', provider);
+    runFlags.push('--dns', provider);
+    if (args.dnsResolvers) runFlags.push('--dns.resolvers', args.dnsResolvers);
+    if (args.dnsPropagationDisableRns) runFlags.push('--dns.propagation.disable-rns');
   } else {
     const webroot = args.webroot ?? '/var/lib/sdkwork/acme';
     if (!args.dryRun && !fs.existsSync(webroot)) fail(`http-01 webroot does not exist: ${webroot}`);
-    command.push('--http', '--http.webroot', webroot);
+    runFlags.push('--http', '--http.webroot', webroot);
   }
-  command.push('run');
+  if (v5) {
+    return ['lego', 'run', '--path', legoPath, '--accept-tos', '--email', args.email, ...runFlags];
+  }
+  const command = ['lego', '--path', legoPath, '--accept-tos', '--email', args.email, ...runFlags, 'run'];
   return command;
 }
 
@@ -199,7 +231,7 @@ function issueAcme({ domain, args, workdir }) {
   }
   const result = spawnSync(command[0], command.slice(1), { stdio: 'inherit', windowsHide: true });
   if (result.status !== 0) fail(`lego failed with exit code ${result.status ?? 'signal'}`);
-  const output = readLegoOutput(workdir);
+  const output = readLegoOutput(args.legoPath ?? workdir);
   return {
     ...output,
     source: 'acme',
@@ -236,16 +268,27 @@ function importCertificate({ args }) {
 }
 
 function reloadEdge(coverageKey) {
-  if (!commandExists('sdkwork-webserver')) {
-    console.log(`reload skipped: sdkwork-webserver is not on PATH; run `
-      + `\`sdkwork-webserver tls reload --coverage-key ${coverageKey}\` on the host`);
+  if (commandExists('sdkwork-webserver')) {
+    const result = spawnSync('sdkwork-webserver', ['tls', 'reload', '--coverage-key', coverageKey], {
+      stdio: 'inherit',
+      windowsHide: true,
+    });
+    if (result.status !== 0) fail(`sdkwork-webserver tls reload failed with exit code ${result.status}`);
     return;
   }
-  const result = spawnSync('sdkwork-webserver', ['tls', 'reload', '--coverage-key', coverageKey], {
-    stdio: 'inherit',
-    windowsHide: true,
-  });
-  if (result.status !== 0) fail(`sdkwork-webserver tls reload failed with exit code ${result.status}`);
+  // CERTIFICATE_SPEC.md section 6.5 nginx-compatible sidecar row. Host nginx
+  // edges (the current production edge shape) have no sdkwork-webserver
+  // binary; test the configuration, then reload without dropping connections.
+  if (commandExists('nginx')) {
+    const tested = spawnSync('nginx', ['-t'], { stdio: 'inherit', windowsHide: true });
+    if (tested.status !== 0) fail(`nginx -t failed with exit code ${tested.status}; not reloading`);
+    const reloaded = spawnSync('nginx', ['-s', 'reload'], { stdio: 'inherit', windowsHide: true });
+    if (reloaded.status !== 0) fail(`nginx -s reload failed with exit code ${reloaded.status}`);
+    console.log(`reload: nginx -t && nginx -s reload (coverage key ${coverageKey}; verify with an SNI probe)`);
+    return;
+  }
+  console.log(`reload skipped: neither sdkwork-webserver nor nginx is on PATH; run `
+    + `\`sdkwork-webserver tls reload --coverage-key ${coverageKey}\` (or \`nginx -t && nginx -s reload\`) on the host`);
 }
 
 function main() {
