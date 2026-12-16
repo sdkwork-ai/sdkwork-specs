@@ -1,8 +1,8 @@
 # IAM Domain Standard
 
-- Version: 1.2
+- Version: 1.3
 - Scope: tenant, organization, user, authentication, authorization, sessions, devices, MFA, API keys, security events, audit events
-- Related: `API_SPEC.md`, `WEB_FRAMEWORK_SPEC.md`, `IAM_LOGIN_INTEGRATION_SPEC.md`, `DATABASE_SPEC.md`, `SECURITY_SPEC.md`, `SDK_SPEC.md`, `MODULE_SPEC.md`, `DEPLOYMENT_SPEC.md`, `PRIVACY_SPEC.md`
+- Related: `API_SPEC.md`, `WEB_FRAMEWORK_SPEC.md`, `IAM_LOGIN_INTEGRATION_SPEC.md`, `PERMISSION_STANDARD_SPEC.md`, `PERMISSION_GROUP_SPEC.md`, `IAM_MODULE_MANIFEST_SPEC.md`, `DATABASE_SPEC.md`, `SECURITY_SPEC.md`, `SDK_SPEC.md`, `MODULE_SPEC.md`, `DEPLOYMENT_SPEC.md`, `PRIVACY_SPEC.md`
 
 IAM is the foundational domain for every SDKWork application. It owns the reusable user system, login/session system, tenant and organization isolation model, authorization model, security posture, and the token-derived context that lets standalone and cloud deployments expose the same application behavior.
 
@@ -631,6 +631,7 @@ Minimum backend-api resources:
 | `iam.roles` | `roles.list` |
 | `iam.roles.permissions` | `roles.permissions.list`, `roles.permissions.create`, `roles.permissions.delete` |
 | `iam.permissions` | `permissions.list` |
+| `iam.permissionGroups` | `permissionGroups.list` (read-only materialized group catalog with member permission codes) |
 | `iam.policies` | `policies.list` |
 | `iam.apiKeys` | `apiKeys.list`, `apiKeys.revoke` |
 | `iam.securityEvents` | `securityEvents.list` |
@@ -648,12 +649,33 @@ Baseline model:
 ```text
 user/group/organization -> iam_role_binding -> role -> iam_role_permission -> permission
 policy -> condition -> resource/data scope
+
+permission -> permission.group -> iam_permission_group -> (expanded into role/installation scope)
 ```
 
 Rules:
 
 - Permission codes `MUST` use stable dotted strings, such as `iam.users.read`.
 - Roles are assignable bundles; permissions are stable capabilities; policies add conditions and data scopes.
+- Permission groups are module-owned bundles of atomic permissions, materialized from IMF
+  manifests per `PERMISSION_GROUP_SPEC.md`. The IAM catalog stores group metadata
+  (`iam_permission_group`: code, module id, domain, kind, status, name, since, replacement group)
+  and derives membership from `iam_permission.group`; a group is never a substitute for an atomic
+  permission in a route contract or token `permission_scope`.
+- A role's effective scope includes explicit `permissionPatterns` plus the expansion of its
+  `permissionGroups`; an installation's effective access set is its explicit
+  `accessPermissions` plus the expansion of its `accessPermissionGroups`. Expansion uses the
+  current merged catalog, fails closed for unknown/retired/disabled references, and is recomputed
+  on catalog or authorization epoch changes, never frozen into credentials
+  (`PERMISSION_GROUP_SPEC.md` §5).
+- `iam_application_installation` persists `access_permission_groups` (wire
+  `accessPermissionGroups`) separately from its explicit `access_permissions`; it is the
+  deploy-application permission-group association. IAM materializes groups from IMF registry
+  entries and `iam-kernel` owns the platform groups it declares; tenants may reference active
+  groups but `MUST NOT` author or mutate group definitions.
+- `iam.permissionGroups.list` returns the materialized group catalog and each group's member
+  codes for admin UI selection. Group metadata is read-only through tenant APIs; the IMF catalog
+  and its registry release remain the write authority.
 - UI authorization checks are hints only. Server-side authorization is mandatory.
 - ABAC conditions `SHOULD` cover tenant, organization, owner, resource type, resource state, environment, device trust, auth level, and time.
 - Policy evaluation `SHOULD` be deterministic, testable, and auditable.

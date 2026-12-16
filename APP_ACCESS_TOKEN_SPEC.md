@@ -1,10 +1,10 @@
 # SDKWork Public Application Access Token Standard
 
-- Version: 1.1
+- Version: 1.2
 - Scope: public per-application SaaS-isolation access tokens in client env profiles, their
   generation, commit policy, validation, and start/build fail-closed behavior
 - Related: `ENVIRONMENT_SPEC.md` §5.1.7 and §6.1, `IAM_APPLICATION_BOOTSTRAP_SPEC.md`,
-  `IAM_CREDENTIAL_ENTRY_SPEC.md`, `APP_RUNTIME_TOPOLOGY_SPEC.md`, `API_SPEC.md` §10.4,
+  `IAM_CREDENTIAL_ENTRY_SPEC.md`, `PERMISSION_GROUP_SPEC.md`, `APP_RUNTIME_TOPOLOGY_SPEC.md`, `API_SPEC.md` §10.4,
   `TEST_SPEC.md`, `SECURITY_SPEC.md`
 
 This standard defines the public **application access token** carried by every
@@ -692,7 +692,11 @@ caller's tenant always comes from its session, so a cross-tenant selector cannot
 Additional preconditions, all failing closed: the installation `MUST` be `enabled`; the selected
 environment `MUST` have an `active` installation-environment row; the issued `permission_scope`
 `MUST` be the intersection of the caller's session scopes and the installation's
-`access_permissions`.
+effective access permissions. The effective set is the installation's explicit
+`accessPermissions` union the expanded `accessPermissionGroups` resolved against the current
+merged catalog (`PERMISSION_GROUP_SPEC.md` §5, §7). A group code is never copied into the token
+`permission_scope`; an unknown, disabled-module, or retired group fails issuance closed instead
+of contributing an empty expansion.
 
 Baseline capability grants (IAM module catalog):
 
@@ -787,7 +791,7 @@ the stated class and no credential is issued.
 | 7 | Release-scope entitlement | `USER`: owner only. `TENANT`: active tenant membership + (`iam.app_tokens.create` or `iam.app_tokens.admin`) resolved from **tenant-scope bindings only**. `ORGANIZATION`: active membership of that organization + `iam.app_tokens.admin` resolved **for that organization** | 403 |
 | 8 | Scope declaration | omitted → inherit the installation's scope; explicit → must equal it (the installation is immutable) | 409 |
 | 9 | Environment | explicit `environment` must be a registered `active` lifecycle; omitted → session environment when registered, else the installation's only `active` environment, else refuse and list the rows | 409 |
-| 10 | Issuance | tenant signing key; `app_id`/`aud` = deploy application anchor; `permission_scope` = caller scopes ∩ installation `access_permissions`; `organization_id` from the installation; `ownership_scope` from the installation; `environment` claim from the lifecycle; **1 h** TTL; session persisted | 500 |
+| 10 | Issuance | tenant signing key; `app_id`/`aud` = deploy application anchor; `permission_scope` = caller scopes ∩ installation effective access scope (`accessPermissions` ∪ expanded `accessPermissionGroups`); `organization_id` from the installation; `ownership_scope` from the installation; `environment` claim from the lifecycle; **1 h** TTL; session persisted | 500 |
 | 11 | Audit | one `iam_audit_event` (`iam.app_access_token.created`); failure refuses to disclose the token | 500 |
 | 12 | Response | `201` `data.item` = `IamAppAccessToken` | — |
 

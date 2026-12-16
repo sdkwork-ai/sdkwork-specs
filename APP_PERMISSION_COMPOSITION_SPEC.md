@@ -1,8 +1,8 @@
 # App Permission Composition Standard
 
-- Version: 1.0
+- Version: 1.1
 - Scope: modular permission catalog inheritance, consumer override policy, route guard hints, bootstrap scope layering, and alignment with IMF module manifests
-- Related: `PERMISSION_STANDARD_SPEC.md`, `IAM_MODULE_MANIFEST_SPEC.md`, `IAM_RBAC_FEDERATION_SPEC.md`, `APP_COMPOSITION_SPEC.md`, `APP_SDK_INTEGRATION_SPEC.md`, `MODULE_SPEC.md`, `API_SPEC.md`, `WEB_FRAMEWORK_SPEC.md`, `IAM_CREDENTIAL_ENTRY_SPEC.md`
+- Related: `PERMISSION_STANDARD_SPEC.md`, `PERMISSION_GROUP_SPEC.md`, `IAM_MODULE_MANIFEST_SPEC.md`, `IAM_RBAC_FEDERATION_SPEC.md`, `APP_COMPOSITION_SPEC.md`, `APP_SDK_INTEGRATION_SPEC.md`, `MODULE_SPEC.md`, `API_SPEC.md`, `WEB_FRAMEWORK_SPEC.md`, `IAM_CREDENTIAL_ENTRY_SPEC.md`
 
 ## 1. Purpose
 
@@ -22,7 +22,7 @@ Server enforcement remains authoritative. UI hints never replace backend authori
 
 | Layer | Artifact | Owns |
 | --- | --- | --- |
-| L0 IMF module | `specs/iam.module.manifest.json` per module | `{domain}.{resource}.{action}` catalog, domain roles, OpenAPI authority bindings |
+| L0 IMF module | `specs/iam.module.manifest.json` per module | `{domain}.{resource}.{action}` catalog, `permissions.groups` and `permission.group` membership, domain roles (including `permissionGroups`), OpenAPI authority bindings |
 | L0 API contract | OpenAPI `x-sdkwork-permission`, `x-sdkwork-required-surface` | Operation-level required permission for each protected route |
 | L1 app composition | app-surface `specs/component.spec.json` `contracts.permissionComposition` | Which module catalogs are inherited, bootstrap scope policy, allowed overrides |
 | L2 runtime | `@sdkwork/iam-contracts`, gateway manifest policy, web framework | Effective permission scope on tokens, route enforcement |
@@ -49,6 +49,11 @@ Effective permission metadata resolves in this order (later wins only where over
 Rules:
 
 - Dependency module permissions are **inherited by reference** through `moduleCatalogRefs[]`. Consumers do not restate individual codes unless an override entry exists.
+- `inheritPermissions = true` inherits the referenced module's permission groups together with its
+  atomic permissions. Consumers reference inherited groups by code and `MUST NOT` restate the
+  group's members, declare a parallel group list for a dependency-owned domain, or copy the
+  expansion into local constants. Group membership and expansion rules are defined by
+  `PERMISSION_GROUP_SPEC.md`.
 - Application-owned permissions live in the consumer's own `specs/iam.module.manifest.json`.
 - OpenAPI operations on dependency-owned routes inherit `x-sdkwork-permission` from the dependency authority. Consumer OpenAPI overlays must not rewrite dependency permission codes unless the consumer truly owns the handler (see `dependency-api-surfaces.json` `productOwnedOperationOverrides`).
 
@@ -116,8 +121,17 @@ Dependency binding rules:
 - Each HTTP `contracts.sdkDependencies[]` entry that participates in protected app-api, backend-api, or SDKWork-owned open-api routes `MUST` have a matching `moduleCatalogRefs[]` entry with `inheritPermissions = true`.
 - The dependency match is by explicit `moduleId`/`permissionModuleId` when present, otherwise by SDK family domain such as `sdkwork-shop-app-sdk` -> `shop`.
 - `applicationModule.manifestRef` is required when the consumer owns protected application routes or roles; it must not be used to copy dependency-owned permissions.
+- Application-owned groups live only in the consumer's own IMF manifest under
+  `permissions.groups`; dependency-owned groups are referenced by code only. An application
+  manifest `MUST NOT` re-declare or reparent an inherited group.
 - `consumerPolicy.forbidLocalPermissionCatalogForDependencyDomains` and `consumerPolicy.allowExplicitOverridesOnly` `MUST` be `true` for standard applications.
 - `bootstrapAccessTokenScope.supplement` is allowed only for dev/test bootstrap or documented pre-login transport gates. It must not replace user-session RBAC or grant full module catalogs.
+- A consumer's deploy-application permission-group association is declared as
+  `backend.accessPermissionGroups` in `agent.app.config.json`, not inside
+  `contracts.permissionComposition`; its codes `MUST` resolve to groups inherited from the
+  referenced module catalogs or owned by the application's own manifest. The association is
+  persisted by IAM on the installation (`accessPermissionGroups`) per
+  `PERMISSION_GROUP_SPEC.md` §7.
 
 Override entry shape:
 
@@ -183,6 +197,9 @@ Permission resolution uses the first available source in this exact order:
 Rules:
 
 - Missing hint must not bypass server checks.
+- Group metadata and membership are inherited like permission codes, but a group code is never a
+  valid `requiredPermission` value or `x-sdkwork-permission` value; route and menu hints stay
+  atomic permission codes.
 - Admin shell menus must not show routes whose required permission is absent from effective user `permissionScope`.
 - Binary install-status probes are bootstrap gates only and **must not** replace per-route RBAC for dependency-owned admin modules.
 
@@ -193,6 +210,7 @@ Application roots **must** verify:
 ```bash
 node tools/verify-repo.mjs --root <repo-root>
 node tools/check-permission-composition.mjs --root <repo-root>
+node tools/check-permission-groups.mjs --workspace <sdkwork-space-root>   # when groups are declared or referenced
 pnpm run admin:iam-modules:validate   # when IMF enabled
 ```
 
@@ -203,6 +221,8 @@ Additional checks:
 - OpenAPI `x-sdkwork-permission` codes exist in referenced module catalog or application catalog
 - Legacy non-standard permission codes have documented override replacements
 - `sdkDependencies` with protected HTTP surfaces imply inherited module catalog refs
+- Declared groups resolve to `permissions.groups` in inherited or application-owned manifests;
+  membership is not duplicated and no permission-only field carries a group code
 - `verify-repo.mjs` must fail when `permissionComposition` is missing for HTTP SDK dependencies
 
 ## 9. Acceptance Checklist
@@ -211,6 +231,8 @@ Additional checks:
 - [ ] Consumer declares `contracts.permissionComposition` in app-surface or core-package `component.spec.json` whenever HTTP SDK dependencies are present.
 - [ ] Application-owned permissions live in consumer `specs/iam.module.manifest.json`.
 - [ ] Explicit overrides are listed in `permissionComposition`; no hidden local catalogs.
+- [ ] Inherited groups are referenced by code; no consumer restates a dependency group's members or declares its own copy, and no route hint uses a group code.
 - [ ] Frontend route/menu hints reference inherited codes; server enforcement unchanged.
 - [ ] Bootstrap access token scope remains minimal and standard-formatted.
 - [ ] `check-permission-composition.mjs` and `verify-repo.mjs` pass.
+- [ ] `check-permission-groups.mjs` passes for a workspace that declares or references permission groups.

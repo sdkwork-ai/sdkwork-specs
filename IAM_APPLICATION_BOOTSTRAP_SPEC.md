@@ -1,8 +1,8 @@
 # SDKWork IAM Application Bootstrap Standard
 
-- Version: 1.4
+- Version: 1.5
 - Scope: deploy applications, installations, bootstrap orchestration, access credential issuance, manifest mapping, reusable framework package, and application onboarding enforcement
-- Related: `IAM_SPEC.md`, `APPLICATION_IDENTITY_SPEC.md`, `APPLICATION_FACTORY_DEPLOYMENT_SPEC.md`, `APP_MANIFEST_SPEC.md`, `APP_SDK_INTEGRATION_SPEC.md`, `MODULE_SPEC.md`, `API_SPEC.md`, `CONFIG_SPEC.md`, `ENVIRONMENT_SPEC.md`, `PNPM_SCRIPT_SPEC.md`, `TEST_SPEC.md`, `DATABASE_FRAMEWORK_SPEC.md`
+- Related: `IAM_SPEC.md`, `APPLICATION_IDENTITY_SPEC.md`, `APPLICATION_FACTORY_DEPLOYMENT_SPEC.md`, `APP_MANIFEST_SPEC.md`, `APP_SDK_INTEGRATION_SPEC.md`, `PERMISSION_GROUP_SPEC.md`, `PERMISSION_STANDARD_SPEC.md`, `APP_ACCESS_TOKEN_SPEC.md`, `MODULE_SPEC.md`, `API_SPEC.md`, `CONFIG_SPEC.md`, `ENVIRONMENT_SPEC.md`, `PNPM_SCRIPT_SPEC.md`, `TEST_SPEC.md`, `DATABASE_FRAMEWORK_SPEC.md`
 
 This standard defines the canonical deploy-application-first IAM application model and the reusable bootstrap framework that every new SDKWork application must use.
 
@@ -18,7 +18,8 @@ SDKWork IAM application onboarding has one installation layer anchored on the de
 Rules:
 
 - Application templates are retired: provisioning no longer registers a template and accepts no `templateId` or `appKey`.
-- Provisioning creates or reconciles one installation bound to the deploy application it serves, from explicit attributes (`applicationType`, `instanceKey`, `displayName`, `environment`, `accessPermissions`, `runtimeConfig`).
+- Provisioning creates or reconciles one installation bound to the deploy application it serves, from explicit attributes (`applicationType`, `instanceKey`, `displayName`, `environment`, `accessPermissions`, `accessPermissionGroups`, `runtimeConfig`).
+- The installation's `accessPermissionGroups` is the deploy application's permission-group association. The deploy application does not store a copy; its effective access scope is the union of explicit `accessPermissions` and the expanded group references, per `PERMISSION_GROUP_SPEC.md` §7.
 - Enable transitions the installation to an operable state.
 - Access credential issuance creates delegated `auth_token` and `access_token` only after the installation is enabled.
 - Deployment is not a separate IAM table. Deployment behavior is expressed through provision, update, enable, and runtime configuration on the installation.
@@ -77,8 +78,13 @@ Rules:
   tenant access rule.
 - Management provisioning takes the same deploy-application attributes (`deployApplicationId`,
   `applicationType`, `instanceKey`, `displayName`, `environment`, `accessPermissions`,
+  `accessPermissionGroups`,
   `runtimeConfig`); it does not register an application template and accepts no `templateId` or
   `appKey`.
+- `accessPermissionGroups` is a list of active module-owned group codes; `accessPermissions` stays
+  the explicit residual list. Both fields are accepted by the bootstrap and tenant-management
+  provisioning/update operations, and both are returned by installation reads. An unresolved,
+  retired, foreign-domain, or platform group fails the command without partial scope.
 - Management and bootstrap provisioning both accept the release scope: `ownershipScope`
   (`TENANT` | `ORGANIZATION` | `USER`, default `TENANT`) plus `ownerUserId` for `USER`. The command
   `MUST` validate the pair against `organizationId` (`TENANT` and `USER` require `0`,
@@ -147,6 +153,7 @@ Minimum manifest fields for IAM bootstrap:
 | `app.appType` | source of the product-semantic `applicationType` when the caller does not pass the proven surface: `APP_HTML`→`h5`, `APP_FLUTTER`→`flutter`, `APP_REACT`/`APP_VUE`/`APP_PC`→`pc`, `APP_UNIAPP`→`miniprogram`, `APP_IOS`→`ios`, `APP_ANDROID`→`android`, `APP_HARMONY`→`harmonyos`, `APP_DESKTOP`→`desktop`, `APP_API`/`SDK`→`api`, otherwise `other`. A deployment that registers its surfaces from `runtime.family`/`runtime.framework`/`publish.platforms` (`APPLICATION_FACTORY_DEPLOYMENT_SPEC.md` §14.6) passes the proven type instead, because `APP_REACT` alone cannot distinguish an H5 root from a PC root |
 | `backend.deployApplicationId` | deploy application anchor the installation serves; the deployment's own application id. A self-provisioned installation whose deployment identity is the IAM runtime id may fall back to `backend.appId`, but a deployment that assigns its own id `MUST` pass it here, through the caller, or via `SDKWORK_DEPLOY_APPLICATION_ID` |
 | `backend.accessTokenPermissionScope` or `backend.permissionScope` | required non-empty default access permissions |
+| `backend.accessPermissionGroups` | default permission-group references for the installation (`accessPermissionGroups`); each must resolve to an active non-platform group in the inherited or application-owned catalog |
 | `backend.tenantId`, `backend.organizationId` | installation scope defaults |
 | `backend.appId` | configured runtime identity: the installation selection key and the credential-entry runtime `appId`. It `MUST NOT` be read as the deploy anchor or as the token `app_id`; the token's `app_id` is the installation's deploy application (`APPLICATION_IDENTITY_SPEC.md` §4) |
 | `backend.primaryDomain` or runtime `--domain` / env | installation domain |
@@ -160,6 +167,10 @@ Rules:
 - Bootstrap `MUST` fail closed naming `deployApplicationId` when neither the caller nor the manifest supplies it. The anchor comes from configuration only; it is never generated.
 - Bootstrap `MUST` fail closed naming `applicationType` when neither the caller nor `app.appType` supplies it.
 - An empty explicit `accessPermissions` array is a valid choice meaning "no API scope"; it `MUST NOT` be replaced by a default.
+- `backend.accessPermissionGroups` is optional and defaults to `[]`. When present, every code
+  `MUST` resolve to an `active` group in the merged catalog and `MUST NOT` be kind `platform`.
+  Bootstrap maps the references into the installation `accessPermissionGroups`; it `MUST NOT`
+  expand them into and persist only an `accessPermissions` code list.
 - Manifest content `MUST NOT` contain secrets, live tokens, or bootstrap passwords.
 - Every runnable manifest-bearing application root, including PC, H5/Capacitor, Flutter, native Android, native iOS, native HarmonyOS, mini program, and future client roots, `MUST` declare a non-empty `backend.appId` when it uses credential-entry.
 - `backend.appId` is the sole manifest-derived IAM runtime application identity. Bootstrap and token generation `MUST NOT` infer or append identity segments from `app.key`, `runtime.family`, `runtime.framework`, package platform, runtime target, or client architecture metadata.
@@ -179,6 +190,10 @@ Rules:
 - Production bootstrap `MUST NOT` create a live `platform_super_admin` user, default password, default API key, or unbounded bootstrap token.
 - Production bootstrap owner creation `MUST` use an explicit owner subject, invitation, or operator-approved binding in the deployment profile. Demo defaults are allowed only in dev/test profiles.
 - `backend.accessTokenPermissionScope` is a bootstrap transport allowlist. It `MUST` be minimal, standard-formatted, and limited to credential-entry/pre-login or explicitly documented bootstrap calls. It must not duplicate entire module catalogs.
+- `backend.accessPermissionGroups` links the application's capability groups; the effective
+  installation access set is `accessPermissions ∪ expand(accessPermissionGroups)` against the
+  current merged catalog (`PERMISSION_GROUP_SPEC.md` §5, §7). A group reference never bypasses the
+  caller ∩ installation token intersection.
 - Application bootstrap scripts `MUST` be idempotent: repeated runs reconcile the installation, owner binding, access credential, and environment handoff by stable keys instead of inserting duplicates.
 - Default role bindings created by bootstrap `MUST` follow the actor initialization and default grant matrix in `PERMISSION_STANDARD_SPEC.md` and pass the same IMF role assignability and exclusion checks as runtime grants unless a seed-only exception is declared in `IAM_MODULE_MANIFEST_SPEC.md`.
 - Super-admin activation, rotation, and emergency access `MUST` be governed by `PERMISSION_STANDARD_SPEC.md` and `IAM_RBAC_FEDERATION_SPEC.md`, not application-local bootstrap scripts.
@@ -566,6 +581,9 @@ Each embedded IAM repository `MUST` provide `scripts/dev/*-iam-application-boots
 - [ ] Backend bootstrap paths use `lower_snake_case` static segments.
 - [ ] Generated backend SDK and `@sdkwork/iam-service` expose `iam.installations.*` and `iam.accessCredentials.create`, and no retired `iam.applications.register` surface.
 - [ ] Provisioning requests carry `applicationType` and `deployApplicationId`, never `templateId` or `appKey`.
+- [ ] Permission-group association is persisted on the installation as `accessPermissionGroups`
+      (never on `deploy_app` metadata), every reference resolves to an active non-platform group,
+      and installation reads return it; `check-permission-groups.mjs` passes.
 - [ ] Provisioning requests carry `ownershipScope` (default `TENANT`) and, for `USER`, `ownerUserId`; the value agrees with `organizationId` and is immutable afterwards (`APPLICATION_IDENTITY_SPEC.md` §4.1).
 - [ ] Application-owned scripts import `@sdkwork/iam-application-bootstrap` instead of raw bootstrap HTTP.
 - [ ] Embedded Rust runtimes import `sdkwork-iam-embedded-application-bootstrap` instead of local tenant-application SQL.

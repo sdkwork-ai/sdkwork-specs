@@ -1,6 +1,6 @@
 # SDKWork Application Factory Deployment And Release Standard
 
-- Version: 1.0
+- Version: 1.1
 - Scope: the five application-factory concepts and their unique authorities, the publish → provision → issue → run → upgrade → uninstall lifecycle, release scope and data isolation, endpoint surfaces and independent deploy applications, source/remix readiness, the five-environment domain and hosting plan, deployment-injected token materialization, failure/compensation semantics, and the new-application factory runbook
 - Related: `APPLICATION_IDENTITY_SPEC.md`, `IAM_APPLICATION_BOOTSTRAP_SPEC.md`, `APP_ACCESS_TOKEN_SPEC.md`, `IAM_SPEC.md`, `DEPLOYMENT_SPEC.md`, `RELEASE_SPEC.md`, `DATABASE_SPEC.md`, `DATABASE_FRAMEWORK_SPEC.md`, `APP_RUNTIME_TOPOLOGY_SPEC.md`, `APP_RUNTIME_TOPOLOGY_NAMING.md`, `ENVIRONMENT_SPEC.md`, `DOCKER_SPEC.md`, `SDKWORK_WEBSERVER_SPEC.md`, `DRIVE_SPEC.md`, `APP_MANIFEST_SPEC.md`, `GITHUB_WORKFLOW_SPEC.md`, `SECURITY_SPEC.md`, `PRIVACY_SPEC.md`, `MIGRATION_SPEC.md`, `TEST_SPEC.md`
 - Canonical location: `APPLICATION_FACTORY_DEPLOYMENT_SPEC.md` in the `sdkwork-specs` standards root
@@ -288,7 +288,15 @@ This is the complete step list for adding one new application (one endpoint surf
 6. **Plan environments and domains.** Declare the deployment environment rows and platform targets. For each of the five environments, know the default host (`<label>.app[-<env>].<suffix>`) and whether the environment is commissioned; set the installation environment domain when the environment is registered.
 7. **Build and release.** Create the build, the package, the release, and the channel promotion; promote into each environment. The release is immutable; an upgrade is a new release, never an edit.
 8. **Provision identity.** Creation already calls identity provisioning. Verify `identity_status`; on `failed`, retry `POST /backend/v3/api/apps/{appId}/identity_provision` (same `deploy:{id}` key). The installation is created by the IAM bootstrap surface (`IAM_APPLICATION_BOOTSTRAP_SPEC.md` §2) and starts `pending_config`.
-9. **Enable the installation.** Configure `primary_domain` and a non-empty `accessPermissions` list. The minimal pre-login scope (for example `iam:self`/`iam.credential_entry`) belongs there; an empty provisioning list is a valid "no API scope" input, but the current enable gate requires at least one scope, so an application that claims no business API still declares its bootstrap scope. Then enable. A token request before enable must fail.
+9. **Enable the installation.** Configure `primary_domain` and the installation access scope: explicit
+   `accessPermissions` plus any `accessPermissionGroups` linked to capability groups
+   (`PERMISSION_GROUP_SPEC.md` §7). The minimal pre-login scope (for example
+   `iam:self`/`iam.credential_entry`) belongs in `accessPermissions`; an empty provisioning list is
+   a valid "no API scope" input, but the current enable gate requires at least one scope, so an
+   application that claims no business API still declares its bootstrap scope. A linked group
+   contributes its expanded member permissions and must resolve to an active non-platform group.
+   The deploy application stores no group copy; its IAM installation owns
+   `access_permission_groups`. Then enable. A token request before enable must fail.
 10. **Register the installation environment and credential.** Upsert the environment row with `env_key`, domain, and status; create the OAuth client/credential for that environment when the surface uses OAuth. Rotate rather than reuse a client id; revoke retires it.
 11. **Materialize the token anchor.** Set `SDKWORK_DEPLOY_APPLICATION_ID` to the deploy application id, keep the committed placeholder in the repository, and run `node <sdkwork-specs>/tools/materialize-client-env.mjs --root <repository>`. Set `SDKWORK_APPLICATION_OWNERSHIP_SCOPE` (or declare `accessToken.ownershipScope`) to the installation's release scope — `TENANT` when neither is present — and, for a `USER` installation, `SDKWORK_APPLICATION_OWNER_USER_ID`, because the token then carries `ownership_scope` and the owner's `user_id` (§8, `APP_ACCESS_TOKEN_SPEC.md` §3.2.1). A repository whose surfaces are registered one by one records each anchor under the surface-scoped variable `<SDKWORK_DEPLOY_APPLICATION_ID>_<SURFACE>` and materializes with `--surface <surface-id>`, so materializing one surface never rewrites another surface's carrier. Run `node <sdkwork-specs>/tools/check-release-access-token-env.mjs --root <repository>`; packaging must fail closed without it.
 12. **Anchor the hosting carrier.** Create the `webserver_application` with `deploy_application_id` for the deployed endpoint, register its host (default or custom), and bind the certificate. The carrier must not create a second application identity.

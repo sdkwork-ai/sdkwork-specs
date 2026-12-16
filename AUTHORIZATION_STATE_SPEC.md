@@ -74,6 +74,7 @@ module route on that session, with no path to recovery except re-login.
   - role binding create/update/delete/status change,
   - role permission grant/revoke/update,
   - permission catalog insert/update/delete,
+  - permission group insert/update/delete and permission-to-group membership change,
   - role insert/update/delete,
   - role exclusion create/update/delete,
   - catalog materialization completion.
@@ -93,6 +94,10 @@ module route on that session, with no path to recovery except re-login.
 - Refreshing `MUST NOT` require the user to log out, re-login, or re-consent.
 - Adding a permission code or a whole module catalog `MUST NOT` require any
   client or user action.
+- Adding or removing a group member permission — or changing a group reference on a role or
+  installation — `MUST` take effect after the epoch advances and caches invalidate, without
+  re-login or re-provisioning (`PERMISSION_GROUP_SPEC.md` §5). Expansion reads the current
+  merged catalog; it is not frozen into a token or role row.
 - A refresh `MUST NOT` widen authority beyond current state (never merge old and
   new grants; replace).
 - Refresh `MUST` be idempotent and safe to repeat per request.

@@ -2,17 +2,36 @@
 
 > Canonical permission, role, and authorization standard for SDKWork IAM.
 
+- Version: 1.1
+
 ## Scope
 
 This spec defines:
 
 - User surface classification (app vs organization member)
-- Eight immutable standard roles
+- Nine immutable standard roles
 - Permission code naming and operation mapping
+- Permission grouping at the standard level (details in `PERMISSION_GROUP_SPEC.md`)
 - Server-side authorization enforcement
 - OpenAPI contract extensions
 
-Related specs: `IAM_SPEC.md` §7, `API_SPEC.md` §18.
+Related specs: `PERMISSION_GROUP_SPEC.md`, `IAM_MODULE_MANIFEST_SPEC.md`,
+`IAM_APPLICATION_BOOTSTRAP_SPEC.md`, `APP_PERMISSION_COMPOSITION_SPEC.md`, `IAM_SPEC.md` §7,
+`API_SPEC.md` §18.
+
+### Permission Standard Map
+
+| Concern | Normative authority |
+| --- | --- |
+| Actor categories, surfaces, standard roles, assignability, permission code grammar, authorization tiers | this standard |
+| Permission grouping model, group codes, expansion, role `permissionGroups`, deploy-application `accessPermissionGroups` | `PERMISSION_GROUP_SPEC.md` |
+| Module manifest group and role declaration schema and validation rules | `IAM_MODULE_MANIFEST_SPEC.md` |
+| Catalog inheritance in consuming applications | `APP_PERMISSION_COMPOSITION_SPEC.md` |
+| Catalog lifecycle, deprecation, retirement, registry snapshots | `IAM_CATALOG_GOVERNANCE_SPEC.md` |
+| Request-time scope resolution, authorization epoch, cache invalidation | `AUTHORIZATION_STATE_SPEC.md` |
+| Installation access scope persistence and token intersection | `IAM_SPEC.md`, `IAM_APPLICATION_BOOTSTRAP_SPEC.md`, `APP_ACCESS_TOKEN_SPEC.md` |
+
+This map is an orientation aid, not a second copy of the rules. The named authority owns the rule.
 
 ## User Surface
 
@@ -75,6 +94,7 @@ Rules:
 | `org_auditor` | organization | organization |
 | `org_finance` | organization | organization |
 | `org_operations` | organization | organization |
+| `org_seat_admin` | organization | organization |
 | `platform_system_admin` | platform | platform |
 | `platform_super_admin` | platform | platform |
 
@@ -87,7 +107,7 @@ Role relationship management `MUST` be explicit in IAM module manifests or platf
 | Assigner effective role | May assign | Must not assign |
 | --- | --- | --- |
 | `app_user` | no administrative roles | any organization or platform role |
-| `org_assistant`, `org_auditor`, `org_finance`, `org_operations` | no roles by default | `org_admin`, platform roles, custom roles outside an approved delegation policy |
+| `org_assistant`, `org_auditor`, `org_finance`, `org_operations`, `org_seat_admin` | no roles by default | `org_admin`, platform roles, custom roles outside an approved delegation policy |
 | `org_admin` | organization-scoped standard/custom roles within the same organization and below its own assignability ceiling | platform roles, super-admin roles, cross-organization grants, roles with permissions outside its effective scope |
 | `platform_system_admin` | approved operational platform roles and support-scoped organization grants | `platform_super_admin` unless break-glass governance explicitly allows it |
 | `platform_super_admin` | platform roles and emergency organization grants under break-glass workflow | silent grants without MFA, reauth, reason, expiry policy, and audit record |
@@ -101,15 +121,144 @@ Rules:
 
 ## Permission Codes
 
-Format: `{domain}.{resource}.{action}`
+Format: a dotted capability identifier. The first segment is the owning module's `domain`, the
+final segment is the `action`, and the segments between are the capability/resource path
+(`resource`). The minimal form is `{domain}.{resource}.{action}`; deeper resource paths are
+allowed.
 
-Examples: `iam.users.read`, `iam.oauth.manage`, `commerce.orders.approve`
+Examples:
+
+- `commerce.shops.read` — domain `commerce`, capability path `shops`, action `read`; resource
+  type key `commerce.shops`.
+- `agent.business.checkpoint.create` — domain `agent`, capability path `business.checkpoint`,
+  action `create`; resource type key `agent.business.checkpoint`.
+- `iam.users.read`, `iam.oauth.manage`, `commerce.orders.approve`.
+
+Rules:
+
+- A code is a stable opaque identifier. Its segments use lowercase ASCII with `_`/`-` and
+  camelCase as legacy compatibility, have at least two segments, and contain no spaces, colon, or
+  wildcard in a new catalog. Authorization matches compare the whole code; they never parse it to
+  infer tenant, organization, instance id, or a resource group.
+- The first segment `MUST` equal the owning module's `domain` for a new catalog. A legacy catalog
+  whose codes use a domain alias remains enforceable through its OpenAPI
+  `x-sdkwork-permission` declarations and `MUST` be migrated before its next breaking catalog
+  release; new codes introduced into it must use the module domain.
+- The canonical resource type key is the code without its final action segment
+  (`commerce.shops`, `agent.business.checkpoint`). For a new or migrated catalog the manifest
+  `resource` field `MUST` equal that key and `action` `MUST` equal the final segment. Legacy
+  entries whose `resource`/`action` fields use a short or display-only value are normalized for
+  presentation; enforcement and wildcard matching use the code only.
+- Action semantics are literal: a grant authorizes a route only when the route's required
+  permission equals the code or is matched by an explicitly declared wildcard pattern. `write`
+  and `manage` are coarse-grained actions and do not implicitly include `create`/`update`/`delete`;
+  a catalog that uses them `MUST` declare them on every route they are meant to cover. New
+  catalogs `SHOULD` use the standard verbs `read`, `create`, `update`, `delete`, plus domain verbs
+  such as `approve`, `publish`, `assign`, `revoke`, `execute`, or `export`. `list`, `retrieve`,
+  and `tree` are read conventions and `SHOULD` be expressed as `read` in new catalogs.
 
 Wildcard grants:
 
 - `*` — global
-- `{domain}.*` — domain-wide
-- `*.{action}` — action-wide (e.g. `*.read`)
+- `{prefix}.*` — prefix-wide: matches the exact prefix and every code beneath it, where `prefix`
+  is a domain or a resource/capability path (for example `iam.*` or `commerce.shops.*`)
+- `*.{action}` — action-wide (for example `*.read`)
+
+Permissions are the only values these patterns match. A permission `MAY` be grouped for reuse;
+group codes use the `{domain}.{group}` group identifier defined by `PERMISSION_GROUP_SPEC.md`.
+The identifier is typed by its field, never inferred from its segment count; a group code
+`MUST NOT` equal an atomic permission code and `MUST NOT` appear in a permission code field, a
+role `permissionPatterns` entry, a token `permission_scope`, or a wildcard match.
+
+### Permission Groups
+
+A permission group is a module-owned, named bundle of atomic permissions, declared once in the
+owning module's `specs/iam.module.manifest.json`. Roles reference groups through
+`permissionGroups`; each deploy application links groups through its IAM installation's
+`accessPermissionGroups`; consuming applications inherit the groups with the module catalog. A
+group is expanded to its current member permissions at authorization/issuance time and never
+becomes a separate permission code or an independent grant.
+
+`PERMISSION_GROUP_SPEC.md` is the authoritative model. The short rules that every permission
+implementation must keep are:
+
+- One active permission belongs to exactly one group of its owning module; membership is declared
+  only by `permissions.catalog[].group` and nowhere else.
+- A group reference is resolved against the current merged catalog; an unknown, disabled-module,
+  or retired group fails closed and is never treated as empty or `*`.
+- Group membership changes take effect through the authorization epoch without re-login or
+  re-provisioning; they never bypass role assignability, separation of duties, login scope, or the
+  caller ∩ installation token intersection.
+- Platform-only groups are reserved for platform-scope roles and are never linkable from a tenant
+  role or a deploy-application access scope.
+
+### Resource Model
+
+An atomic permission names a **resource type**, never a resource instance. The instance is a row
+owned by the module that serves the resource; the server resolves which instances the caller may
+act on.
+
+| Concept | Rule |
+| --- | --- |
+| Resource type | Identified by the capability path of the permission code (`commerce.shops`, `iam.users`). It is stable and owned by exactly one module. |
+| Permission | Names one action on one resource type. It is never an ARN, an instance id, or a tenant/organization selector. |
+| Resource instance | A domain row identified by the owning module's own id and server-resolved isolation keys (`tenant_id`, `organization_id`, `app_id`, owner/ACL). It is never addressed through a permission code. |
+| Resource catalog | `iam_permission_resource` groups permissions for display and localization (`resource`, `module_id`, `domain`, `name`). It is not a permission group, not an identity group, and not a cloud resource group/management group. |
+| Resource authority | The owning domain module owns the rows, instance authorization, and resource lifecycle. IAM owns the catalog, role grants, and group metadata, not business resources. |
+
+Rules:
+
+- Route authorization checks the permission for the resource type; instance authorization
+  `MUST` then apply server-side ownership/ACL and data-scope filters. A route permission never
+  implies access to every instance of that type, to another tenant, or to another organization.
+- Isolation keys are resolved from the server context (`API_SPEC.md` §10.4). Resource lookup
+  `MUST` bind the resolved tenant/organization/app scope; a client-supplied selector is a target
+  resource id validated against that scope, never an ambient bypass. A resource that does not
+  match the resolved scope is reported as absent or denied, not merged across scopes.
+- Resource hierarchy is `platform → tenant → organization → application installation`;
+  business containers (project, workspace, space, department queue) are ordinary domain
+  resources with their own resource types and server-side ACLs. There is no separate
+  tenant-editable JSON resource-policy language in v1, and no implicit inheritance of a
+  permission from a parent business container.
+- The personal tenant scope (`organization_id = 0`) and organization scope are distinct data
+  partitions (`PERMISSION_STANDARD_SPEC.md` §Tenant-Default Organization Context). A permission
+  whose resource is contractually organization-shared `MUST` reject a `TENANT` login with
+  `40304` rather than treating tenant scope as every organization.
+- Resource types are retired through the catalog lifecycle. A retired resource type's
+  permissions become `deprecated`/`retired` in the owning module's manifest; routes that still
+  need the resource `MUST` move to the replacement code first. Do not delete a resource type in
+  use.
+- A cloud "resource group" (a management/metering container) is not part of the SDKWork
+  permission model. Do not add a `resourceGroup` segment to a permission code; model a business
+  container as a domain resource with its own authorization.
+
+### Authorization Decision Semantics
+
+For a tier-3 (permission-gated) request the server evaluates in this order; the first decisive
+step wins:
+
+1. **Authenticate and resolve context.** Verify the credential, session liveness, login scope,
+   tenant, organization, application installation, and surface. Missing or contradictory scope
+   fails `401`/`40304` as defined by `API_SPEC.md` §10.4 and `IAM_SPEC.md` §5.
+2. **Explicit deny.** An active deny role binding, role exclusion/SoD, or deny policy condition
+   matching the principal, permission, resource scope, or context denies the request, even when
+   another grant matches.
+3. **Allow.** At least one allow from the server-resolved effective permission scope matches the
+   route's required atomic permission. The effective scope is role grants plus expanded
+   `permissionGroups`; no matching allow is a denial.
+4. **Resource instance scope.** Ownership/ACL checks and `data_scope` filters decide which
+   resource rows are visible or mutable. A permission-allow does not override isolation or
+   ownership.
+5. **Default deny.** Any unresolved condition, missing permission declaration, empty scope, or
+   failed expansion denies.
+
+Tiers 0–2 skip step 3 as defined by §Surface Authorization Tiers but still run steps 1, 2, 4,
+and 5. UI `can()` hints never replace this order. Permission groups, explicit patterns, and
+wildcards produce allow entries only; they never produce denies and never override an explicit
+deny. Conditions and data scopes narrow an allow and `MUST NOT` widen it.
+
+Platform staff roles are not an exemption from tenant/organization isolation; platform support
+access must use a documented, audited scope-minting flow.
 
 ## Operation Mapping (Backend API)
 
@@ -123,6 +272,12 @@ Backend `operationId` maps to permission codes by convention:
 | `delete`, `revoke` | `delete` / `revoke` |
 | `iam.oauth.*` list/retrieve | `iam.oauth.read` |
 | `iam.oauth.*` mutations | `iam.oauth.manage` |
+
+The suffix table is a convention for new catalogs and does not itself authorize a route: the
+owning OpenAPI authority and manifest `required_permission` declare the exact atomic code, and
+that code must exist in the module catalog. A legacy catalog that declares `list`, `retrieve`,
+`write`, or another domain verb keeps using that exact code; the server `MUST NOT` translate a
+route to a different action than the one its authority declares.
 
 Authoritative implementations:
 
@@ -238,20 +393,29 @@ unchanged.
 Tenant-level (personal) login is the default session model for all business surfaces.
 Organization context is optional enrichment, never a precondition.
 
+Exception: an application whose IAM login policy is organization-only
+(`IAM_SPEC.md` §5.1, `API_SPEC.md` §10.4) accepts only an `ORGANIZATION` login; its protected
+operations reject a `TENANT` session with `40304` instead of widening to an organization. The
+defaults below apply to dual-scope/personal-capable surfaces.
+
 Normative rules (apply to app-api, backend-api, open-api, and embedded service surfaces):
 
 - **Normalization**: a session `organization_id` that is absent, `null`, blank, or `0`
   `MUST` be normalized to `0` (tenant scope) at context resolution. `null` and `0` are
   equivalent and both mean "no organization claimed".
-- **No missing-context rejection**: business operations `MUST NOT` fail because the session
-  lacks an organization context. Rejecting with 40304 `OrganizationAccessDenied`, a
+- **No missing-context rejection on personal-capable surfaces**: business operations `MUST NOT`
+  fail because the session lacks an organization context. Rejecting with 40304
+  `OrganizationAccessDenied`, a
   `missing_organization_id` problem, or a validation error such as
   `organizationId is required` derived from the *session context* is a contract violation.
   Explicit request-body organization fields `MAY` still be validated as ordinary data, and
   tier-3 permission/membership checks remain in force.
-- **40304 semantics**: `OrganizationAccessDenied` (40304) is reserved for a session that
-  actively claims organization `X` while the operation requires organization `Y`
-  (fail-closed mismatch). It `MUST NOT` be emitted for an absent organization context.
+- **40304 semantics**: `OrganizationAccessDenied` (40304) is reserved for (a) a session that
+  actively claims organization `X` while the operation requires organization `Y` (fail-closed
+  mismatch), or (b) an operation contractually bound to a non-zero organization (an
+  organization-only application policy or organization-shared resource) receiving a `TENANT`
+  session. It `MUST NOT` be emitted for an absent organization context on a personal-capable
+  business operation.
 - **Persistence**: resources created by a personal session are persisted with organization
   `0` (tenant-scoped personal resources). Persistence layers `MUST NOT` rewrite the actor's
   organization to a deployment runtime value.
@@ -273,12 +437,18 @@ Consumer applications compose dependency modules as building blocks. See `APP_PE
 Rules:
 
 - Consumers inherit dependency permission catalogs through app-surface `component.spec.json` `contracts.permissionComposition.moduleCatalogRefs[]`.
+- Inherited catalogs include each module's `permissions.groups` and membership. A consumer
+  references inherited groups by code (`backend.accessPermissionGroups` in `agent.app.config.json`
+  or its own module manifest role entries); it does not copy group members or create a parallel
+  group list.
 - Consumers **must not** duplicate dependency permission code lists in local TypeScript/Rust constants or feature-package catalogs.
 - Consumers **may** declare application-owned permissions in their own `specs/iam.module.manifest.json`.
 - Explicit **overrides** (aliases, route hints, bootstrap supplements) must be listed in `permissionComposition`; hidden local overrides are forbidden.
 - Frontend route/menu hints may reference inherited codes; server enforcement remains mandatory per the Authorization Pipeline above.
 - Client application roots with HTTP `sdkDependencies` `MUST` run `check-permission-composition.mjs` directly or through `verify-repo.mjs`.
 - OpenAPI `x-sdkwork-permission` values `MUST` resolve to either an inherited dependency module catalog or the application's own IMF manifest.
+- OpenAPI `x-sdkwork-permission` and route `required_permission` values remain atomic permission
+  codes; a two-segment group code is never a valid route permission declaration.
 
 ## IMF Commands
 
@@ -292,10 +462,33 @@ Materialization is performed by `sdkwork-iam-module-registry` during database bo
 
 Related: `IAM_RBAC_FEDERATION_SPEC.md`, `IAM_CATALOG_GOVERNANCE_SPEC.md`
 
+## Industry Alignment And Deliberate Boundaries
+
+SDKWork follows the common cloud IAM model — a principal requesting an action on a resource in a
+context, default deny, explicit deny wins, least privilege, scoped grants, and auditable change —
+while keeping a smaller, explicit vocabulary than a general-purpose policy language.
+
+| Industry cloud pattern | SDKWork equivalent | Deliberate boundary |
+| --- | --- | --- |
+| Identity-based policy / role assignment | `iam_role_binding` → `iam_role` → atomic permissions (`permissionPatterns` or expanded `permissionGroups`) at tenant, organization, service-principal, or platform scope | A role is a permission bundle, not an assumable principal; assigning a role never creates a session. |
+| Permission set / custom role template | `permissions.groups` bundle (`PERMISSION_GROUP_SPEC.md`) and module-defined `domainStandardRoles` | A group carries capabilities only. It has no trust/assume policy, no resource selector, and no condition. |
+| Assumable cloud role / workload identity | `service principal`, API key, OAuth client, application installation access token | There is no STS assume-role flow in v1; credentials are issued by IAM under a server-resolved scope. |
+| Policy condition (`Condition` block) | `iam_policy` conditions and server-resolved `data_scope` (tenant, organization, owner, resource state, environment, auth level, time) | Conditions narrow an allow and are evaluated server-side; they never appear in a permission group or client hint. |
+| Explicit deny | deny role binding, role exclusion/SoD, deny policy condition | Explicit deny outranks every allow and wildcard; groups cannot create denies. |
+| Permission boundary / service control policy | assignability ceiling, custom-role-cannot-exceed-assigner, platform-role separation, immutable tenant/organization isolation | No separate tenant-authored boundary or organization policy language in v1. Do not emulate one with groups or wildcards. |
+| Resource hierarchy / resource groups | `platform → tenant → organization → application installation`; business containers are domain resources with their own ACL | No separate cloud resource-group axis and no `resourceGroup` segment in permission codes. |
+| Resource-based policy (bucket/queue policy) | Owning-module ownership/ACL checks plus server-enforced data scope | No tenant-editable JSON resource policy in v1. If added, it must use the same evaluator, explicit-deny precedence, and isolation rules. |
+| Policy simulator / access analyzer | Effective-permission inspection and permission-group change-impact preview (`PERMISSION_GROUP_SPEC.md` §9) | The preview is advisory evidence; server enforcement and the authorization epoch remain authoritative. |
+
+The comparison is about semantics, not API imitation. New policy types `MUST NOT` be introduced
+by copying another cloud's JSON syntax; extend the SDKWork evaluator and this authority with an
+explicit ADR first.
+
 ## Verification
 
 ```bash
 node ../sdkwork-specs/tools/check-app-permission-tiers.mjs --workspace .
+node ../sdkwork-specs/tools/check-permission-groups.mjs --workspace <sdkwork-space-root>
 ```
 
 The gate fails when any `apis/app-api/**` operation declares `x-sdkwork-permission`
@@ -314,4 +507,13 @@ module catalog).
 - [ ] A freshly registered `app_user` can complete the core consumer journey with zero
       additional permission configuration (no 40301/40304 on tier 0–2 operations)
 - [ ] Standard roles seeded with permission matrix
+- [ ] Permission groups are declared in the owning module manifest, roles reference groups only
+      through `permissionGroups`, and deploy applications link groups through their installation
+      `accessPermissionGroups`; `check-permission-groups.mjs` passes
+- [ ] Route enforcement uses the exact atomic permission declared by the owning authority,
+      wildcard matching covers only atomic permission codes, and explicit deny outranks allows
+- [ ] Resource-instance authorization applies server-side ownership/ACL and resolved data scope;
+      no route permission or client selector bypasses tenant/organization isolation
+- [ ] Effective-permission inspection and permission-group change-impact evidence exist for
+      catalog and grant changes before commercial release
 - [ ] Frontend uses `@sdkwork/iam-contracts` permission helpers (no raw HTTP auth)

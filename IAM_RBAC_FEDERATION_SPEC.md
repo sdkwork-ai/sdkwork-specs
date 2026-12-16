@@ -1,8 +1,8 @@
 # IAM RBAC Federation Standard
 
-- Version: 1.0
+- Version: 1.1
 - Scope: distributed permission catalogs, role catalogs, directory templates, module discovery, registry materialization, and RBAC evaluation boundaries
-- Related: `IAM_SPEC.md`, `PERMISSION_STANDARD_SPEC.md`, `IAM_MODULE_MANIFEST_SPEC.md`, `IAM_DIRECTORY_TEMPLATE_SPEC.md`, `IAM_CATALOG_GOVERNANCE_SPEC.md`, `DATABASE_SPEC.md`, `DATABASE_FRAMEWORK_SPEC.md`, `MODULE_SPEC.md`, `COMPONENT_SPEC.md`, `API_SPEC.md`, `SECURITY_SPEC.md`, `APP_MANIFEST_SPEC.md`
+- Related: `IAM_SPEC.md`, `PERMISSION_STANDARD_SPEC.md`, `PERMISSION_GROUP_SPEC.md`, `IAM_MODULE_MANIFEST_SPEC.md`, `IAM_DIRECTORY_TEMPLATE_SPEC.md`, `IAM_CATALOG_GOVERNANCE_SPEC.md`, `DATABASE_SPEC.md`, `DATABASE_FRAMEWORK_SPEC.md`, `MODULE_SPEC.md`, `COMPONENT_SPEC.md`, `API_SPEC.md`, `SECURITY_SPEC.md`, `APP_MANIFEST_SPEC.md`
 
 SDKWork adopts **IAM Module Federation (IMF)**. Platform kernel capabilities stay in `sdkwork-iam` (`iam-kernel` module). Product domains declare permissions, domain-standard roles, role-grant extensions, and directory tree templates through `iam.module.manifest.json`. Applications compose enabled modules; the registry orchestrator discovers, validates, merges, and materializes catalogs into `iam_*` tables.
 
@@ -86,6 +86,10 @@ pnpm run admin:iam-modules:materialize:manifests
 Materialization writes:
 
 - `iam_permission`, `iam_role`, `iam_role_permission`
+- `iam_permission_group` and the permission-to-group membership (`iam_permission.group`) from
+  the merged IMF manifests; membership is never materialized from a second list in the group
+  object (`PERMISSION_GROUP_SPEC.md` §4). Disabled modules contribute no groups, and duplicate
+  group codes across enabled modules fail materialization before any row is written.
 - directory entities and closure rows from templates
 - `iam_module_registry_entry`, `iam_module_registry_snapshot`, `iam_catalog_materialization`
 
@@ -96,6 +100,7 @@ Materialization writes:
 | Concept | SDKWork mapping |
 | --- | --- |
 | Permission | `iam_permission.code` |
+| Permission group | `iam_permission_group` (group metadata) + `iam_permission.group` (membership); not the identity `iam_group`, which is a directory user group |
 | Role | `iam_role` with `role_class` |
 | Role assignment | `iam_role_binding` |
 | Resource hierarchy | tenant → organization → department → position |
