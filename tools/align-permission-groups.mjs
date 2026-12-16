@@ -59,52 +59,61 @@ function resourcePath(permission, domain) {
 function alignManifest(manifest) {
   const permissions = manifest?.permissions;
   if (!permissions || !Array.isArray(permissions.catalog)) return { changed: false, added: 0 };
-  if (Array.isArray(permissions.groups) && permissions.groups.length > 0) {
-    return { changed: false, added: 0, skipped: true };
-  }
   const domain = typeof manifest.domain === 'string' ? manifest.domain.trim() : '';
   const moduleId = typeof manifest.moduleId === 'string' ? manifest.moduleId.trim() : '';
   if (!domain || !moduleId) return { changed: false, added: 0 };
 
-  const groupsByCode = new Map();
-  const assignments = [];
+  const existingGroups = Array.isArray(permissions.groups) ? permissions.groups : [];
+  const groupsByCode = new Map(
+    existingGroups
+      .filter((group) => group && typeof group.code === 'string')
+      .map((group) => [group.code, group]),
+  );
+  const assignments = new Map();
+  let addedGroups = 0;
   for (const permission of permissions.catalog) {
     if (!permission || typeof permission !== 'object' || typeof permission.code !== 'string') continue;
     if (permission.status === 'retired') continue;
-    const capabilityPath = resourcePath(permission, domain);
-    const groupCode = `${domain}.${toSegment(moduleId)}_${toSegment(capabilityPath)}`;
+    let capabilityPath = resourcePath(permission, domain);
+    let groupCode;
+    if (typeof permission.group === 'string' && permission.group.trim() !== '') {
+      groupCode = permission.group;
+    } else {
+      groupCode = `${domain}.${toSegment(moduleId)}_${toSegment(capabilityPath)}`;
+      assignments.set(permission, groupCode);
+    }
     if (!groupsByCode.has(groupCode)) {
+      const suffix = groupCode.includes('.') ? groupCode.slice(groupCode.indexOf('.') + 1) : capabilityPath;
       groupsByCode.set(groupCode, {
         code: groupCode,
-        name: titleCase(capabilityPath),
-        description: `Permission bundle owned by ${moduleId} for ${capabilityPath}`,
+        name: titleCase(suffix),
+        description: `Permission bundle owned by ${moduleId} for ${suffix}`,
         kind: 'feature',
         status: 'active',
         since: manifest.catalogVersion || '1.0.0',
         replacementGroup: null,
       });
+      addedGroups += 1;
     }
-    assignments.push([permission, groupCode]);
   }
   if (groupsByCode.size === 0) return { changed: false, added: 0, skipped: true };
+  if (addedGroups === 0 && assignments.size === 0) {
+    return { changed: false, added: 0, skipped: true };
+  }
 
   const orderedGroups = [...groupsByCode.values()].sort((a, b) => a.code.localeCompare(b.code));
   const next = { ...manifest, permissions: { ...permissions, groups: orderedGroups, catalog: [] } };
   let assigned = 0;
   for (const permission of permissions.catalog) {
-    if (!permission || typeof permission !== 'object') {
-      next.permissions.catalog.push(permission);
-      continue;
-    }
-    const entry = assignments.find(([candidate]) => candidate === permission);
-    if (entry) {
-      next.permissions.catalog.push({ ...permission, group: entry[1] });
+    const groupCode = assignments.get(permission);
+    if (groupCode) {
+      next.permissions.catalog.push({ ...permission, group: groupCode });
       assigned += 1;
     } else {
       next.permissions.catalog.push(permission);
     }
   }
-  return { changed: true, added: orderedGroups.length, assigned, next };
+  return { changed: true, added: addedGroups, assigned, next };
 }
 
 function collectManifestPaths(workspace) {
