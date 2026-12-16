@@ -396,6 +396,11 @@ New or migrated module repositories `MUST` add `--require-groups`, which rejects
 active permissions but no `permissions.groups`; legacy repositories may omit the flag during
 migration.
 
+For the initial workspace migration, `node <sdkwork-specs>/tools/align-permission-groups.mjs
+--workspace <sdkwork-space-root> [--write]` deterministically derives one group per owning module
+and capability path for manifests that declare no groups. It leaves manifests with existing
+groups untouched; curated group boundaries are never rewritten by the migration helper.
+
 The checker validates, for every `specs/iam.module.manifest.json` and `agent.app.config.json`
 it discovers:
 

@@ -356,10 +356,12 @@ function buildIndexes(manifests) {
         manifestLabel: manifest.label,
       };
       if (groupOwners.has(group.code)) {
-        // Reported by validateMergedIndex so callers do not need to pre-scan duplicates.
+        // Reported below when the duplicate belongs to a different module. Two
+        // repositories or a synced bundle copy declaring the same module id is a
+        // module-ownership concern, not a second group namespace.
         record.__duplicateOf = groupOwners.get(group.code);
       } else {
-        groupOwners.set(group.code, manifest.label);
+        groupOwners.set(group.code, { label: manifest.label, moduleId: data.moduleId });
       }
       groupIndex.set(group.code, record);
     }
@@ -406,9 +408,27 @@ export function checkPermissionGroups(options) {
     collected.push({ repoRoot, ...collectedRepo });
   }
   const allManifests = collected.flatMap((repo) => repo.manifests);
-  const { groupIndex, roleIndex } = buildIndexes(allManifests);
+  // `sdkwork-iam/iam/modules/<id>` is the synced bundle copy of a sibling
+  // module's authoritative `specs/iam.module.manifest.json`. In a workspace
+  // scan validate the source once and ignore the mirror copy when its source
+  // is present; an IAM-owned module that exists only in the bundle is validated.
+  const sourceModuleIds = new Set(
+    allManifests
+      .filter((manifest) => !manifest.label.startsWith('iam/modules/'))
+      .map((manifest) => manifest.data?.moduleId)
+      .filter((moduleId) => typeof moduleId === 'string' && moduleId.length > 0),
+  );
+  const manifests = allManifests.filter(
+    (manifest) =>
+      !(
+        manifest.label.startsWith('iam/modules/')
+        && sourceModuleIds.has(manifest.data?.moduleId)
+      ),
+  );
+  const activeManifests = new Set(manifests);
+  const { groupIndex, roleIndex } = buildIndexes(manifests);
   const permissionCodes = new Set();
-  for (const manifest of allManifests) {
+  for (const manifest of manifests) {
     const catalog = Array.isArray(manifest.data?.permissions?.catalog)
       ? manifest.data.permissions.catalog
       : [];
@@ -419,9 +439,9 @@ export function checkPermissionGroups(options) {
     }
   }
   for (const [code, group] of groupIndex) {
-    if (group.__duplicateOf) {
+    if (group.__duplicateOf && group.__duplicateOf.moduleId !== group.moduleId) {
       reportIssue(
-        `${group.manifestLabel}: group ${code} is already declared by ${group.__duplicateOf}`,
+        `${group.manifestLabel}: group ${code} is already declared by ${group.__duplicateOf.label}`,
       );
     }
     if (permissionCodes.has(code)) {
@@ -433,6 +453,7 @@ export function checkPermissionGroups(options) {
 
   for (const repo of collected) {
     for (const manifest of repo.manifests) {
+      if (!activeManifests.has(manifest)) continue;
       validatePermissionGroupManifest({ manifest, groupIndex, roleIndex }, reportIssue);
       if (options.requireGroups) {
         const groups = manifest.data?.permissions?.groups;
