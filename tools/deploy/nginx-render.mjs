@@ -10,6 +10,7 @@ import {
   upstreamForSurface,
 } from './api.mjs';
 import { loadProfileEnv } from './topology-env.mjs';
+import { domainVerificationNamedLocation, domainVerificationRootLocation, renderAdaptiveVerification, renderWebVerification } from '../webserver/domain-verification.mjs';
 
 function requireUpstream(upstreams, surfaceId) {
   const upstream = upstreamForSurface(upstreams, surfaceId);
@@ -60,7 +61,7 @@ function renderWebSnippets(exposeItem) {
   const snippets = [];
   for (const root of exposeItem.webRoots ?? []) {
     const snippetName = `${exposeItem.domain}.web.${root.surface}.conf`;
-    const content = `root ${root.path};\ntry_files $uri $uri/ /index.html;\n`;
+    const content = `root ${root.path};\ntry_files $uri @sdkwork_web_root;\n${domainVerificationRootLocation()}\n`;
     snippets.push({ snippetName, content, surface: root.surface });
   }
   return snippets;
@@ -129,6 +130,8 @@ export function renderNginxSite(plan, domain, options = {}) {
   }
 
   const serverLocations = [];
+  const isWeb = (exposeItem.mode === 'web' || exposeItem.mode === 'web+api') && Boolean(webMode);
+  if (isWeb) serverLocations.push(`    include snippets/domain-verification.conf;`);
 
   if (exposeItem.mode === 'api' || exposeItem.mode === 'web+api') {
     const apiPathStyle = exposeItem.apiPathStyle ?? 'full-prefix';
@@ -156,13 +159,13 @@ export function renderNginxSite(plan, domain, options = {}) {
     location @pc {
         root ${exposeItem.webRoots.find((root) => root.surface === 'pc')?.path ?? `${snippetDir}/../web/pc`};
         index index.html;
-        try_files $uri $uri/ /index.html;
+        try_files $uri @sdkwork_web_root;
     }
 
     location @h5 {
         root ${exposeItem.webRoots.find((root) => root.surface === 'h5')?.path ?? `${snippetDir}/../web/h5`};
         index index.html;
-        try_files $uri $uri/ /index.html;
+        try_files $uri @sdkwork_web_root;
     }`);
     } else if (webMode === 'static-fallback') {
       const root =
@@ -172,15 +175,15 @@ export function renderNginxSite(plan, domain, options = {}) {
       serverLocations.push(`    location / {
         root ${root};
         index index.html;
-        try_files $uri $uri/ =404;
+        try_files $uri @sdkwork_web_root;
     }`);
     } else {
       const root = exposeItem.webRoots?.[0]?.path ?? '/var/www/html';
       serverLocations.push(`    location / {
         root ${root};
-        try_files $uri $uri/ /index.html;
+        try_files $uri @sdkwork_web_root;
     }`);
-    }
+    if (!useAdaptive) serverLocations.push(domainVerificationRootLocation());
   }
 
   for (const snippet of plan.overrides?.nginx?.snippets ?? []) {
@@ -188,6 +191,12 @@ export function renderNginxSite(plan, domain, options = {}) {
   }
 
   const locationBlock = serverLocations.join('\n\n');
+  if (isWeb) {
+    const doc = { http: { include: [], raw: [], server: [{ location: serverLocations.map(match => ({ match })), root: exposeItem.web?.staticRoot }] } };
+    renderWebVerification(doc, exposeItem.web?.staticRoot ?? exposeItem.webRoots?.[0]?.path ?? '/var/www/html');
+    renderAdaptiveVerification(doc, exposeItem.web?.surfaceRoot);
+    mapBlocks.push(...doc.http.raw);
+  }
   const clientMaxBodySize =
     plan.overrides?.nginx?.clientMaxBodySize ?? NGINX_DEFAULTS.clientMaxBodySize;
 

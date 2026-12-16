@@ -236,6 +236,91 @@ On WSL/Ubuntu and Windows:
 
 ## 7. Adaptive Web PC / H5 Emission
 
+### 7.0 Public Ownership Verification Files — Implementation Checklist
+
+> **Normative status:** this section describes the target contract and acceptance
+> tests; it is not a conformance claim for the current generator. The emitted
+> `domain-verification.dispatch.conf` is not a complete installable include yet.
+> In particular, an earlier validator emitted ordinary directives in `http.raw`
+> twice; the duplicate output has been removed, but a successful parse still
+> does not prove that the maps and named location were emitted in the correct scope. Do not deploy the checklist
+> snippets as though the universal standard had been delivered.
+
+Applies to every public hostname serving PC, H5, `static-fallback`, or a
+combined web/API surface. A proof file can be required on the **apex or its
+exact subdomain**; placing it only on the other hostname does not satisfy a
+platform. The rendered server configuration MUST preserve this chain even
+when a SPA catch-all `/index.html` exists:
+
+1. For `GET` and `HEAD` of a valid **single-segment root path**
+   `/<file>.txt` (a filename, not an arbitrary `*.txt` URL, API route, or
+   directory traversal), check the **selected surface's local static root**
+   first. Regular non-empty files of at most 4096 bytes are served as that
+   surface normally serves them. Missing, directory, symlink-escaping, or
+   oversized local files do not authorize reading the fallback resource.
+   Preserve surface selection for PC/H5; never return the other renderer's
+   file in place of the chosen one.
+2. If the local file is absent, proxy **only that read** to
+   `GET /app/v3/api/domain_verification_files/<file>` on `http://gateway`.
+   This is the canonical anonymous `sdkwork-deployments` app-API read: no
+   credentials or Access-Token are required or forwarded. The public endpoint
+   uses the original request `Host` (strip its port; never trust an external
+   `X-Forwarded-Host` for lookup), rejects wildcards, and matches the file to
+   that exact public hostname. Query-string/body input must not change the
+   resolved host, path, MIME, or owner. Do not expose an internal control-plane
+   origin (`3900/3905`), admin list API, or a wildcard CORS read to browsers.
+3. The fetched body is a plain UTF-8 token/association document, returned
+   verbatim with `Content-Type: application/x-sdkwork-verification-token;
+   charset=utf-8` and `Cache-Control: no-store`. The dedicated media type
+   prevents an old JSON/text gateway response from passing as a WeChat token.
+   Nginx rewrites only the response media type (not the body). Restrict allowed
+   HTTP verbs, block path normalization/rewrites from changing the anonymous
+   endpoint, and do not send cookies/auth. A proxy 404 passes through; upstream
+   outage/timeouts/oversized responses MUST become `502`/`504`/`502`, never a
+   `200` HTML SPA page. A missing local file plus missing proof is `404`.
+   Serve no directory listing, do not cache a negative answer indefinitely,
+   and never proxy an arbitrary filename to an attacker-selected upstream.
+
+`web` delivery MUST retain independent `/` exactly while the verification
+location has **lower precedence**. Do not reuse a broad root `location /` for
+raw `try_files` (which can resolve to the SPA fallback before a named
+location): emit a dedicated static-file location before the `/` dispatch, or
+use a PC/H5 branch that tries its fixed local file first and only then invokes
+the exact verification proxy. The latter MUST NOT advance to `/index.html`
+when the API returns 404/5xx. An API-only server remains unaffected; a
+combined `web+api` server uses this precedence for its static surface, not a
+blanket proxy of every `.txt` request.
+
+All renderers MUST consume one canonical snippet/formatter
+(`tools/webserver/domain-verification.mjs`) with an nginx-valid immutable
+resolver and finite timeouts. Keep its executable scope explicit when assembling
+the emitted files: maps and named locations are siblings of `server`, not text
+inserted into arbitrary server/location blocks. Preserve the resolved `gateway` upstream;
+using variables in `proxy_pass`, `resolver`, and upstream certificates needs
+the appropriate nginx version/package and `host`, `proxy_ssl_name`,
+`proxy_ssl_server_name`, `proxy_http_version 1.1`, exact `Host`, no HTTPS-to-HTTP
+visitor downgrade, and no dynamic/in-cache proof injection. Do not assume
+`localhost` resolution works in every container, or use a public DNS resolver
+for an internal upstream without a validated certificate/host policy.
+Apply the emitted snippet to PC-only, H5-only, adaptive PC/H5, static fallback,
+and proxy/web+API profiles, including API-cloud-gateway static assets and
+generic deploy plans. A hand-authored equivalent is not sufficient when its
+location ordering, host selection, or fallback media type disagrees. Renderers
+and validators MUST reject a SPA catch-all, unconditional `.txt` proxy, wide
+`*.txt` regex, wrong `location /` replacement, or upstream on `/` that bypasses
+the local-first rule.
+
+This is file association verification, **not a TXT DNS-query API and not
+evidence of platform approval**. DNS control is verified separately;
+re-publishing/deleting a file revokes its own published copy, changing a
+hostname retires its old proof, and one hostname's file never authorizes
+another hostname. The proof body has no executable script semantics. Test
+local PC/H5 wins, absence then public API returns, exact apex/subdomain
+isolation, HEAD, non-root paths, wrong verbs/media types, 404 from API, and
+local-vs-upstream failure precedence. Inspect the built config and execute a
+compatibility check with the version used in production; a config that merely
+contains the right words is not an `nginx -t` pass.
+
 Every independent module that exposes browser UI on a public `web` or
 `web+api` origin `MUST` package both browser surfaces by default:
 
@@ -310,3 +395,6 @@ domain, plan validation `MUST` fail.
 - [ ] `/healthz` and `/readyz` pass through the public domain via webserver.
 - [ ] Public Adaptive Web hosts use named-location PC/H5 dispatch (or plan-time
       `collapse-*` / `static-fallback`) per §7; variable `include` paths are absent.
+- [ ] All public web profiles apply §7.0: exact-host proof files are local-first,
+      then anonymous gateway lookup; missing proofs/Spa history/other subdomains
+      never mask a 404 and upstream errors never become an HTML `200`.

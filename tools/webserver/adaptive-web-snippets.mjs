@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { writeDomainVerificationSnippet } from './domain-verification.mjs';
 
 export const ADAPTIVE_SNIPPET_PATHS = {
   maps: 'snippets/adaptive-web.maps.conf',
@@ -56,4 +57,5 @@ export function writeAdaptiveWebSnippets(webserverDir, runtimeCode) {
     path.join(snippetsDir, 'adaptive-web.named-locations.conf'),
     namedLocationsContent(runtimeCode),
   );
+  writeDomainVerificationSnippet(webserverDir);
 }

@@ -1,14 +1,16 @@
 # IAM Domain Standard
 
-- Version: 1.3
+- Version: 1.5
 - Scope: tenant, organization, user, authentication, authorization, sessions, devices, MFA, API keys, security events, audit events
-- Related: `API_SPEC.md`, `WEB_FRAMEWORK_SPEC.md`, `IAM_LOGIN_INTEGRATION_SPEC.md`, `PERMISSION_STANDARD_SPEC.md`, `PERMISSION_GROUP_SPEC.md`, `IAM_MODULE_MANIFEST_SPEC.md`, `DATABASE_SPEC.md`, `SECURITY_SPEC.md`, `SDK_SPEC.md`, `MODULE_SPEC.md`, `DEPLOYMENT_SPEC.md`, `PRIVACY_SPEC.md`
+- Related: `API_SPEC.md`, `WEB_FRAMEWORK_SPEC.md`, `IAM_LOGIN_INTEGRATION_SPEC.md`, `IAM_SSO_SPEC.md`, `PERMISSION_STANDARD_SPEC.md`, `PERMISSION_GROUP_SPEC.md`, `IAM_MODULE_MANIFEST_SPEC.md`, `DATABASE_SPEC.md`, `SECURITY_SPEC.md`, `SDK_SPEC.md`, `MODULE_SPEC.md`, `DEPLOYMENT_SPEC.md`, `PRIVACY_SPEC.md`
 
 IAM is the foundational domain for every SDKWork application. It owns the reusable user system, login/session system, tenant and organization isolation model, authorization model, security posture, and the token-derived context that lets standalone and cloud deployments expose the same application behavior.
 
 The canonical domain name is `iam`. New database tables, API tags, SDK namespaces, service facades, module names, events, permissions, and documentation `MUST NOT` use vague names such as `identity` for this domain.
 
 For product-app integration of login, registration, AuthGate, logout clearing, generated app SDK token wiring, Tauri boundaries, and Rust AppContext validation, use `IAM_LOGIN_INTEGRATION_SPEC.md`. This file defines the IAM domain contract; `IAM_LOGIN_INTEGRATION_SPEC.md` defines the standard integration path.
+
+For the per-application switch between the application's integrated IAM login and a trusted central SSO authority, its SSO login domain, shared authentication with independent application sessions, and the management UI contract, use `IAM_SSO_SPEC.md`.
 
 ## 1. Domain Boundary
 
@@ -344,6 +346,12 @@ Rules:
 - Switching to `TENANT` `MUST` clear the active organization context (`organization_id = 0` or absent, `login_scope = "TENANT"`).
 - Switching to `ORGANIZATION` `MUST` verify active membership for the target organization before issuing new tokens.
 
+#### 5.1.3 Application SSO Login Entry Mode
+
+The choice between an application's own integrated IAM login and SSO login is an IAM-owned, environment-scoped application SSO login policy (`iam.applicationSsoLoginPolicies`), not a new authentication domain. It `MUST` default to the integrated local login. This SSO policy is keyed by tenant, deployment environment, and resolved deploy-application anchor; it is separate from the shared app-wide `iam_application_login_policy` row that owns account-scope channels. When enabled, the application's IAM starts a server-recorded SSO login transaction, redirects to a trusted, registered SSO authority, and returns through OAuth Authorization Code + PKCE plus the normal login-context flow to create a target IAM session. The SSO authority's session or tokens `MUST NOT` become the application's session or tokens, and a valid SSO transaction is the only way to mint a target login while SSO is effective.
+
+SSO entry mode changes where the user proves identity. It `MUST NOT` change the application's personal/enterprise policy, the `TENANT`/`ORGANIZATION` login scope of the session issued by the target IAM, tenant isolation, membership checks, authentication assurance, refresh preservation, or authorization. The transaction records the requested account type so explicit enterprise login continues through the normal outcome matrix. Account linking `MUST` use the target tenant's account-binding policy and `MUST NOT` merge accounts by unverified email equality alone. `IAM_SSO_SPEC.md` is the full authority for the environment-scoped fields, trusted-authority binding and revisions, runtime `auth.loginEntry` contract, transaction, protocol controls, failure outcomes, logout semantics, and management surfaces.
+
 ### 5.2 Token Claims And Tenant Signing Keys
 
 Both SDKWork tokens carry the current security context. The tokens have different purposes, but tenant isolation and session consistency are common to both.
@@ -372,7 +380,7 @@ Rules:
 - `login_scope = "ORGANIZATION"` requires a non-zero `organization_id`. `login_scope = "TENANT"` requires `organization_id` to be absent or `0`. Contradictory claims `MUST` be rejected.
 - `ownership_scope = "ORGANIZATION"` requires a non-zero `organization_id`; `TENANT` and `USER` require `0`/absent. `USER` additionally requires the credentialed subject to be the installation's owner (`APPLICATION_IDENTITY_SPEC.md` §4.1). Contradictory combinations `MUST` be rejected the same way a contradictory `login_scope` is.
 - A persistent deployment profile and runtime target `MAY` be signed when needed for fail-closed verification, but `data_scope` and `permission_scope` are never registered claims: they `MUST` be read from the matching `iam_session` row and re-computed on login, context switch, refresh, and RBAC change.
-- **Claim admission is closed by default.** A token payload `MUST` be a fixed-size identity envelope. A claim is admissible only when it is (a) listed in the required-claims table above, `token_type`, `token_version`, or the `sid`/`sub` aliases, and (b) fixed-size for the lifetime of the session. Anything not on that list is **forbidden**, not merely discouraged.
+- **Claim admission is closed by default.** A token payload `MUST` be a fixed-size identity envelope. A claim is admissible only when it is (a) listed in the required-claims table above, `token_type`, `token_version`, the `sid`/`sub` aliases, or the fixed OAuth-federation `token_use` purpose described in section 5.4, and (b) fixed-size for the lifetime of the session. Anything not on that list is **forbidden**, not merely discouraged. The dual-token `auth`/`access` credentials `MUST NOT` carry `token_use`; it is an OAuth federation-grant claim only.
 - Forbidden claims (`MUST NOT` be signed) include, without limitation: `data_scope`, `permission_scope`, role-code arrays, group or department membership lists, menu/route/permission trees, feature-flag maps, tenant or organization listings, user profiles, display names, locale/timezone preferences, avatars, entitlements, quota counters, and any other list, map, or object whose length grows with tenant configuration, user grants, or business data. Carrying authorization facts in the credential is forbidden even when a claim is small: size is not the admissibility test, mutability is.
 - Variable-length or mutable content `MUST` be resolved server-side at request time through the framework port defined in §5.6, never transported in a token. A validator `MUST NOT` require such a claim to be present, and `MUST NOT` derive an authorization decision from one when it is present.
 - Token payloads `MUST` be minimal, bounded, and terminator-bounded by the entrypoint header budget. Identity-only claims render roughly 400–700 bytes; the ceiling below leaves an order of magnitude of headroom, so exceeding it means forbidden content was signed back in.
@@ -494,6 +502,7 @@ Rules:
 - Raw bearer token values `MUST` be stored hashed when persisted. Logs and audit records must use token/session ids and safe prefixes only.
 - `OAuthBearerParser` and `OAuthTokenLookupService` are required framework extension points. Implementations `MAY` live in `sdkwork-iam-web-adapter` (`IamOAuthTokenLookupService`) or application-owned adapters.
 - OAuth bearer lookup `MUST` validate tenant binding, app audience, permission scope, expiry, revocation, and signing-key tenant binding before returning `WebRequestPrincipal` / `AppContext`.
+- OAuth access tokens issued to an SSO authority client are federation-only identity material. Their grant record `MUST` carry purpose `federation`, and a JWT form `MUST` carry the fixed claim `token_use = "federation"`. Resource OAuth-bearer validation `MUST` reject such a token before returning a request principal, even when the issuer, signing key set, tenant, or `app_id` coincides with a target application. Only the IAM OAuth userinfo and non-authorizing inspection surfaces may accept it (`IAM_SSO_SPEC.md`).
 - The validated OAuth token or session record `MUST` supply `tenant_id` and `organization_id` with the same scope semantics as an access token: `0` is tenant-level and a non-zero value is organization-level (`API_SPEC.md` section 10.5). Organization scope `MUST NOT` be inferred from the bearer value, a claim string, or a request field.
 - OAuth bearer lookup `MUST` validate the owning tenant's lifecycle status and fail closed with `40303` when the tenant is not active.
 - OAuth bearer mode and dual-token mode `MUST` be mutually exclusive for a single request. Open-api OAuth bearer requests `MUST NOT` carry `Access-Token`.
@@ -615,6 +624,7 @@ Minimum app-api resources:
 | `auth.passwordResets` | `passwordResets.create` |
 | `oauth.authorizationUrls` | `oauth.authorizationUrls.create` |
 | `oauth.sessions` | `oauth.sessions.create` |
+| `oauth.ssoAccountLinkChallenges` | `oauth.ssoAccountLinkChallenges.create`, `oauth.ssoAccountLinkChallenges.confirm` |
 | `iam.users.current` | `users.current.retrieve` |
 
 Minimum backend-api resources:
@@ -639,6 +649,8 @@ Minimum backend-api resources:
 | `iam.applications` | `applications.register` |
 | `iam.installations` | `installations.provision`, `installations.update`, `installations.enable` |
 | `iam.accessCredentials` | `accessCredentials.create` |
+| `iam.applicationSsoLoginPolicies` | `applicationSsoLoginPolicies.retrieve`, `applicationSsoLoginPolicies.update`, `applicationSsoLoginPolicies.reaccept` for a selected tenant/application/environment context |
+| `iam.ssoAuthorities` | `ssoAuthorities.list`, `ssoAuthorities.retrieve`, `ssoAuthorities.create`, `ssoAuthorities.update` (trusted SSO issuer/origin and attested surface registrations) |
 
 Bootstrap backend operations `MUST` use body-based bootstrap operator auth, not dual-token headers. Application onboarding `MUST` consume `@sdkwork/iam-application-bootstrap` instead of raw bootstrap HTTP. See `IAM_APPLICATION_BOOTSTRAP_SPEC.md`.
 
@@ -701,6 +713,7 @@ Rules:
 - [ ] App API prefix is `/app/v3/api`; backend API prefix is `/backend/v3/api`.
 - [ ] Login/session APIs exist only in app-api.
 - [ ] Application login/session integration follows `IAM_LOGIN_INTEGRATION_SPEC.md`.
+- [ ] Per-application SSO entry mode is environment-scoped, defaults to local login, and follows `IAM_SSO_SPEC.md`; only a consumed valid SSO transaction can mint a target session while SSO is effective. SSO shares authentication only and never bypasses the target session's login scope, membership, assurance policy, or token isolation.
 - [ ] Backend SDK clients expose `iam.*` resources and no `auth.*` namespace.
 - [ ] OperationIds are resource-style and SDK-friendly.
 - [ ] Protected operations use `Authorization: Bearer <JWT auth_token>` and `Access-Token: <JWT access_token>`.
@@ -720,6 +733,7 @@ Rules:
 - [ ] API key and OAuth record organization scope follows the access-token scope contract: `0` is tenant-level and a non-zero value is organization-level, and neither is inferred from a request field (`API_SPEC.md` section 10.5).
 - [ ] Tenant lifecycle status gates login, refresh, token validation, API key use, OAuth bearer use, and protected requests; a non-active tenant fails with `40303` without deleting its rows.
 - [ ] OAuth bearer open-api operations resolve a server-side token/session record and never trust raw bearer claim strings alone in production.
+- [ ] OAuth access tokens for an SSO authority client resolve as `federation` purpose and are rejected by resource OAuth-bearer validation, including co-deployed same-issuer/same-`app_id` cases.
 - [ ] Open-api IAM ingress uses `IamOpenApiWebRequestContextResolver` with route-manifest auth modes instead of handler-local credential parsing.
 - [ ] Application bootstrap uses `@sdkwork/iam-application-bootstrap` and backend resources `iam.applications.register`, `iam.installations.*`, and `iam.accessCredentials.create`.
 - [ ] No `plus_*`, `studio_*`, or separate IAM deployment table remains in bootstrap ownership.

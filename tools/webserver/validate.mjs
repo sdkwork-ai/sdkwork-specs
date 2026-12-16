@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { parseTomlSubset, TomlSubsetError } from './toml.mjs';
+import { serializeToml } from './serialize.mjs';
 import { mergeConfigs } from './merge.mjs';
 import {
   DEPLOYMENT_PROFILES,
@@ -612,10 +613,23 @@ function validateRawEntries(raw, pathText, errors, warnings) {
   for (const [index, entry] of raw.entries()) {
     if (typeof entry !== 'string') {
       push(errors, `${pathText}[${index}]`, 'must be a string');
-    } else if (!RAW_STATEMENT.test(entry.trim())) {
-      push(errors, `${pathText}[${index}]`, `"${entry}" is not a single nginx directive statement (name args...;)`);
+    } else if (!RAW_STATEMENT.test(entry.trim()) && !isVerificationDirectiveBlock(entry)) {
+      push(errors, `${pathText}[${index}]`, `"${entry}" is not a supported nginx directive block (name args...;)`);
     }
   }
+}
+
+function isVerificationDirectiveBlock(entry) {
+  const value = entry.trim();
+  if (!/^(?:location\s+(?:@sdkwork_domain_verification|\^~\s+\/sdkwork-verify-|~\*?\s+\^\/|~\s+"\^\/)|map\s+["$])/u.test(value)) return false;
+  const stack = [];
+  for (const part of value.split(/([{};])/u)) {
+    if (part === '{') stack.push(true);
+    else if (part === '}') {
+      if (!stack.pop()) return false;
+    } else if (part === ';' && stack.length === 0) return false;
+  }
+  return stack.length === 0 && value.endsWith('}');
 }
 
 function collectRaw(doc, errors, warnings) {
@@ -867,7 +881,6 @@ export function renderNginxConf(doc, options = {}) {
       for (const raw of upstream.raw ?? []) lines.push(`        ${raw}`);
       lines.push('    }');
     }
-
     for (const server of http.server ?? []) {
       lines.push('    server {');
       for (const listen of server.listen ?? []) lines.push(`        listen ${listen};`);
@@ -978,6 +991,7 @@ export function renderNginxConf(doc, options = {}) {
         if (location.alias !== undefined) lines.push(`            alias ${location.alias};`);
         if (location.index !== undefined) lines.push(`            index ${location.index.join(' ')};`);
         if (location.tryFiles !== undefined) lines.push(`            try_files ${location.tryFiles.join(' ')};`);
+        for (const errorPage of location.errorPage ?? []) lines.push(`            error_page ${errorPage}`);
         if (location.autoindex !== undefined) lines.push(`            autoindex ${location.autoindex ? 'on' : 'off'};`);
         if (location.etag !== undefined) lines.push(`            etag ${location.etag ? 'on' : 'off'};`);
         if (location.disableSymlinks !== undefined) lines.push(`            disable_symlinks ${location.disableSymlinks};`);
@@ -1056,6 +1070,9 @@ function validateWebserverSurface(moduleRoot, options) {
   const errors = [];
   const warnings = [];
   const dir = path.join(moduleRoot, 'deployments', surfaceName);
+  if (fs.existsSync(path.join(dir, 'server.common.toml')) && !isEdgeProxyOnlyModule(path.basename(moduleRoot))) {
+    const commonDoc = parseTomlSubset(fs.readFileSync(path.join(dir, 'server.common.toml'), 'utf8'), 'server.common.toml');
+  }
   const layoutFiles = LAYOUT_V3_FILES;
   const retiredPath = path.join(dir, 'server.toml');
 
@@ -1161,6 +1178,8 @@ function validateWebserverSurface(moduleRoot, options) {
     const profileDoc = profileName === 'standalone' ? standalone : cloud;
     for (const environment of LIFECYCLE_ENVIRONMENTS) {
       const effective = mergeEffective(common, environmentDocs[environment], profileDoc);
+      if (!isEdgeProxyOnlyModule(path.basename(moduleRoot))) {
+      }
       profiles[profileName][environment] = effective;
       const result = validateWebserverToml(effective);
       for (const e of result.errors) errors.push(`effective(${profileName}.${environment}): ${e}`);
@@ -1281,7 +1300,7 @@ function validateWebserverSurface(moduleRoot, options) {
   let adaptiveEdge = false;
   try {
     adaptiveEdge = moduleUsesAdaptiveWebEdge(moduleRoot, moduleName);
-  } catch (error) {
+      } catch (error) {
     errors.push(`expose-mode: ${error?.message ?? error}`);
   }
   if (adaptiveEdge && common.enabled !== false) {

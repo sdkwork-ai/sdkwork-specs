@@ -3,6 +3,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { attachDomainVerification } from './domain-verification.mjs';
 
 function cloneJson(value) {
   return JSON.parse(JSON.stringify(value));
@@ -170,5 +171,6 @@ export function applyAdaptiveWebFolding(effectiveDoc, options = {}) {
     }
   }
 
+  attachDomainVerification(doc);
   return { doc, mode, warnings };
 }

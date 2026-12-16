@@ -1,8 +1,8 @@
 # IAM OAuth Standard
 
-- Version: 1.0
+- Version: 1.2
 - Scope: third-party OAuth consumption, SDKWork OAuth provider (authorization server), provider catalog, tenant integrations, relying-party clients, surfaces, grants, and client/runtime configuration
-- Related: `IAM_SPEC.md`, `IAM_LOGIN_INTEGRATION_SPEC.md`, `IAM_APPLICATION_BOOTSTRAP_SPEC.md`, `INTEGRATION_SPEC.md`, `API_SPEC.md`, `CONFIG_SPEC.md`, `REGION_SPEC.md`, `SECURITY_SPEC.md`, `APP_SDK_INTEGRATION_SPEC.md`
+- Related: `IAM_SPEC.md`, `IAM_SSO_SPEC.md`, `IAM_LOGIN_INTEGRATION_SPEC.md`, `IAM_APPLICATION_BOOTSTRAP_SPEC.md`, `INTEGRATION_SPEC.md`, `API_SPEC.md`, `CONFIG_SPEC.md`, `REGION_SPEC.md`, `SECURITY_SPEC.md`, `APP_SDK_INTEGRATION_SPEC.md`
 
 This standard defines the canonical OAuth model for SDKWork IAM. OAuth is an extension of IAM sessions, not a separate identity domain.
 
@@ -68,6 +68,7 @@ App-api resources for end-user login:
 | `oauth.sessions.create` | Exchange provider authorization results into IAM sessions |
 | `oauth.miniProgramSessions.create` | Mini-program login exchange |
 | `oauth.accountLinks.*` | Self-service account linking |
+| `oauth.ssoAccountLinkChallenges.create`, `oauth.ssoAccountLinkChallenges.confirm` | Pending-SSO-account link proof and confirmation defined by `IAM_SSO_SPEC.md`; these are not login grants |
 
 Rules:
 
@@ -110,6 +111,7 @@ Rules:
 - Authorization codes `MUST` be one-time, short-lived, and bound to client, redirect URI, PKCE, tenant, and user.
 - A new login `MUST` replace only the previous session of the same application on the same device. Completing a desktop login `MUST NOT` revoke the browser session that authorized it, and sessions of other applications or other devices `MUST` remain valid; credential changes may still revoke all sessions for the user.
 - Issued OAuth access tokens `MUST` resolve through `OAuthTokenLookupService` and `iam_oauth_grant`.
+- An access token issued to a client acting as an SSO authority's target IAM `MUST` be recorded with grant purpose `federation`; its JWT form `MUST` carry `token_use = "federation"`. It may be accepted at userinfo and non-authorizing inspection only, and OAuth-bearer validation for target resource APIs `MUST` reject it regardless of issuer or `app_id`.
 - Userinfo `MUST` expose only scopes granted to the requesting client.
 
 ### 4.2 Relying Party Registration
@@ -163,16 +165,24 @@ Rules:
 | `organization` | Organization summary |
 | `offline_access` | Refresh token |
 
+### 4.4 Application SSO Login Entry Mode
+
+An application may choose, through its environment-scoped IAM SSO login policy and `IAM_SSO_SPEC.md`, to replace its integrated local login entry with a redirect to one trusted SDKWork IAM SSO authority. The trust relationship is recorded by IAM's `iam.ssoAuthorities` resource (exact issuer/origin plus attested target client/surface registration). In that relationship the SSO authority is the OAuth provider and the target application's IAM or authorized backend-for-frontend is its OAuth client, using the existing inbound provider integration and session-exchange path with `provider_code = "sdkwork"`. The application's IAM still creates the real target session. A server-recorded SSO login transaction is required; an ordinary SDKWork provider exchange cannot mint a target session while SSO entry is effective.
+
+This is a separate login-entry choice. The presence of this provider, an enabled OAuth integration, a relying-party registration, or an OAuth login button `MUST NOT` enable SSO mode by itself. Enabling SSO `MUST NOT` rewrite stored provider configuration or relying-party registrations; while SSO is effective, however, ordinary provider login (including another `sdkwork` exchange) is not a permitted new-session path for that target application, as required by `IAM_SSO_SPEC.md` section 4.2. Those stored choices become usable again only when the effective entry mode is local.
+
+The SSO login method uses Authorization Code + PKCE as defined by this standard and `IAM_SSO_SPEC.md`; it does not require an OIDC `id_token` or capabilities this standard marks unsupported. For this SSO relationship, S256 PKCE is mandatory for every client and redirect URIs have no wildcard exception. The SSO authority's access/refresh tokens and central session `MUST NOT` be accepted as the target application's session or resource token. The target exchange, account-binding policy, login-context outcome, token audience/purpose separation, assurance, and independent logout remain as specified in `IAM_SPEC.md`, `IAM_LOGIN_INTEGRATION_SPEC.md`, and `IAM_SSO_SPEC.md`.
+
 ## 5. Runtime Discovery For Applications
 
-Applications `MUST` discover auth behavior from IAM runtime metadata rather than hard-coded login modes.
+Applications `MUST` discover auth behavior from IAM runtime metadata rather than hard-coded login-entry or provider behavior.
 
 Sources, in priority order:
 
 1. `iam.runtime.retrieve`
 2. `iam.accountBindingPolicy.retrieve`
 3. `iam.verificationPolicy.retrieve`
-4. `agent.app.config.json` fallback only when server metadata is unavailable
+4. `agent.app.config.json` fallback only for non-authoritative display/provider metadata when server metadata is unavailable; it `MUST NOT` determine login entry mode
 
 `iam.runtime.retrieve` `MUST` expose at minimum:
 
@@ -183,8 +193,11 @@ Sources, in priority order:
 - `auth.oauthProviderRegion`
 - `auth.loginMethods`
 - `auth.sdkworkOAuthProviderEnabled`
+- `auth.loginEntry` (the server-resolved login-entry object defined by `IAM_SSO_SPEC.md` section 3.3)
 
 `auth.oauthProviderRegion` values `MUST` use active `regionCode` values from `REGION_SPEC.md`.
+
+`auth.loginEntry` `MUST` follow `IAM_SSO_SPEC.md` section 3.3: its state comes from the effective environment-scoped IAM SSO policy and trusted authority binding, defaults to local only when the server authoritatively resolves that policy, and is not inferred from OAuth provider availability. A missing, unknown, partial, or failed read is unavailable, not local. Existing method fields remain underlying capabilities; in SSO state they do not authorize rendering or invoking a local or ordinary provider login entry. If the effective state cannot be retrieved, clients `MUST` treat login as unavailable rather than assuming local login.
 
 Applications `MUST` map this metadata through `resolveSdkworkAuthRuntimeConfigFromMetadata()`.
 
@@ -203,7 +216,7 @@ Rules:
 Rules:
 
 - Authorization, token, callback, and completion endpoints `MUST` enforce rate limits and audit events.
-- State, nonce, and PKCE `MUST` be validated before code issuance.
+- State and PKCE `MUST` be validated before code issuance. `nonce` is required and validated only for a flow that actually uses an OIDC `id_token`; the baseline SDKWork OAuth provider does not issue one and `MUST NOT` be required to do so for SSO entry.
 - Provider and relying-party secrets `MUST` be stored hashed or by secret reference only.
 - Production profiles `MUST NOT` trust inline OAuth claim strings or unsigned bearer payloads alone.
 - Token revocation and grant deletion `MUST` invalidate server-side lookup before business handlers accept the credential.
@@ -219,4 +232,8 @@ Rules:
 - [ ] Relying-party registration is validated on the write path (client id, redirect URIs, scopes, hashed secret) and applied by the application bootstrap when the auto-registration policy allows it.
 - [ ] Authorization completion after IAM login uses app-api dual-token protection.
 - [ ] Runtime metadata drives login method selection across PC, H5, Flutter, mini program, and native surfaces.
+- [ ] Runtime metadata exposes `auth.loginEntry` in `LOCAL`, `SSO`, or `UNAVAILABLE` state from the effective environment-scoped policy; missing/failed metadata is unavailable, and manifest fallback cannot select the login entry.
+- [ ] Application SSO entry is implemented only through the registered SSO OAuth authority, a consumed SSO transaction, and the target's own session; central tokens/sessions and ordinary provider widgets are not reused as SSO state. While SSO is effective, an ordinary provider exchange cannot mint a target session.
+- [ ] OAuth access tokens issued to an SSO authority client have recorded grant purpose `federation` and JWT claim `token_use = "federation"`; only userinfo/non-authorizing inspection accepts them, and resource OAuth-bearer validation rejects them even in a co-deployed same-issuer/same-`app_id` case.
+- [ ] Nonce is not required for OAuth authorization-code flows that do not issue an OIDC `id_token`; SSO uses state, PKCE S256, issuer/client/redirect binding, and the authority's supported capabilities.
 - [ ] Contract tests cover provider login, account linking, authorization code + PKCE, token exchange, userinfo scope filtering, revocation, and missing/invalid client configuration.

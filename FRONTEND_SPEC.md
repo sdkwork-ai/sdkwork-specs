@@ -327,6 +327,25 @@ Rules:
 - Disabled or hidden UI actions `SHOULD` map to permission codes such as `iam.users.read`.
 - Tenant and organization switchers `MUST` trigger service/cache invalidation.
 - Cross-tenant or platform-admin UI must make scope visible to operators.
+- Pages and feature services `MUST` be login-scope neutral whenever the application's IAM
+  login policy permits both scopes: the same operation `MUST` work for a `TENANT` session
+  (`organizationId` resolved to the sentinel `0`) and an `ORGANIZATION` session (the selected
+  organization), with the backend resolving the scope from the verified tokens. An
+  organization-only application declares `requiredLoginScope` and relies on the
+  server-enforced IAM login policy; its pages `MUST NOT` decode a token, infer an organization
+  from the membership list, or fabricate a tenant-level view to emulate the other scope. A
+  page `MUST NOT` hard-code an organization id, pick the first organization membership, or
+  send the caller's own `tenantId`/`organizationId` to make a request work.
+- The session-projected `loginScope`/`organizationId` `MAY` be read for display, copy, and
+  cache namespacing only. It `MUST NOT` be decoded from a JWT or attached to business
+  requests as ambient scope.
+- When an organization-bound operation answers `40304` under a `TENANT` session, the UI
+  `MUST` show an honest "organization login required" or unavailable state. It `MUST NOT`
+  silently fall back to tenant-level data, choose an organization implicitly, or render an
+  empty list as success.
+- A tenant or organization switch and a `40304` scope response `MUST` clear
+  organization-derived query caches and state so no row from the previous scope is shown
+  under the new scope.
 
 ## 7. Accessibility, Internationalization, And Design
 

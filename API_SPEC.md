@@ -1162,6 +1162,39 @@ Rules:
   bound SQL predicate, the cache/audit scope, and the seed or initialization value, and that
   a tenant-level request never reads or writes non-zero organization rows.
 
+Login-scope behavior is a property of every page, service, and endpoint, not of a single
+organization-management screen:
+
+- The verified `auth_token` decides whether the caller entered as `TENANT` or `ORGANIZATION`;
+  the matching `access_token` `MUST` carry the same `login_scope`, `organization_id`,
+  `tenant_id`, subject, and session. A service that validates only one of the two tokens
+  `MUST` still classify the login scope from that verified token; it `MUST NOT` infer the
+  scope from the route, host, application mode, the user's membership list, a request field,
+  or a deployment default. Missing, unsupported, or contradictory claims fail with `40103`.
+- Every context-relative protected operation `MUST` work in both login scopes. With a
+  `TENANT` session every organization-scoped read, write, aggregate, uniqueness check, cache
+  key, queue partition, and audit record binds `organization_id = 0`; it is tenant-level
+  data, never "all organizations". With an `ORGANIZATION` session the same operation binds
+  the positive `organization_id` from the verified credential and stays inside its
+  `tenant_id`; it never merges sentinel rows or another organization's rows.
+- A page or feature `MUST NOT` become organization-only merely because it is reached from an
+  enterprise console. If its operation is contractually bound to one non-zero organization
+  (an organization tree, department, membership, or explicit organization target), a
+  `TENANT` request `MUST` fail with `40304`; the client renders an honest scope-required or
+  unavailable state rather than downgrading to tenant-level data, selecting an organization
+  from the membership list, or presenting an empty success as if no data existed.
+- A session response projection such as `loginScope`, `organizationId`, or `tenantId` `MAY`
+  drive display, copy, and cache namespacing. It is not a credential and `MUST NOT` be sent
+  as ambient request context. A client `MUST NOT` hard-code an active organization id or
+  append the caller's own organization id to make an operation pass; the server resolves it
+  from the verified credential on every request.
+- A login-context switch, organization switch, or `40304` scope response invalidates
+  organization-derived caches and state; after a switch the client `MUST` use the newly
+  issued token pair and `MUST NOT` replay requests with the previous scope.
+- The same endpoint `MUST` enforce the same scope rules on app-api, backend-api, and open-api
+  credential records. A target organization id in a path or body is a resource identifier
+  authorized against the resolved scope; it is never an ambient context selector.
+
 Scope binding example:
 
 ```text

@@ -21,6 +21,7 @@ import {
 } from './gateway-snippets.mjs';
 import { ADAPTIVE_SNIPPET_PATHS, writeAdaptiveWebSnippets } from './adaptive-web-snippets.mjs';
 import { moduleUsesAdaptiveWebEdge } from './expose-mode.mjs';
+import { attachDomainVerification, writeDomainVerificationSnippet } from './domain-verification.mjs';
 
 export { LIFECYCLE_ENVIRONMENTS };
 export const CLOUD_GATEWAY_TARGET = 'sdkwork-api-cloud-gateway:8080';
@@ -194,9 +195,9 @@ function buildEnvironmentDoc(topology, surfaces, environment, { adaptiveWeb = fa
 
   return {
     environment,
-    http: {
+    http: attachDomainVerification({
       server: servers,
-    },
+    }),
   };
 }
 

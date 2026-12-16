@@ -391,6 +391,13 @@ still prefers H5 on mobile and PC on desktop whenever both surfaces exist.
 
 ### 8.1 Adaptive sidecar emission (required)
 
+Public PC/H5/static ownership files follow `NGINX_SPEC.md` §7.0: local static
+file first, then the canonical anonymous Deploy single-file read via the
+gateway. All Adaptive, collapse, `static-fallback`, and `nginx-render` output
+must retain this rule with the SPA fallback after it. The static file lookup
+must respect the selected renderer, and proxy failures or 404 never return
+the SPA shell as proof.
+
 Adaptive Web on nginx-compatible sidecars (and the webserver Adaptive Web
 plane that executes them) `MUST` be emitted as:
 

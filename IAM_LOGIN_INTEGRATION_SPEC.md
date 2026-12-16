@@ -1,8 +1,8 @@
 # IAM Login Integration Standard
 
-- Version: 1.1
+- Version: 1.3
 - Scope: fast IAM login/session integration, `sdkwork-iam` auth modules, generated IAM app SDK wiring, route guards, logout behavior, Rust AppContext validation, Tauri/standalone/cloud runtime boundaries
-- Related: `IAM_SPEC.md`, `API_SPEC.md`, `APP_SDK_INTEGRATION_SPEC.md`, `SDK_SPEC.md`, `FRONTEND_SPEC.md`, `APP_PC_REACT_UI_SPEC.md`, `APP_PAD_ARCHITECTURE_SPEC.md`, `DESKTOP_APP_ARCHITECTURE_SPEC.md`, `SECURITY_SPEC.md`, `DEPLOYMENT_SPEC.md`, `TEST_SPEC.md`
+- Related: `IAM_SPEC.md`, `IAM_SSO_SPEC.md`, `API_SPEC.md`, `APP_SDK_INTEGRATION_SPEC.md`, `SDK_SPEC.md`, `FRONTEND_SPEC.md`, `APP_PC_REACT_UI_SPEC.md`, `APP_PAD_ARCHITECTURE_SPEC.md`, `DESKTOP_APP_ARCHITECTURE_SPEC.md`, `SECURITY_SPEC.md`, `DEPLOYMENT_SPEC.md`, `TEST_SPEC.md`
 
 This standard defines how SDKWork applications integrate IAM login and session validation without reimplementing auth flows in consuming applications.
 
@@ -199,6 +199,8 @@ Rules:
 
 - AuthGate `MUST` re-read persisted session state after route changes, logout, refresh failure, tenant switch, organization switch, and account switch.
 - AuthGate `MUST` treat in-memory state and persisted session state as a pair. A stale in-memory session is not enough after logout.
+- Before rendering an unauthenticated login entry, AuthGate `MUST` read the server-resolved `auth.loginEntry.state` from runtime metadata. Only explicit `LOCAL` preserves and opens the application's integrated IAM login page and paths. `SSO` `MUST` initiate the top-level trusted-authority redirect through the approved runtime described in `IAM_SSO_SPEC.md`, preserving only the transaction-bound safe destination; it `MUST NOT` render the local credential form first. `UNAVAILABLE`, a missing object, an unknown state, or a failed read `MUST` show an unavailable/retry state and never fall back to local credentials.
+- In `SSO` state, `auth.loginEntry` takes precedence over underlying capability fields such as `supportsLocalCredentials`, `auth.loginMethods`, `auth.oauthLoginEnabled`, and provider lists. AuthGate and shared login UI `MUST NOT` render or invoke a local credential or ordinary provider entry for that application, even if those legacy fields remain true. AuthGate `MUST NOT` accept a local credential or non-SSO provider exchange as recovery from a failed SSO attempt.
 - Auth routes `SHOULD` use a stable base path such as `/auth`.
 - Redirect targets `MUST` be normalized to prevent loops back into auth routes.
 - Loading state must not reveal protected data.
@@ -271,6 +273,15 @@ normative there; this section adds the frontend and deployment obligations that 
 the mode real end to end. A mode that exists only in frontend configuration is not
 enforced: `requiredLoginScope` is a client-side gate and declaration, never the
 authority.
+
+This account-scope mode (`PERSONAL_ONLY`, `ENTERPRISE_ONLY`, `BOTH`) is orthogonal to
+the separate login-entry mode (`LOCAL` or `SSO`) in `IAM_SSO_SPEC.md`; the two are not
+interchangeable wire fields. Local or SSO entry determines where the user authenticates; it `MUST NOT` change the
+allowed account scopes or the final target-session outcome. An SSO callback that
+needs more than one eligible organization still enters the standard login-context
+continuation before normal session state is committed. SSO `MUST NOT` skip that
+continuation, select an organization from another application, or downgrade an
+enterprise request to `TENANT`.
 
 Frontend obligations:
 
@@ -545,6 +556,7 @@ rg -n "/app/v3/api/auth|/api/.*/auth|user-center/session" services crates
 - [ ] Application auth runtime integration uses the approved high-level IAM auth runtime/factory and does not directly depend on `@sdkwork/iam-sdk-adapter` or application-side `createIamRuntime(...)` wiring.
 - [ ] Application does not reimplement appbase-owned auth endpoints.
 - [ ] AuthGate protects product routes and redirects anonymous users to the login entry.
+- [ ] AuthGate selects the login entry from server-resolved `auth.loginEntry.state`: explicit `LOCAL` uses the integrated IAM login page and paths, `SSO` starts the trusted-authority redirect, and `UNAVAILABLE`/missing/unknown/failed reads render no credential entry. It preserves a transaction-bound safe destination, renders no local credential or ordinary provider form in SSO state, and never falls back to local login on failure.
 - [ ] Session storage is centralized and normalizes `authToken`, `accessToken`, `refreshToken`, `sessionId`, user, and AppContext.
 - [ ] Generated appbase app SDK or strict IAM adapter over the standard appbase SDK resource surface owns all auth/session transport.
 - [ ] Logout clears local session, global token manager, AppContext, realtime connections, sensitive cache, and native storage when present, including remote logout failure cases.
@@ -553,6 +565,7 @@ rg -n "/app/v3/api/auth|/api/.*/auth|user-center/session" services crates
 - [ ] Credential-entry requests have no user session, carry only the validated bootstrap `Access-Token`, and receive user/organization context only after real IAM credential and membership lookup.
 - [ ] Credential-entry OpenAPI operations use `security: [{ AccessToken: [] }]`, `x-sdkwork-auth-mode: credential-entry-bootstrap`, and `x-sdkwork-forbid-credential-headers: true`; generated SDKs fail before dispatch when bootstrap is missing, and backends reject every non-profile credential/context header.
 - [ ] Multi-organization login uses the appbase organization-selection continuation protocol and does not commit normal session state until final dual tokens are returned.
+- [ ] SSO entry shares authentication only: only a consumed SSO login transaction plus the normal login-context continuation can create a target IAM session while SSO is effective. The target does not commit the central authority's session or tokens, and enabling SSO does not bypass the account-scope outcome matrix above.
 - [ ] The application's login mode (`PERSONAL_ONLY` / `ENTERPRISE_ONLY` / `BOTH`) is written as a saved per-application policy row for every served tenant, the frontend gate and wire declaration agree with it, and a pre-release probe reproduces the `IAM_SPEC.md` section 5.1 outcome table (enterprise-only: no `organizationId: "0"` session is ever issued; zero-organization enterprise login returns `iam_enterprise_membership_required` with no tokens and shows the localized no-organization prompt with certification/admin remediation).
 - [ ] Registration channels align with login channels for dedicated-mode applications, or an explicit register-then-convert flow is recorded in the policy row `extensions`.
 - [ ] Runtime env, tracked `.env.example`, bootstrap overlays, and public runtime config do not inject fixed tenant, organization, user, owner, or session scope through `SDKWORK_IAM_BOOTSTRAP_*`, runtime `SDKWORK_APP_ID`, `VITE_SDKWORK_APP_ID`, or equivalent bootstrap variables.
