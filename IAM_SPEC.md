@@ -659,8 +659,9 @@ Rules:
 - Roles are assignable bundles; permissions are stable capabilities; policies add conditions and data scopes.
 - Permission groups are module-owned bundles of atomic permissions, materialized from IMF
   manifests per `PERMISSION_GROUP_SPEC.md`. The IAM catalog stores group metadata
-  (`iam_permission_group`: code, module id, domain, kind, status, name, since, replacement group)
-  and derives membership from `iam_permission.group`; a group is never a substitute for an atomic
+  (`iam_permission_group`: code, module id, domain, kind, status, name, since, replacement group),
+  localized copy in `iam_permission_group_translation` keyed by `(group_code, locale)`, and derives
+  membership from `iam_permission.group_code`; a group is never a substitute for an atomic
   permission in a route contract or token `permission_scope`.
 - A role's effective scope includes explicit `permissionPatterns` plus the expansion of its
   `permissionGroups`; an installation's effective access set is its explicit

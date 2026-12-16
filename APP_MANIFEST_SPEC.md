@@ -1,8 +1,8 @@
 # SDKWork App Manifest Standard v3
 
-- Version: 1.1
+- Version: 1.2
 - Scope: app registration, app manifest, release metadata, install packages, media assets, platform_app projection
-- Related: `SOURCE_CONFIG_SPEC.md`, `SDKWORK_WORKSPACE_SPEC.md`, `NAMING_SPEC.md`, `APPLICATION_SPEC.md`, `IAM_APPLICATION_BOOTSTRAP_SPEC.md`, `APP_CLIENT_ARCHITECTURE_ALIGNMENT_SPEC.md`, `APP_PC_ARCHITECTURE_SPEC.md`, `APP_PAD_ARCHITECTURE_SPEC.md`, `APP_H5_ARCHITECTURE_SPEC.md`, `FLUTTER_APP_MOBILE_ARCHITECTURE_SPEC.md`, `MINI_PROGRAM_APP_ARCHITECTURE_SPEC.md`, `ANDROID_APP_MOBILE_ARCHITECTURE_SPEC.md`, `IOS_APP_MOBILE_ARCHITECTURE_SPEC.md`, `HARMONY_APP_MOBILE_ARCHITECTURE_SPEC.md`, `CONFIG_SPEC.md`, `DEPENDENCY_MANAGEMENT_SPEC.md`, `DEPLOYMENT_SPEC.md`, `DRIVE_SPEC.md`, `MEDIA_RESOURCE_SPEC.md`, `APP_ASSETS_SPEC.md`, `SECURITY_SPEC.md`, `DOCUMENTATION_SPEC.md`
+- Related: `SOURCE_CONFIG_SPEC.md`, `SDKWORK_WORKSPACE_SPEC.md`, `NAMING_SPEC.md`, `APPLICATION_SPEC.md`, `IAM_APPLICATION_BOOTSTRAP_SPEC.md`, `PERMISSION_STANDARD_SPEC.md`, `PERMISSION_GROUP_SPEC.md`, `APP_CLIENT_ARCHITECTURE_ALIGNMENT_SPEC.md`, `APP_PC_ARCHITECTURE_SPEC.md`, `APP_PAD_ARCHITECTURE_SPEC.md`, `APP_H5_ARCHITECTURE_SPEC.md`, `FLUTTER_APP_MOBILE_ARCHITECTURE_SPEC.md`, `MINI_PROGRAM_APP_ARCHITECTURE_SPEC.md`, `ANDROID_APP_MOBILE_ARCHITECTURE_SPEC.md`, `IOS_APP_MOBILE_ARCHITECTURE_SPEC.md`, `HARMONY_APP_MOBILE_ARCHITECTURE_SPEC.md`, `CONFIG_SPEC.md`, `DEPENDENCY_MANAGEMENT_SPEC.md`, `DEPLOYMENT_SPEC.md`, `DRIVE_SPEC.md`, `MEDIA_RESOURCE_SPEC.md`, `APP_ASSETS_SPEC.md`, `SECURITY_SPEC.md`, `DOCUMENTATION_SPEC.md`
 
 SDKWork App Manifest Standard v3 defines the canonical app configuration used by new applications under `apps/`. The standard is intentionally strict: new apps do not carry legacy compatibility branches, and every field is designed to map cleanly into `platform_app` while retaining enough metadata for professional multi-platform release operations.
 
@@ -163,6 +163,34 @@ Rules:
 The console behavior lives in `sdkwork-deployments-pc-console-publishing`
 (`app-manifest.ts`: `resolveConfiguredAppId`, `upsertSdkworkAppConfigAppId`,
 `readLinkedAppId`, `writeLinkedAppId`).
+
+### 4.2 Backend IAM Bootstrap And Permission Groups
+
+The `backend` object declares how this application's runtime identity binds to IAM. Field
+semantics and the provision/issue pipeline are owned by `IAM_APPLICATION_BOOTSTRAP_SPEC.md`;
+this manifest standard owns where the values are authored.
+
+| Field | Rule |
+| --- | --- |
+| `backend.appId` | Stable IAM runtime identity of the application root. Required for credential-entry surfaces; never the deploy-application anchor or token `app_id`. |
+| `backend.deployApplicationId` | Deploy application anchor (`deploy_app.id`) the installation serves. It is a configured identity and MUST NOT be synthesized from other fields. |
+| `backend.accessTokenPermissionScope` / `backend.permissionScope` | Explicit residual atomic permission codes for the installation access set. The existing fields remain valid; a new or migrated application SHOULD prefer permission groups when its capability catalog provides them. |
+| `backend.accessPermissionGroups` | Optional string array of `{domain}.{group}` permission-group codes from the inherited or application-owned IMF catalogs. Each referenced group must be `active` and non-platform. |
+
+Rules:
+
+- The installation's effective access set is the explicit permission codes union the current
+  expansion of `backend.accessPermissionGroups` (`PERMISSION_GROUP_SPEC.md` §5, §7). A group's
+  member codes `MUST NOT` be copied into the explicit scope to "materialize" it.
+- Group references are validated at provisioning/update time and fail closed when missing,
+  disabled-module, retired, or platform-only. An explicit empty array is a valid choice meaning
+  no group-derived scope.
+- A provision bootstrap is valid when at least one of explicit permission codes or permission
+  groups is declared; the fields are not a substitute for user-session role RBAC.
+- The association is persisted on the IAM installation (`accessPermissionGroups`), never in a
+  second deploy-application metadata copy. See `PERMISSION_GROUP_SPEC.md` §7.
+- `agent.app.config.json` carries capability references, never a runtime token, password, or
+  expanded user permission snapshot.
 
 ## 5. Platform Taxonomy
 
@@ -791,7 +819,9 @@ The schema and validators must stay aligned with this standard:
 - [ ] Add checksums for every direct package.
 - [ ] Add package metadata for signing, OS requirements, and server health checks.
 - [ ] Add at least one current release note and one default channel.
-- [ ] Declare non-empty `backend.accessTokenPermissionScope` for IAM bootstrap.
+- [ ] Declare non-empty `backend.accessTokenPermissionScope`/`backend.permissionScope` and/or
+      `backend.accessPermissionGroups` for IAM bootstrap; group references resolve to active
+      non-platform groups in the inherited or application-owned catalog.
 - [ ] Run `check-app-manifest-standard.mjs` and `check-app-assets-standard.mjs`.
 - [ ] Register the application template and provision the tenant application through `@sdkwork/iam-application-bootstrap` per `IAM_APPLICATION_BOOTSTRAP_SPEC.md`.
 - [ ] Expose `admin:bootstrap:app` (or approved equivalent) and keep bootstrap scripts thin.

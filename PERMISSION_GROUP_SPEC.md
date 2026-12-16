@@ -354,9 +354,15 @@ Rules:
 - IAM persists the materialized group catalog from the IMF registry (group code, owning module id
   and domain, name/description, kind, status, since, replacement group). Membership derives from
   the materialized permission rows' `group` field; `IAM_SPEC.md` §7 owns the physical schema.
+- The physical authority is `iam_permission_group` plus membership column
+  `iam_permission.group_code`; localized labels live in `iam_permission_group_translation`
+  keyed by `(group_code, locale)` with `iam_permission_group.name` as the canonical fallback.
+  Translation rows are display data and do not advance the authorization epoch.
 - The installation stores `accessPermissionGroups` separately from its explicit
-  `accessPermissions`. Persisting only the expanded code list is forbidden because it loses the
-  live group binding and drifts when membership changes.
+  `accessPermissions` (physical `access_permission_groups_json` /
+  `access_permissions_json`). Provision/update payloads and installation read projections use the
+  same `accessPermissionGroups` field. Persisting only the expanded code list is forbidden because
+  it loses the live group binding and drifts when membership changes.
 - Resolved scopes (roles, session `permission_scope`, installation effective access) are cacheable
   only under the authorization scope and epoch rules of `AUTHORIZATION_STATE_SPEC.md`. A group
   catalog or membership change, module enablement change, or installation group-link change
