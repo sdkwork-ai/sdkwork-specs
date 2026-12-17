@@ -1204,6 +1204,41 @@ seed / init        INSERT ... (tenant_id, organization_id) VALUES (:tenant_id, 0
                    INSERT ... (tenant_id, organization_id) VALUES (:tenant_id, :organization_id) -- organization-level
 ```
 
+#### 10.4.1 Declared Cross-Scope Analytics Read Models
+
+A tenant-wide analytics read model may intentionally aggregate the organization-level fact rows
+of the verified tenant for a `TENANT` login. This is the only permitted exception to the
+"`TENANT` binds `organization_id = 0`" rule above, and it is granted per operation, explicitly
+declared in the owning API contract, and registered here. It is never inferred, never applies to
+writes, and never applies to any other read.
+
+| Owning module | Operation | Scope behavior |
+| --- | --- | --- |
+| `sdkwork-agents` | `agents.usage.summary.retrieve` | `TENANT` aggregates every organization row of the verified tenant; `ORGANIZATION` binds only its own organization |
+| `sdkwork-agents` | `agents.usage.records.list` | same; the opaque cursor fingerprint is bound to the same resolved scope |
+| `sdkwork-agents` | `agents.usage.exports.create` | same; the export walks the same scoped feed and emits an audit event |
+
+Rules:
+
+- The operation's OpenAPI description `MUST` state the two-scope behavior, and the operation
+  `MUST` appear in the table above. An operation not listed here follows section 10.4 unchanged.
+- The operation `MUST` be read-only (aggregate, list, or export). It `MUST NOT` create, update,
+  delete, authorize, or grant anything, and its scope exception `MUST NOT` be reused by any
+  other operation.
+- The verified `tenant_id` is always a mandatory predicate. `TENANT` scope `0` means every
+  organization row of that verified tenant; `ORGANIZATION` scope means only that organization's
+  rows. Neither scope may read the sentinel and non-zero rows together, another organization's
+  rows, or another tenant's rows, and an `ORGANIZATION` login never widens to the tenant.
+- No path, query, header, body, or client state may select or widen the scope. A supplied
+  organization filter only narrows within the resolved login scope.
+- Every consumer of the read model — summary, grouped totals, records, export, cursor, cache,
+  and audit — `MUST` share the same resolved scope so one operation never returns two different
+  row sets.
+- Writing or changing a registered read model `MUST` update both the owning contract and this
+  registry in the same change. A contract whose description declares the cross-scope behavior
+  without a registry entry, or a registry entry without a matching operation, is a defect that
+  the same change `MUST` repair.
+
 ### 10.5 Open-api Tenant Context From Credential Records
 
 Open-api has no mandatory user session. Its tenant and organization scope are therefore
