@@ -87,13 +87,179 @@ pub const SQL: &str = "SELECT id FROM demo WHERE tenant_id = $1 AND organization
     assert.equal(result.status, 0, result.stderr);
   });
 
-  it('accepts the declared tenant-global sentinel visibility rule', () => {
+  it('rejects an undeclared organization widening to the tenant-global sentinel', () => {
     const workspace = makeWorkspace();
     write(
       workspace,
       'sdkwork-demo/crates/demo-repository-sqlx/src/store.rs',
       `
 pub const SQL: &str = "SELECT id FROM demo WHERE tenant_id = $1 AND (organization_id = $2 OR organization_id = '0')";
+`,
+    );
+
+    const result = runChecker(workspace);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /DB102/u);
+  });
+
+  it('rejects an undeclared tenant-list widening to the platform catalog tier', () => {
+    const workspace = makeWorkspace();
+    write(
+      workspace,
+      'sdkwork-demo/crates/demo-repository-sqlx/src/store.rs',
+      `
+pub const SQL: &str = "SELECT id FROM demo WHERE tenant_id IN (0, $1) AND organization_id = $2";
+`,
+    );
+
+    const result = runChecker(workspace);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /DB102/u);
+  });
+
+  it('rejects a widening inside a multi-line ordinary Rust string', () => {
+    const workspace = makeWorkspace();
+    write(
+      workspace,
+      'sdkwork-demo/crates/demo-repository-sqlx/src/store.rs',
+      [
+        'pub const SQL: &str = "SELECT id',
+        'FROM demo',
+        'WHERE tenant_id = $1',
+        '  AND (organization_id = \'0\' OR organization_id = $2)";',
+        '',
+      ].join('\n'),
+    );
+
+    const result = runChecker(workspace);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /DB102/u);
+  });
+
+  it('rejects a TENANT sentinel branch that reads every organization', () => {
+    const workspace = makeWorkspace();
+    write(
+      workspace,
+      'sdkwork-demo/crates/demo-repository-sqlx/src/store.rs',
+      `
+pub const SQL: &str = "SELECT id FROM demo WHERE tenant_id = $1 AND (organization_id = $2 OR $2 = '0')";
+`,
+    );
+
+    const result = runChecker(workspace);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /every organization/u);
+  });
+
+  it('accepts a widening covered by an allowlisted read-only declaration', () => {
+    const workspace = makeWorkspace();
+    write(
+      workspace,
+      'sdkwork-demo/crates/demo-repository-sqlx/src/store.rs',
+      `
+pub const SQL: &str = "SELECT id FROM demo WHERE tenant_id = $1 AND (organization_id = $2 OR organization_id = '0')";
+`,
+    );
+    write(
+      workspace,
+      'sdkwork-demo/crates/demo-repository-sqlx/specs/organization-global-fallback.json',
+      JSON.stringify({
+        schemaVersion: 1,
+        kind: 'sdkwork.organization-global-fallback',
+        declarations: [
+          {
+            domain: 'base-data',
+            readOnly: true,
+            operations: ['demo.list'],
+            resources: ['demo_catalog'],
+            sources: ['src/store.rs'],
+            fallbackRule:
+              'Read the organization row first and the tenant-global catalog row only when the organization row is absent.',
+          },
+        ],
+      }),
+    );
+
+    const result = runChecker(workspace);
+    assert.equal(result.status, 0, result.stderr);
+  });
+
+  it('rejects a fallback declared in a domain outside the closed allowlist', () => {
+    const workspace = makeWorkspace();
+    write(
+      workspace,
+      'sdkwork-demo/crates/demo-repository-sqlx/src/store.rs',
+      `
+pub const SQL: &str = "SELECT id FROM demo WHERE tenant_id = $1 AND (organization_id = $2 OR organization_id = '0')";
+`,
+    );
+    write(
+      workspace,
+      'sdkwork-demo/specs/organization-global-fallback.json',
+      JSON.stringify({
+        schemaVersion: 1,
+        kind: 'sdkwork.organization-global-fallback',
+        declarations: [
+          {
+            domain: 'permissions',
+            readOnly: true,
+            operations: ['demo.list'],
+            resources: ['demo_permission'],
+            sources: ['crates/demo-repository-sqlx/src/store.rs'],
+            fallbackRule: 'Never allowed.',
+          },
+        ],
+      }),
+    );
+
+    const result = runChecker(workspace);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /DB102/u);
+  });
+
+  it('rejects a fallback declaration that is not read-only', () => {
+    const workspace = makeWorkspace();
+    write(
+      workspace,
+      'sdkwork-demo/crates/demo-repository-sqlx/src/store.rs',
+      `
+pub const SQL: &str = "SELECT id FROM demo WHERE tenant_id = $1 AND (organization_id = $2 OR organization_id = '0')";
+`,
+    );
+    write(
+      workspace,
+      'sdkwork-demo/specs/organization-global-fallback.json',
+      JSON.stringify({
+        schemaVersion: 1,
+        kind: 'sdkwork.organization-global-fallback',
+        declarations: [
+          {
+            domain: 'base-data',
+            readOnly: false,
+            operations: ['demo.list'],
+            resources: ['demo_catalog'],
+            sources: ['crates/demo-repository-sqlx/src/store.rs'],
+            fallbackRule: 'Mutating fallback is not allowed.',
+          },
+        ],
+      }),
+    );
+
+    const result = runChecker(workspace);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /DB102/u);
+  });
+
+  it('ignores test sources that assert the legacy widening shape', () => {
+    const workspace = makeWorkspace();
+    write(
+      workspace,
+      'sdkwork-demo/crates/demo-repository-sqlx/tests/sql_contract.rs',
+      `
+#[test]
+fn contract() {
+    assert!("SELECT id FROM demo WHERE organization_id = $2 OR organization_id = 0".contains("organization_id"));
+}
 `,
     );
 

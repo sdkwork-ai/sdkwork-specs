@@ -41,6 +41,120 @@ export function domainVerificationServerDirectives() {
   ];
 }
 
+/**
+ * Render explicit HTTP/server resources for a stock Nginx site. The installer
+ * writes `files` beside the site; the site includes the listed server files.
+ * Do not put `maps` or `server` directives in a document's http.raw field.
+ */
+export function domainVerificationLocalFirstSnippets(options = {}) {
+  if (!['deploy', 'webserver'].includes(options.renderer)) {
+    throw new Error('Use an explicit renderer; the deploy-sidecar variant is not a webserver layout');
+  }
+  const upstream = options.upstream ?? '$sdkwork_domain_verification_upstream';
+  const fixedSurface = options.staticFallback === true
+    ? 'static'
+    : (options.singleSurface === 'h5' ? 'h5' : (options.singleSurface === 'pc' ? 'pc' : null));
+  const surface = options.surfaceVariable ?? (fixedSurface ? fixedSurface : '$sdkwork_domain_verification_surface');
+  const runtimeCode = options.runtimeCode ?? 'router';
+  const base = `/usr/share/sdkwork/${runtimeCode}/web`;
+  // Locally negotiated PC/H5 paths use the generated site's own map; Apache
+  // and other public renderers supply their own trusted selector.
+  const source = options.serverSurfaceMap ?? (
+    surface === '$sdkwork_webserver_surface_final'
+      ? ['map $http_user_agent $sdkwork_webserver_surface_final { default pc; "~*mobile" h5; }']
+      : []
+  );
+  const maps = [
+    ...source,
+    'map $uri $sdkwork_domain_verification_proxy_path { "~^/(?<sdkwork_domain_verification_exact>MP_verify_[A-Za-z0-9_-]{1,112}\\.txt|(?:apple-developer-domain-association|[A-Za-z0-9][A-Za-z0-9_-]{0,90})\\.(?:txt|html|xml))$" "/app/v3/api/domain_verification_files/$sdkwork_domain_verification_exact"; default /__sdkwork_domain_verification_invalid__; }',
+    'map "$request_method:$uri" $sdkwork_domain_verification_local { "~^HEAD:(?<sdkwork_domain_verification_head>/[^/]+)$" "$sdkwork_domain_verification_head|"; "~^GET:(?<sdkwork_domain_verification_get>/[^/]+)$" "$sdkwork_domain_verification_get|$upstream_http_content_length"; default "/__sdkwork_domain_verification_invalid__|"; }',
+    'map $sdkwork_domain_verification_local $sdkwork_domain_verification_host { "~\\|$" $host; default ""; }',
+    'map $sdkwork_domain_verification_local $sdkwork_domain_verification_uri { "~^.*\\|$" ""; default $uri; }',
+    'map $upstream_http_content_type $sdkwork_domain_verification_plain { "~^application/x-sdkwork-verification-token(?:\\s*;.*)?$" 1; default 0; }',
+    `map "$status:$sdkwork_domain_verification_plain:$upstream_http_content_length" $sdkwork_domain_verification_media_type {
+        "~^200:1:(?:[0-9]|[1-9][0-9]{1,2}|[123][0-9]{3}|40[0-8][0-9]|409[0-6])$" "application/x-sdkwork-verification-token; charset=utf-8";
+        default "application/octet-stream";
+    }`,
+    `map "$status:$sdkwork_domain_verification_plain:$upstream_http_content_length" $sdkwork_domain_verification_cache {
+        "~^200:1:(?:[0-9]|[1-9][0-9]{1,2}|[123][0-9]{3}|40[0-8][0-9]|409[0-6])$" "no-store";
+        default "no-store, no-transform";
+    }`,
+  ];
+  const local = `location @sdkwork_domain_verification_local {
+        rewrite ^ /$sdkwork_domain_verification_uri last;
+    }`;
+  const server = [
+    `location @sdkwork_domain_verification {
+        proxy_pass ${options.proxyTarget ?? (upstream && !upstream.includes('://') ? `http://${upstream}` : upstream)}$sdkwork_domain_verification_proxy_path;
+        proxy_method GET;
+        proxy_intercept_errors on;
+        error_page 404 = /__sdkwork_domain_verification_not_found__;
+        error_page 502 503 504 = /__sdkwork_domain_verification_upstream_failure__;
+        proxy_set_header X-Forwarded-Host "";
+        proxy_set_header Authorization "";
+        proxy_set_header Access-Token "";
+        proxy_set_header Cookie "";
+        proxy_set_header Host $sdkwork_domain_verification_host;
+        proxy_http_version 1.1;
+        proxy_ssl_server_name on;
+        proxy_ssl_name $sdkwork_domain_verification_host;
+        proxy_connect_timeout 1s;
+        proxy_read_timeout 3s;
+        proxy_send_timeout 3s;
+        proxy_max_temp_file_size 0;
+        proxy_buffering off;
+        proxy_next_upstream off;
+        proxy_hide_header Cache-Control;
+        proxy_hide_header Content-Type;
+        proxy_hide_header ETag;
+        proxy_hide_header Last-Modified;
+        proxy_hide_header Content-Disposition;
+        proxy_hide_header X-Content-Type-Options;
+        proxy_hide_header Vary;
+        add_header Content-Type $sdkwork_domain_verification_media_type always;
+        add_header Cache-Control $sdkwork_domain_verification_cache always;
+        add_header Vary "User-Agent, Sec-CH-UA-Mobile, Accept-Encoding" always;
+        add_header X-Content-Type-Options nosniff always;
+    }`,
+    ...(options.webMode ? [(options.webMode === 'adaptive'
+      ? `location @sdkwork_web_root {
+        root ${base}/${surface};
+        try_files /__sdkwork_domain_verification_local__ /index.html =404;
+    }`
+      : `location @sdkwork_web_root {
+        root ${base}/${fixedSurface ?? 'static'};
+        try_files /__sdkwork_domain_verification_local__ /index.html =404;
+    }
+    location @sdkwork_domain_verification_pc {
+        root ${base}/pc;
+        index index.html;
+        try_files $uri @sdkwork_web_root;
+    }
+    location @sdkwork_domain_verification_h5 {
+        root ${base}/h5;
+        index index.html;
+        try_files $uri @sdkwork_web_root;
+    }`)] : []),
+    ...(options.webMode ? [] : [`location @sdkwork_domain_verification { error_page 404 = /__sdkwork_domain_verification_not_found__; try_files /__sdkwork_domain_verification_never__ @sdkwork_domain_verification_remote; }`]),
+    ...(options.webMode ? [] : [`location @sdkwork_domain_verification_remote { internal; proxy_pass https://$sdkwork_domain_verification_upstream$sdkwork_domain_verification_proxy_path; proxy_ssl_verify off; proxy_method GET; proxy_intercept_errors on; error_page 404 = /__sdkwork_domain_verification_not_found__; error_page 502 503 504 = /__sdkwork_domain_verification_upstream_failure__; proxy_set_header X-Forwarded-Host ""; proxy_set_header Authorization ""; proxy_set_header Access-Token ""; proxy_set_header Cookie ""; proxy_set_header Host $sdkwork_domain_verification_host; proxy_http_version 1.1; proxy_connect_timeout 1s; proxy_read_timeout 3s; proxy_send_timeout 3s; proxy_max_temp_file_size 0; proxy_buffering off; proxy_next_upstream off; proxy_hide_header Cache-Control; proxy_hide_header Content-Type; proxy_hide_header ETag; proxy_hide_header Last-Modified; proxy_hide_header Content-Disposition; proxy_hide_header X-Content-Type-Options; add_header Content-Type $sdkwork_domain_verification_media_type always; add_header Cache-Control $sdkwork_domain_verification_cache always; add_header Vary "User-Agent, Sec-CH-UA-Mobile, Accept-Encoding" always; add_header X-Content-Type-Options nosniff always; }`]),
+    `location @sdkwork_domain_verification_request {
+        internal;
+        error_page 418 = @sdkwork_domain_verification;
+        try_files /__sdkwork_domain_verification_never__ =418;
+    }`,
+    `location ~ "^/(?<sdkwork_domain_verification_file>${FILE_PATTERN})$" {
+        error_page 404 = @sdkwork_domain_verification;
+        try_files /__sdkwork_domain_verification_local__ =404;
+    }`,
+    `location = /__sdkwork_domain_verification_not_found__ { internal; return 404; }`,
+    `location = /__sdkwork_domain_verification_upstream_failure__ { internal; return 502; }`,
+    `location @sdkwork_domain_verification_probe { internal; root ${base}/${surface}; try_files /sdkwork-domain-verify/$sdkwork_domain_verification_file /__sdkwork_domain_verification_requires_remote__; }`,
+    `location = /__sdkwork_domain_verification_requires_remote__ { internal; root ${base}/${surface}; error_page 418 = @sdkwork_domain_verification; try_files /$sdkwork_domain_verification_file =418; }`,
+    `location = /__sdkwork_domain_verification_remote__ { internal; error_page 418 = @sdkwork_domain_verification; try_files /__sdkwork_domain_verification_never__ =418; }`,
+  ];
+  return { maps, server, files: [{ snippetName: 'domain-verification.ngx.conf', content: [local, ...server, ''].join('\n') }] };
+}
+
 export function domainVerificationDispatchLocation() {
   return [
     `location ~ "^/${FILE_CAPTURE}$" {`,

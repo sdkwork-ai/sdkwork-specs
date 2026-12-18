@@ -1132,11 +1132,21 @@ Rules:
   `tenant_id` remains the outer boundary. An organization id that is not bound to the
   verified tenant and session membership `MUST` fail with `40304`; a tenant mismatch `MUST`
   fail with `40303`.
+- The tenant-global sentinel `organization_id = 0` is the tenant-wide shared bucket for the
+  verified tenant: its rows are shared by every user of that tenant, including users whose
+  current session is an `ORGANIZATION` login. Sharing defines the bucket, not an implicit
+  grant. An `ORGANIZATION` login reads its own organization's rows by default and `MUST NOT`
+  include `0` rows through `organization_id IN (:organization_id, 0)`,
+  `organization_id = :organization_id OR organization_id = 0`, or any equivalent widening.
+  The only exception is the explicitly declared, allowlisted tenant-global fallback in
+  section 10.4.2.
 - Joins, CTEs, subqueries, batch paths, background workers, and replays `MUST NOT` weaken
   either scope. Ordinary business operations `MUST NOT` return tenant-level (`0`) and
-  organization-level (non-zero) rows in one result set; a contract that intentionally
-  combines them is an explicit typed cross-scope operation and follows `SECURITY_SPEC.md`
-  section 2 and `DATABASE_SPEC.md` section 16.
+  organization-level (non-zero) rows in one result set. The only two exceptions are the
+  declared cross-scope analytics read model for a `TENANT` login in section 10.4.1 and the
+  declared allowlisted tenant-global fallback for an `ORGANIZATION` login in section 10.4.2.
+  Either exception is a typed contract and follows `SECURITY_SPEC.md` section 2 and
+  `DATABASE_SPEC.md` section 16.
 - Database initialization, migration seed, tenant provisioning, and local or development
   database reset `MUST` derive `organization_id` from the resolved scope by the same rule:
   tenant-level initialization writes the sentinel `0`, organization-level initialization
@@ -1239,6 +1249,106 @@ Rules:
   without a registry entry, or a registry entry without a matching operation, is a defect that
   the same change `MUST` repair.
 
+#### 10.4.2 Declared Tenant-Global Fallback For Organization Logins
+
+`organization_id = 0` is the **tenant-global** bucket of the verified tenant. Its rows are
+shared by every user of that tenant, including users currently signed in with an
+`ORGANIZATION` login. Sharing defines the bucket; it is not an implicit grant and it does not
+replace the organization scope. A `TENANT` login reads only the tenant-global bucket; an
+`ORGANIZATION` login reads only its own `organization_id` by default.
+
+An organization-scoped operation `MUST NOT` use
+`organization_id IN (:organization_id, 0)`,
+`organization_id = :organization_id OR organization_id = 0`, or any equivalent union,
+`OR`, or `COALESCE`-driven widening unless all of the following hold:
+
+1. the owning module contract and the API contract explicitly declare the fallback for the
+   named operation(s) and resource(s), including the allowlist domain, the lookup direction,
+   and whether the fallback is read-only;
+2. the data domain is in the closed allowlist below;
+3. `tenant_id` is bound to the verified tenant for tenant-owned rows (a separately declared
+   platform-global catalog tier with `tenant_id = 0, organization_id = 0` is the only
+   exception); and
+4. the fallback is deterministic: the organization row is the primary tier, the tenant-global
+   `0` row is consulted only when the organization tier has no applicable row, a single-row
+   lookup returns one tier (never both), and the fallback never widens into another
+   organization or another tenant.
+
+| Allowlist domain | Tenant-global rows that MAY use declared fallback | Not included |
+| --- | --- | --- |
+| Payment | Tenant-global payment configuration and catalog: provider channels, payment methods, fee and recharge product configuration | Organization/user orders, wallets, balances, ledgers, payment attempts |
+| Storage | Tenant-global storage provider, endpoint, bucket, and base policy configuration | Files, objects, media, uploads, per-organization quotas and usage |
+| SMS | Tenant-global SMS provider, template, signature, and routing configuration | Delivery logs, recipients, verification records |
+| Email | Tenant-global email provider, template, sender-domain, and delivery configuration | Mailbox content, recipients, delivery logs |
+| Model pricing | Tenant-global pricing plans, rules, rate cards, model and procurement prices, and base catalog data required to price a request | Organization account credentials, account groups, routing resources, usage and billing facts |
+| Base data | Tenant-global dictionaries, regions, protocol and endpoint definitions, base catalog and reference data | Organization business records, membership, permissions, quotas, API keys, audit |
+| System role catalog | Tenant-global platform-defined system role definitions and their own permission/menu mappings (`iam_role` at `organization_id = 0` with its `iam_role_permission` and `iam_role_menu_policy` rows), read only while resolving an organization-scoped role binding | Role bindings or grants, custom organization roles, membership assignments, principals, audit, user or organization data |
+
+Rules:
+
+- The allowlist is closed. Any other domain — including account-group and upstream-account
+  selection, credential routing, membership, authorization grants and role bindings, quotas,
+  API keys, audit, and user or organization business data — `MUST NOT` fall back to `0`.
+  Adding a domain `MUST` amend this subsection in the same change.
+- The System role catalog fallback is limited to platform-defined system role definitions
+  and their own permission/menu mapping rows. The role binding that grants them `MUST` still
+  bind the verified tenant and the resolved organization; an organization login `MUST NOT`
+  read another organization's bindings, custom roles, or effective grants. A system role
+  definition read never grants write, ownership, or a role assignment.
+- The verified tenant boundary `MUST` remain bound for every tenant-owned row. A
+  platform-global catalog row (`tenant_id = 0, organization_id = 0`) is a separate final
+  tier that only an allowlisted domain's explicit declaration may consult; it never replaces
+  or widens the verified tenant for tenant-owned data.
+- The owning module `MUST` record each fallback in a machine-readable declaration file
+  `organization-global-fallback.json` inside a `specs/` directory of the package that owns the
+  SQL (for example `<package>/specs/organization-global-fallback.json`). The file carries
+  `schemaVersion: 1`, `kind: "sdkwork.organization-global-fallback"`, and a `declarations`
+  array. Each declaration names a closed-allowlist `domain` (`payment`, `storage`, `sms`,
+  `email`, `model-pricing`, or `base-data`), `readOnly: true`, the `operations` and
+  `resources` it covers, the `sources` files (paths relative to that package directory) that
+  contain the fallback SQL, and a `fallbackRule` describing the lookup direction. The public
+  operation's API description `MUST` state it as well. An SQL comment, a bare helper, an
+  existing `OR organization_id = 0`, or a table name is not a fallback declaration. The file
+  is the only machine declaration `tools/check-tenant-isolation-sql.mjs` accepts; a fallback
+  without it is an undeclared widening.
+- `tools/check-tenant-isolation-sql.mjs` `MUST` fail with DB102 when a non-test Rust/SQL
+  fragment widens an organization or tenant predicate to the sentinel `0`
+  (`organization_id IN (:organization_id, 0)`, `organization_id = :organization_id OR
+  organization_id = 0`, the reversed order, or the same shape for
+  `tenant_id IN (0, :tenant_id)` / `tenant_id = 0 OR tenant_id = :tenant_id`) unless the
+  source file is listed in a valid declaration under this section. A declaration that names
+  an unknown domain, sets `readOnly: false`, or omits a required field also fails the gate.
+  A parameter branch such as `organization_id = $n OR $n = '0'` (or the reversed order) that
+  turns a TENANT login's sentinel scope into every organization is also DB102; it is never
+  admitted by a section 10.4.2 declaration. An operation registered under section 10.4.1
+  implements its TENANT-wide aggregation as a separate TENANT-only statement (tenant bound,
+  no sentinel-or-every-organization parameter branch) and binds the organization statement
+  exactly for an `ORGANIZATION` login. Test sources are outside the widening gate.
+- Fallback applies to reads of the declared tenant-global row only. Default writes `MUST`
+  target the organization's own row; an organization login `MUST NOT` update or delete a
+  tenant-global row unless a separately declared tenant-global administration operation
+  grants that permission. A read fallback never grants write, ownership, or authorization.
+- A single-row lookup selects the organization tier first and falls back only when that tier
+  has no applicable row. List and aggregate reads `MUST` default to the organization tier
+  alone. A list that intentionally combines both tiers `MUST` be an explicitly declared typed
+  tenant-global catalog read in an allowlisted domain, `MUST` keep the tiers distinguishable,
+  and `MUST NOT` become a generic repository default.
+- Routing resources — account groups, upstream accounts, credentials, model-route
+  authorization, membership, and quotas — are never allowlisted. An organization login's route
+  `MUST` select only that organization's groups and accounts; missing organization data fails
+  closed with the operation's explicit error instead of borrowing tenant-global `0` resources.
+  Model-pricing and base-catalog reads may fall back only under the model-pricing and base-data
+  declarations above.
+- Absence of an explicit declaration means no fallback. Existing statements that use
+  `organization_id IN (:organization_id, 0)` or `OR organization_id = 0` outside a declared
+  allowlisted fallback `MUST` bind the resolved scope exactly or move behind a declared
+  fallback.
+- Verification `MUST` cover both login scopes and prove: an organization login sees only its
+  own row when present; it sees a tenant-global row only for a declared allowlisted fallback
+  and only when the organization tier has no applicable row; it never sees another
+  organization's or tenant's rows; default reads never use `IN (:organization_id, 0)`; and a
+  fallback read never mutates a `0` row.
+
 ### 10.5 Open-api Tenant Context From Credential Records
 
 Open-api has no mandatory user session. Its tenant and organization scope are therefore
@@ -1262,8 +1372,10 @@ Rules:
   the key or token id.
 - The record's `organization_id` is the resolved organization scope and obeys section 10.4
   unchanged: `0` is tenant-level and binds every organization-scoped operation to the
-  sentinel; a non-zero value is organization-level and binds that organization. An
-  organization that is not bound to the record's tenant `MUST` fail with `40304`.
+  sentinel; a non-zero value is organization-level and binds that organization. The sentinel
+  is the tenant-global bucket shared by every user of the tenant; an organization-level record
+  `MUST NOT` include `0` rows except through a declared, allowlisted fallback in section
+  10.4.2. An organization that is not bound to the record's tenant `MUST` fail with `40304`.
 - An API key or OAuth record carries no `login_scope` claim. Its scope is classified from
   `organization_id` alone: `0`/absent is tenant-level and a non-zero id is organization-level.
   `login_scope` remains an access-token claim and `MUST NOT` be required on a credential
@@ -1329,6 +1441,11 @@ Invariants:
 - `tenant_id` `MUST` be bound on every tenant-scoped operation, table, query, cache key,
   queue partition, object-storage prefix, search index, audit row, and database seed. A
   tenant-level access token means organization scope `0`; it never means "tenant scope none".
+- An organization credential's default repository predicate `MUST` bind its non-zero
+  `organization_id` exactly. It `MUST NOT` include tenant-global `0` rows unless the owning
+  contract explicitly declares an allowlisted fallback under section 10.4.2. The sentinel is
+  the tenant-wide shared bucket, not a private row set for `TENANT` logins and not a default
+  fallback for organization logins.
 - A missing, unresolved, ambiguous, or contradictory tenant authority `MUST` fail closed with
   `40101`, `40103`, or `40303`. The server `MUST NOT` fall back to a default tenant, the first
   tenant, a deployment-wide tenant, a demo tenant, or a client-provided value.
@@ -2698,6 +2815,7 @@ An API is standard only when this checklist passes:
 - [ ] Every non-public app-api/backend-api operation carries `Access-Token`, except `refresh-token` and explicitly governed internal/agent profiles; public operations require and forward neither credential, and no operation is left in an undeclared in-between state.
 - [ ] Access-token scope is classified as tenant-level (`login_scope: TENANT`, `organization_id` `0`/absent) or organization-level (`login_scope: ORGANIZATION`, non-zero organization); contradictory claims fail with `40103`.
 - [ ] Tenant-level requests bind `organization_id = 0` for every query, cache/audit key, and database initialization or seed; organization-level requests bind the extracted organization id and never mix both scopes in one ordinary result set.
+- [ ] An organization-login query binds its non-zero `organization_id` exactly and does not use `IN (:organization_id, 0)` by default; tenant-global `0` rows are read only through an explicitly declared, allowlisted fallback under section 10.4.2 (payment, storage, SMS, email, model pricing, base data, system role catalog).
 - [ ] Protected open-api operations require the exact security vector declared by `auth.mode`: `ApiKey`, `OAuthBearer`, either API-key/OAuth alternative, or either API-key/combined-dual-token alternative.
 - [ ] Every protected open-api profile resolves tenant and organization scope from exactly one validated server-side credential record; no path/query/body/header/SDK option selects or overrides them.
 - [ ] `iam_api_key` or a tenant-local equivalent persists `tenant_id`, `organization_id` (`0` or non-zero), hashed secret, global lookup handle, lifecycle state, and app/environment binding per `IAM_SPEC.md` section 5.3.1.

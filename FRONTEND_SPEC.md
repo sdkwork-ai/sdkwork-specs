@@ -343,6 +343,12 @@ Rules:
   `MUST` show an honest "organization login required" or unavailable state. It `MUST NOT`
   silently fall back to tenant-level data, choose an organization implicitly, or render an
   empty list as success.
+- `organizationId = 0` is the tenant-global bucket shared by every user of the verified
+  tenant, not a private workspace for a personal session. An organization-session UI `MUST
+  NOT` merge tenant-global `0` rows into an organization view or send its own fallback
+  selector; the server may return a tenant-global row to an organization session only for an
+  explicitly declared, allowlisted fallback under `API_SPEC.md` section 10.4.2, and the UI
+  renders the returned scope without widening it.
 - A tenant or organization switch and a `40304` scope response `MUST` clear
   organization-derived query caches and state so no row from the previous scope is shown
   under the new scope.

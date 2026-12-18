@@ -10,7 +10,10 @@ import {
   upstreamForSurface,
 } from './api.mjs';
 import { loadProfileEnv } from './topology-env.mjs';
-import { domainVerificationNamedLocation, domainVerificationRootLocation, renderAdaptiveVerification, renderWebVerification } from '../webserver/domain-verification.mjs';
+import {
+  domainVerificationLocalFirstSnippets,
+  domainVerificationRootLocation,
+} from '../webserver/domain-verification.mjs';
 
 function requireUpstream(upstreams, surfaceId) {
   const upstream = upstreamForSurface(upstreams, surfaceId);
@@ -91,7 +94,10 @@ export function renderNginxSite(plan, domain, options = {}) {
   const mapBase = nginxMapVariable(plan.appId);
   // Snippet paths are dialect references for rendered sidecars / webserver
   // import overlays. Stock /etc/nginx is not the live edge (NGINX_SPEC.md §0).
-  const snippetDir = options.snippetDir ?? 'deployments/webserver/snippets';
+  const configuredSnippetDir = options.snippetDir ?? 'deployments/webserver/snippets';
+  const snippetDir = options.outputRoot
+    ? path.relative(path.resolve(repoRoot, options.outputRoot), path.resolve(repoRoot, configuredSnippetDir)).replaceAll('\\', '/')
+    : `../../${configuredSnippetDir}`;
   const serverNames = [exposeItem.domain, ...(exposeItem.aliases ?? [])].join(' ');
 
   const baseDomainOf = (host) => String(host).split('.').slice(-2).join('.');
@@ -119,6 +125,16 @@ export function renderNginxSite(plan, domain, options = {}) {
   ];
 
   const mapBlocks = [];
+  const snippets = renderWebSnippets(exposeItem);
+  const siblingSnippetPrefix = (() => {
+    const outputDir = options.outputRoot
+      ? path.resolve(plan.repoRoot ?? process.cwd(), options.outputRoot)
+      : path.resolve(plan.repoRoot ?? process.cwd(), path.dirname(nginxStagingFile(domain)));
+    const configuredDir = options.snippetDir
+      ? path.resolve(plan.repoRoot ?? process.cwd(), options.snippetDir)
+      : path.join(outputDir, 'snippets', 'sdkwork');
+    return path.relative(outputDir, configuredDir).replaceAll('\\', '/');
+  })();
   const webMode = exposeItem.web?.mode;
   const useAdaptive =
     (exposeItem.mode === 'web' || exposeItem.mode === 'web+api') &&
@@ -131,7 +147,25 @@ export function renderNginxSite(plan, domain, options = {}) {
 
   const serverLocations = [];
   const isWeb = (exposeItem.mode === 'web' || exposeItem.mode === 'web+api') && Boolean(webMode);
-  if (isWeb) serverLocations.push(`    include snippets/domain-verification.conf;`);
+  if (isWeb) {
+    const gateway = new URL(domainUpstream);
+    mapBlocks.push(`map "decided-by-upstream-selector" $sdkwork_domain_verification_upstream { default ${gateway.host}; }`);
+  }
+  if (isWeb) {
+    const verification = domainVerificationLocalFirstSnippets({
+      runtimeCode: plan.runtimeCode,
+      surfaceVariable: useAdaptive ? `$${mapBase}_surface_final` : null,
+      singleSurface: exposeItem.webRoots?.[0]?.surface,
+      staticFallback: webMode === 'static-fallback',
+      renderer: options.verificationRenderer,
+      webMode,
+    });
+    serverLocations.push(`    include ${siblingSnippetPrefix}/${verification.files[0].snippetName};`);
+    snippets.push(...verification.files);
+    // Runtime files are delivered alongside this generated site. Deploy's
+    // snippet installer strips prefixes; references here remain sibling files.
+    mapBlocks.push(...verification.maps);
+  }
 
   if (exposeItem.mode === 'api' || exposeItem.mode === 'web+api') {
     const apiPathStyle = exposeItem.apiPathStyle ?? 'full-prefix';
@@ -178,12 +212,24 @@ export function renderNginxSite(plan, domain, options = {}) {
         try_files $uri @sdkwork_web_root;
     }`);
     } else {
-      const root = exposeItem.webRoots?.[0]?.path ?? '/var/www/html';
+      const root = webMode === 'static-fallback'
+        ? (exposeItem.web?.staticRoot ?? '/var/www/html')
+        : (exposeItem.webRoots?.[0]?.path ?? '/var/www/html');
+      const rootName = exposeItem.webRoots?.[0]?.surface ?? 'static';
       serverLocations.push(`    location / {
         root ${root};
-        try_files $uri @sdkwork_web_root;
+        try_files $uri @sdkwork_verification_${rootName};
     }`);
-    if (!useAdaptive) serverLocations.push(domainVerificationRootLocation());
+      // The selected single surface owns every path, not just its rendered
+      // index. Reuse its own fallback for ordinary assets and attempts to
+      // read a root proof before falling back to the anonymous API.
+      serverLocations.push(`    location @sdkwork_verification_${rootName} {
+        root ${root};
+        index index.html;
+        try_files /__sdkwork_domain_verification_local__ @sdkwork_web_root;
+    }`);
+    }
+    if (!useAdaptive) serverLocations.push(domainVerificationRootLocation().replaceAll('@sdkwork_web_root', '@sdkwork_domain_verification_web_root'));
   }
 
   for (const snippet of plan.overrides?.nginx?.snippets ?? []) {
@@ -191,12 +237,6 @@ export function renderNginxSite(plan, domain, options = {}) {
   }
 
   const locationBlock = serverLocations.join('\n\n');
-  if (isWeb) {
-    const doc = { http: { include: [], raw: [], server: [{ location: serverLocations.map(match => ({ match })), root: exposeItem.web?.staticRoot }] } };
-    renderWebVerification(doc, exposeItem.web?.staticRoot ?? exposeItem.webRoots?.[0]?.path ?? '/var/www/html');
-    renderAdaptiveVerification(doc, exposeItem.web?.surfaceRoot);
-    mapBlocks.push(...doc.http.raw);
-  }
   const clientMaxBodySize =
     plan.overrides?.nginx?.clientMaxBodySize ?? NGINX_DEFAULTS.clientMaxBodySize;
 
@@ -233,9 +273,7 @@ ${locationBlock}
   }
 
   const mainConfig = [...header, ...mapBlocks, servers].filter(Boolean).join('\n\n') + '\n';
-  const snippets = renderWebSnippets(exposeItem);
-
-  return { mainConfig, snippets, stagingFile: nginxStagingFile(domain), snippetDir };
+  return { mainConfig, snippets: snippets.filter(snippet => !snippet.disabled), stagingFile: nginxStagingFile(domain), snippetDir };
 }
 
 export function writeNginxRender(repoRoot, plan, domain, options = {}) {
@@ -252,14 +290,27 @@ export function writeNginxRender(repoRoot, plan, domain, options = {}) {
   fs.mkdirSync(path.dirname(mainPath), { recursive: true });
   fs.writeFileSync(mainPath, mainConfig, 'utf8');
 
-  const snippetDir = options.snippetDir
+  const configuredSnippetDir = options.snippetDir
     ? path.resolve(repoRoot, options.snippetDir)
     : path.join(path.dirname(mainPath), 'snippets', 'sdkwork');
-  fs.mkdirSync(snippetDir, { recursive: true });
+  const relativeSnippetDir = path.relative(path.dirname(mainPath), configuredSnippetDir).replaceAll('\\', '/');
+  if (path.isAbsolute(relativeSnippetDir)) {
+    throw new Error('Nginx include path must be relative to the generated site');
+  }
+  const snippetDir = relativeSnippetDir && !relativeSnippetDir.startsWith('..') ? relativeSnippetDir : configuredSnippetDir;
+  const sample = /^(.*?)\n\n    location \//s.exec(mainConfig);
+  const includeValue = `    include ${snippetDir}/${snippets.find(snippet => snippet.snippetName === 'domain-verification.ngx.conf')?.snippetName ?? ''};`;
+  const finalConfig = mainConfig.includes('include ') ? mainConfig : mainConfig.replace(sample?.[0] ?? '', text => text.replace(/^(.*?)\n\n    location \//s, `$1\n\n${includeValue}\n\n    location /`));
+  fs.mkdirSync(path.dirname(mainPath), { recursive: true });
+  fs.writeFileSync(mainPath, finalConfig, 'utf8');
+  fs.mkdirSync(configuredSnippetDir, { recursive: true });
 
   const snippetOutputs = [];
   for (const snippet of snippets) {
-    const snippetPath = path.join(snippetDir, snippet.snippetName);
+    if (typeof snippet.snippetName !== 'string' || path.basename(snippet.snippetName) !== snippet.snippetName) {
+      throw new Error('generated Nginx snippet must use a local filename');
+    }
+    const snippetPath = path.join(configuredSnippetDir, snippet.snippetName);
     fs.writeFileSync(snippetPath, snippet.content, 'utf8');
     snippetOutputs.push(snippetPath);
   }

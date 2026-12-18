@@ -295,7 +295,14 @@ Rules:
 - Organization-scoped tables `MUST` include both `tenant_id` and `organization_id`; organization isolation must never depend on an optional payload field, inferred join, process-global state, or post-query filtering.
 - `organization_id` `MUST` be declared `NOT NULL` with the platform sentinel default (`BIGINT ... DEFAULT 0`; `TEXT`/`VARCHAR`/`UUID` columns use the sentinel `'0'` / zero-UUID default). Nullable `organization_id` columns are a contract violation.
 - The platform sentinel `organization_id = '0'` (zero) is the single representation of platform-wide or "no organization" rows. `NULL` must never be used for that meaning.
-- Runtime SQL that reads organization-scoped data `MUST` resolve a missing IAM organization context (`organization_id = None`) to the sentinel (`organization_id = '0'`) or match it explicitly (`organization_id = $n OR organization_id = '0'`); a predicate that only matches `organization_id IS NULL` is a contract violation.
+- Runtime SQL that reads organization-scoped data `MUST` bind the resolved credential scope:
+  `organization_id = '0'` for a `TENANT` login and the verified organization id for an
+  `ORGANIZATION` login. An `organization_id = $n OR organization_id = '0'` or
+  `organization_id IN ($n, 0)` predicate is permitted only for an explicitly declared,
+  allowlisted tenant-global fallback under `API_SPEC.md` section 10.4.2. Otherwise the
+  organization scope is exact; a predicate that only matches `organization_id IS NULL` is a
+  contract violation, and a missing IAM organization context is never a reason to widen to
+  tenant-global rows.
 - Migration of a legacy nullable `organization_id` column `MUST` backfill the sentinel (`UPDATE ... SET organization_id = '0' WHERE organization_id IS NULL`) before `SET NOT NULL`, and `MUST` be idempotent.
 - Unique indexes and constraints on `organization_id` `MUST` reference the column directly; `COALESCE(organization_id, '0')` expressions are only tolerated as legacy migration facts, never in new DDL.
 - User-owned tables `SHOULD` include `user_id` when user ownership affects authorization, listing, or audit.
@@ -462,7 +469,15 @@ Rules:
 
 - Access-control predicates `MUST` be derived from trusted request context, not client-writable table fields or request bodies.
 - Ordinary runtime SQL that reads or mutates an organization-scoped table `MUST` bind both `tenant_id` and `organization_id` from typed trusted context. Inserts `MUST` bind both columns; reads, updates, and deletes `MUST` constrain both predicates in the database operation before rows are returned or changed.
-- The bound `organization_id` is the access-token scope: `0` for a tenant-level access token and the extracted organization id for an organization-level access token (`API_SPEC.md` section 10.4). A tenant-level request `MUST NOT` widen the predicate to match non-zero organization rows, and an organization-level request `MUST NOT` treat the sentinel row as a fallback. A resolved tenant-level scope is not a missing IAM organization context; the tenant-level binding is `organization_id = 0` alone.
+- The bound `organization_id` is the access-token scope: `0` for a tenant-level access token and the extracted organization id for an organization-level access token (`API_SPEC.md` section 10.4). `organization_id = 0` is the tenant-global bucket shared by every user of the verified tenant, not a private scope for `TENANT` logins and not a default fallback for `ORGANIZATION` logins. A tenant-level request `MUST NOT` widen the predicate to match non-zero organization rows. An organization-level request `MUST NOT` treat the sentinel row as a fallback except through an explicitly declared, allowlisted fallback under `API_SPEC.md` section 10.4.2 (payment, storage, SMS, email, model pricing, base data, system role catalog). Routing resources such as account groups, upstream accounts, credentials, membership, quotas, and permission grants or role bindings are never allowlisted; the system role catalog exception covers only platform-defined role definitions and their own permission/menu mapping rows, read through an organization-scoped binding. A resolved tenant-level scope is not a missing IAM organization context; the tenant-level binding is `organization_id = 0` alone.
+- Default SQL for an organization-scoped operation `MUST` use the exact organization scope
+  (`organization_id = $n`) and `MUST NOT` use `organization_id IN ($n, 0)` or
+  `organization_id = $n OR organization_id = 0`. An allowlisted fallback declaration in the
+  owning module contract `MUST` name the operation/resource, the allowlist domain, the lookup
+  direction (organization tier first, tenant-global tier only when no organization row
+  applies), and read-only versus write behavior. A comment, helper name, or table name is not
+  a declaration. Writes to tenant-global rows from an organization login require a separately
+  declared tenant-global administration operation and permission.
 - Open-api credential-record scope follows the same binding: for `api-key` and `oauth` profiles, bind `tenant_id` and `organization_id` from the validated `iam_api_key` or token/session record (`API_SPEC.md` section 10.5, `IAM_SPEC.md` section 5.3.1). A record `organization_id = 0` binds the sentinel; a non-zero record binds that organization; neither may be widened, defaulted, or re-derived from a request field.
 - Credential lookup tables `MUST` support one indexed global lookup before tenant scoping: `iam_api_key` and equivalent tenant-local tables require a unique lookup handle index (`lookup_id`, an embedded key id, or a unique `key_hash`) plus a tenant-leading access index on `(tenant_id, organization_id, status)`. Lookup `MUST NOT` scan all tenants or probe tenant stores until one matches.
 - Database initialization, migration seed, tenant provisioning, and development reset `MUST` write the same resolved scope: the sentinel `0` for tenant-level initialization and the extracted organization id for organization-level initialization (`DATABASE_FRAMEWORK_SPEC.md` section 6.2.1).
@@ -723,7 +738,7 @@ CI, schema linters, migration tools, or repository audits `SHOULD` implement the
 | DB088 | MUST | Cross-organization operations are typed, independently authorized, bounded, audited, machine-inventoried, and rejected when their exact SQL shape is not approved. |
 | DB089 | MUST | `organization_id` columns are `NOT NULL` with the platform sentinel default (`0` / `'0'` / zero-UUID); nullable `organization_id` is a contract violation. |
 | DB090 | MUST | Platform-wide or "no organization" rows use the sentinel `organization_id = '0'`; `NULL` is never a valid organization scope. |
-| DB091 | MUST | Runtime queries resolve a missing IAM organization context to the sentinel or match it explicitly; predicates matching only `organization_id IS NULL` are contract violations. |
+| DB091 | MUST | Runtime queries bind the resolved organization scope; an unbound/missing organization context is never widened to the sentinel, and predicates matching only `organization_id IS NULL` are contract violations. |
 | DB092 | MUST | Legacy nullable `organization_id` migrations backfill the sentinel before `SET NOT NULL` and are idempotent. |
 | DB093 | MUST | New DDL references `organization_id` directly in unique indexes/constraints; `COALESCE(organization_id, '0')` is a legacy migration fact only. |
 | DB094 | MUST | Money columns store the currency's integer minor unit; major units and floating-point amounts are contract violations. |
@@ -734,7 +749,7 @@ CI, schema linters, migration tools, or repository audits `SHOULD` implement the
 | DB099 | MUST | Stored money and unit values are exact; rounding happens only at the display boundary, never on write. |
 | DB100 | MUST | Every table that carries `organization_id` is classified in its module contract as either **organization-scoped** (rows partitioned by organization) or **tenant-global** (rows partitioned by tenant, with `organization_id` as owner or attribution metadata). The presence of the column alone does not make a table organization-scoped. |
 | DB101 | MUST | Every read or mutation of a tenant-global table binds `tenant_id`. When `organization_id` affects visibility or ownership, the same statement MUST also apply the declared owner/visibility gate; it MUST NOT silently widen to the whole tenant. |
-| DB102 | MUST | Every read or mutation of an organization-scoped table binds both `tenant_id` and `organization_id`. The `0` sentinel means tenant-global rows and is admitted only where the module contract explicitly declares that visibility rule (`organization_id = :org OR organization_id = '0'`); otherwise it is excluded. |
+| DB102 | MUST | Every read or mutation of an organization-scoped table binds both `tenant_id` and `organization_id`. The `0` sentinel means tenant-global rows shared by all users of the tenant and is admitted for an organization login only where the owning module explicitly declares an allowlisted fallback under `API_SPEC.md` section 10.4.2 in a `specs/organization-global-fallback.json` (payment, storage, SMS, email, model pricing, base data, system role catalog); otherwise the organization scope is exact and `IN (:org, 0)` / `= :org OR = 0` is excluded. |
 
 ### 26.1 Organization Scope Classification
 
@@ -751,6 +766,16 @@ An **organization-scoped** table partitions rows by organization; IAM directory
 tables, account balances, order and payment attempts, forum moderation, course
 enrollments, CMS entries, and appstore user-store rows are examples. They MUST
 bind both predicates (DB102).
+
+The `organization_id = 0` rows are a tenant-global shared bucket, not a private
+scope for a `TENANT` login and not an implicit fallback for an `ORGANIZATION`
+login. An organization login's default query binds its own organization id
+exactly. Only the closed, declared fallback domains in `API_SPEC.md` section
+10.4.2 (payment, storage, SMS, email, model pricing, base data, system role catalog) may include the
+`0` tier, and only through a module-contract declaration that names the
+operation, the resource, the allowlist domain, and the lookup direction. A
+routing resource (account group, upstream account, credential, membership,
+permission, quota) is never such a fallback domain.
 
 The classification is declared in the module contract, reviewed with the DDL,
 and consumed by the SQL regression scanner. A table whose classification is

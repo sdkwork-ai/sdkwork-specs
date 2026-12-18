@@ -10,7 +10,7 @@ const DANGEROUS_PATTERNS = [
   /\bperl\b/i,
   /\broot\s+[^;]*\|/i,
   /\binclude\s+\/etc\/passwd/i,
-  /\bproxy_pass\s+https?:\/\/(?!127\.0\.0\.1|localhost)/i,
+  /\bproxy_pass\s+https?:\/\/(?!127\.0\.0\.1|localhost|gateway(?:\$|[\s;]))/i,
 ];
 
 export function inspectNginxConfig(content) {

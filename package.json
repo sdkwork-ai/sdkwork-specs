@@ -3,7 +3,7 @@
   "name": "@sdkwork/specs-tools",
   "private": true,
   "type": "module",
-  "packageManager": "pnpm@10.33.0",
+  "packageManager": "pnpm@12.29.0",
   "scripts": {
     "stop": "node ../sdkwork-specs/tools/stop-sdkwork-workspace-processes.mjs --workspace .",
     "check:app-iam-integration": "node tools/audit-app-iam-integration.mjs --workspace .. --strict",

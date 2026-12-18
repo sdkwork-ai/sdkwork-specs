@@ -220,13 +220,30 @@ Login context distinguishes **who the user is** (persistent `iam_user`) from **h
 
 | Login context | `login_scope` | `organization_id` | Data domain |
 | --- | --- | --- | --- |
-| Personal login | `TENANT` | `0` or absent | User-private and tenant-level data for the authenticated user |
-| Organization login | `ORGANIZATION` | non-zero organization id | Organization-scoped business and directory data for the selected organization |
+| Personal login | `TENANT` | `0` or absent | User-private data and tenant-global (`0`) data shared by every user of the verified tenant |
+| Organization login | `ORGANIZATION` | non-zero organization id | Organization-scoped business and directory data for the selected organization; tenant-global (`0`) rows only through a declared, allowlisted fallback |
 
 The chosen login context fixes the session's access-token scope: personal login issues a
 tenant-level access token and organization login issues an organization-level access token.
 Protected app-api/backend-api organization context projection, organization-bound queries,
 cache and audit scope, and database initialization follow `API_SPEC.md` section 10.4.
+
+The sentinel `organization_id = 0` is the **tenant-global** bucket: rows there belong to the
+verified tenant as a whole and are shared by all users of that tenant, including users whose
+current session is an `ORGANIZATION` login. Sharing defines the bucket; it is not a permission
+grant and it does not change the session scope. An `ORGANIZATION` login reads only its own
+organization's rows by default and `MUST NOT` include `0` rows through
+`organization_id IN (:organization_id, 0)`,
+`organization_id = :organization_id OR organization_id = 0`, or any equivalent predicate. A
+tenant-global fallback is permitted only when the owning module/API contract explicitly
+declares it under `API_SPEC.md` section 10.4.2 and the domain is allowlisted there: payment,
+storage, SMS, email, model pricing, base data, and the system role catalog. The system role
+catalog fallback is limited to platform-defined system role definitions and their own
+permission/menu mapping rows, read only through an organization-scoped role binding; role
+bindings, grants, and assignments are never fallback domains. Routing resources such as account
+groups, upstream accounts, credentials, membership, and quotas are never fallback domains; an
+organization login missing its own resource fails closed instead of borrowing tenant-global
+data.
 
 Every deployed application in every tenant operates in exactly one **application login
 mode**, derived from its effective account-scope policy (per-application row, then
