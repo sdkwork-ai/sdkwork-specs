@@ -62,6 +62,7 @@ This standard does not require one ORM, one language, one schema migration tool,
 9. Native capability without accidental coupling: PostgreSQL-native constraints, indexes, locking, JSONB, RLS, and operational features are allowed when they improve correctness or operability and are declared in the contract.
 10. Tool-checkable rules: schema linters, repository tests, OpenAPI generation, SDK generation, CI, and drift checks should validate the standard.
 11. Legacy is migration-only: L0 compatibility is not an alternate standard for new or pre-launch applications.
+12. One workspace, one schema: every deployed SDKWork application has exactly one active authoritative schema, and compatibility is delivered by migrations rather than request-time schema branching.
 
 ### 3.1 Storage Authority And Engine Policy
 
@@ -100,6 +101,42 @@ Rules:
 - Optional SQLite support `MUST NOT` delay, weaken, or remove a PostgreSQL constraint, index, transaction rule, data type, RLS policy, JSONB query, generated column, partitioning decision, or operational control required by the authoritative design.
 - New server SQL `MUST` be authored and reviewed as PostgreSQL SQL. SQLite DDL or migrations `MUST NOT` be produced through regex replacement, type-name substitution, or other blind transliteration of PostgreSQL SQL.
 - Cross-engine repository abstractions `MAY` share logical interfaces, but engine-specific implementations `MUST` remain explicit. An abstraction that hides locking, isolation, constraint, query-plan, or error-code differences is non-compliant.
+
+### 3.3 Single Workspace Schema Invariant
+
+An SDKWork deployment has one authoritative PostgreSQL database for its workspace and exactly one
+active business schema inside that database. For authoritative server modules, the configured
+database name and schema name `MUST` be identical (`SDKWORK_DATABASE_NAME ==
+SDKWORK_DATABASE_SCHEMA`), such as `sdkwork_ai_prod` for production or `sdkwork_ai_test` for test.
+
+Rules:
+
+- All application-owned tables, indexes, views, sequences, functions, procedures, types, and
+  extensions `MUST` belong to that one current schema. A second business schema, legacy schema,
+  mirrored schema, or parallel "schema generation" is forbidden.
+- SQL `MUST` address the current schema through the controlled connection `search_path` or an
+  explicit reference to that same schema. `public` is reserved for framework/database fallback
+  objects and `MUST NOT` become an alternate application schema. Production lifecycle execution
+  keeps `SDKWORK_DATABASE_SCHEMA_FALLBACK_PUBLIC=false`.
+- Cross-application data access `MUST` use the owning application's HTTP, SDK, RPC, or event
+  contract. Joining another application's database or schema directly is forbidden; tables owned
+  by multiple bundled modules in the same workspace still share the single workspace schema.
+- Runtime repositories, services, handlers, and workers `MUST NOT` probe
+  `pg_attribute`, `information_schema`, `to_regclass`, migration-version tables, or equivalent
+  metadata to select between old and new schema shapes. Request-time compatibility branches such
+  as "schema generation pending/enabled/program" are forbidden.
+- Schema compatibility `MUST` be delivered by the ordered forward migration chain. A release that
+  adds SQL referencing a new column, table, constraint, or index `MUST` include the reviewed
+  forward migration in the same change; the baseline `MUST` express the same end state for fresh
+  installs; and the manifest, schema contract, and table registry `MUST` be updated together.
+- A missing or stale current-schema object is a deployment/migration defect. Startup and readiness
+  `MUST` fail closed before serving business traffic. It `MUST NOT` be silently degraded or
+  surfaced as a per-request `500`/`503`.
+- Repository and migration tests `MUST` build their schema from the committed baseline and
+  migrations. Manually adding and dropping columns in tests to emulate another schema generation
+  is forbidden; such a patch hides the missing migration that production needs.
+- Only the lifecycle migrator and explicitly authorized migration tests may perform DDL. Business
+  request paths `MUST NOT` create, alter, adapt, or feature-detect schema objects.
 
 ## 4. Portable Data Contract
 

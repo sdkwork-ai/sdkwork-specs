@@ -102,6 +102,34 @@ New authoritative server database work `MUST` reach L2 on PostgreSQL before prod
 | `observe` | Compare expected vs actual schema | contract + applied migrations + introspection | drift report |
 | `govern` | Gate release and upgrades | drift/migration/seed evidence | pass/fail, audit trail |
 
+### 4.1.1 Single Workspace Schema Invariant
+
+The database framework `MUST` treat one workspace deployment as one PostgreSQL database with one
+active authoritative schema whose name equals the database name. The lifecycle framework is the
+only owner of schema creation and evolution; repositories and request handlers consume that
+current schema directly.
+
+Rules:
+
+- Authoritative server configuration `MUST` reject a database/schema mismatch and `MUST NOT` offer
+  a second-schema compatibility mode. `SDKWORK_DATABASE_SCHEMA_FALLBACK_PUBLIC=false` is the
+  production contract.
+- Baseline and forward migrations `MUST` operate only on that current workspace schema. The
+  framework `MUST NOT` discover a same-named object in another schema and treat it as an
+  application table.
+- The migration lifecycle `MUST` converge an existing database to the exact schema required by
+  the packaged release before readiness succeeds. Application code `MUST NOT` inspect catalog
+  metadata at request time to choose between schema generations or silently skip planned SQL.
+- A packaged module whose repository SQL expects an object absent from its committed baseline and
+  migration chain is a release blocker. Baseline, migrations, formatter/registry contract, and
+  repository code `MUST` land together.
+- Drift observation `MUST` compare the one canonical schema against the current contract. A
+  missing column, table, index, constraint, or migration record is drift/failure, not a request
+  path fallback.
+- Tests `MUST` provision the current schema from the owning baseline and migrations. Tests
+  `MUST NOT` add ad hoc production columns or tables outside those assets to make a repository
+  query pass.
+
 ### 4.2 Lifecycle State Machine
 
 Applications `MUST` treat database state as explicit, not implicit:
@@ -644,6 +672,10 @@ Rules aligned with `MIGRATION_SPEC.md` and `DATABASE_SPEC.md` section 22:
 - PostgreSQL migrations `MUST` be tested on the minimum and maximum supported PostgreSQL major versions when version-specific DDL, planner, extension, or fast-path behavior is used.
 - A release rollback `MUST` prefer compatible application rollback or forward-fix. Automated execution of every available `.down.sql` in reverse order is forbidden.
 - Shared-schema drift or an existing incompatible object `MUST` be repaired with a reviewed forward migration owned by the affected module. Replaying a changed baseline over a non-empty shared schema, deleting lifecycle history, or creating an application-specific database/schema to obtain a clean bootstrap is forbidden.
+- Request-time schema compatibility branches are forbidden by `DATABASE_SPEC.md` section 3.3.
+  Adding or changing repository SQL that references a new schema object `MUST` include its
+  forward migration, baseline end-state update, contract/registry materialization, and focused
+  regression tests in the same change.
 - Migration tests `MUST` include a fallback schema containing a same-named decoy object when a migration uses unqualified object discovery or DDL. The migration must operate only on the first canonical schema and leave the fallback object unchanged. Production lifecycle execution uses `SDKWORK_DATABASE_SCHEMA_FALLBACK_PUBLIC=false`; temporary compatibility requires a dated exception and removal milestone.
 
 ### 7.5 Initialization State And Baseline Consolidation
