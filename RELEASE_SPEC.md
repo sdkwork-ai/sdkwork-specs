@@ -77,6 +77,17 @@ Rules:
 - Version resolution must be consistent across manifest, workflow matrix, lifecycle env, changelog, package names, and published artifacts.
 - Public API, SDK, database, manifest, and package breaking changes must include migration or explicit no-compatibility approval.
 - Version tags should be immutable after publication. If a tag must be replaced, governance approval and release notes must explain the correction.
+- Release publication is convergent, not destructive: repeating a command for
+  the same version, source fingerprint, OEM identity, and artifact digest may
+  reuse the verified image/package or observe an already-healthy deployment as
+  a no-op. Any recorded identity mismatch `MUST` fail and require a new
+  immutable version; it `MUST NOT` overwrite, retag, or select an artifact by
+  newest mtime.
+- OEM-hosting container releases use the one-command
+  `bin/docker-release.sh --environment <env> --oem-domain <domain>` lane
+  (`OEM_DEPLOYMENT_SPEC.md` §8). The operator-specified domain is part of the
+  release identity at every phase; no phase may infer it from a current
+  materialized profile or the catalog default.
 
 ## 4. Release Evidence
 
@@ -195,3 +206,6 @@ Rules:
 - [ ] Signing, SBOM, and provenance are present when required.
 - [ ] Migration, rollout, rollback, and monitoring plans are present when relevant.
 - [ ] Release notes match the version and artifact set.
+- [ ] For OEM releases, one explicit-domain command completes preflight,
+      immutable artifact creation/reuse, readback verification, deployment,
+      and health verification; repeat execution is a verified no-op.

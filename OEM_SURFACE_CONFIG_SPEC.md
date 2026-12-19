@@ -202,6 +202,19 @@ order:
 2. materialize the canonical client-env carriers from those profiles;
 3. materialize the domain-named OEM surface-config set and its manifest.
 
+For a server/container release whose runtime binding is injected from the package rather than a
+compiled client carrier, the release lane `MUST` use the standard release-environment renderer:
+
+```bash
+node <sdkwork-specs>/tools/oem-release-env.mjs --root . --oem-domain acme.com
+```
+
+The renderer uses the same `resolveReleaseOem` and `oemBindingEnvironmentValues` functions, emits
+all canonical profile bindings as JSON, and neither reads nor writes a tracked resolved topology
+profile. This is the standard path when packaging several OEMs from one clean checkout: the
+one-binding-at-a-time developer carriers remain untouched, and only the domain-isolated image
+staging inputs and install bundle carry the selected runtime environment.
+
 `--check` performs the same three byte comparisons without writing:
 
 ```bash
@@ -218,6 +231,11 @@ Build and package rules:
 - A browser build MUST pass the domain through `build-browser-client.mjs --oem-domain` (or
   `SDKWORK_OEM_DOMAIN`). The tool asserts the domain config file, the manifest, and the carrier
   content before Vite runs. `--oem <key>` alone is not a release selection.
+- A server/container packaging lane `MUST` render and verify its OEM runtime env directly from the
+  immutable binding through `oem-release-env.mjs`; it `MUST NOT` require the checked-in canonical
+  topology carrier to be rewritten to that OEM. The domain-named surface-config manifest remains
+  the addressable verification input. `check-oem-binding-standard.mjs --release-context` is the
+  corresponding binding gate and explicitly skips the mutable carrier-to-selection comparison.
 - A build that consumes a surface config MUST resolve the expected file by the computed path; it
   MUST NOT choose the first matching env file, merge sibling OEM files, or rewrite a dist tree
   after the build to change the domain.
@@ -242,6 +260,11 @@ Build and package rules:
   prefix derived from the selected brand) so the files cannot be mistaken for another OEM's.
   Canonical container image references remain canonical per `DOCKER_SPEC.md`; the saved archive
   and release metadata carry the OEM identity.
+- For an OEM container install bundle, isolation `MUST` survive in the filesystem path as well as
+  metadata: `dist/docker-install/<domain>/<app>-<domain>-<version>.bundle`. Deployment resolves
+  that exact path from the requested domain/version and `MUST NOT` scan for the newest bundle.
+  The canonical container image behind the bundle is OEM-neutral so one immutable image tag may
+  back bindings for different domains without cross-brand contamination.
 - Artifact metadata MUST include at least:
 
   ```text
@@ -291,6 +314,7 @@ The standard tool family is:
 | --- | --- |
 | `oem-binding.mjs` | catalog/binding validation, set validation, key/domain resolution, release selection |
 | `oem-build-context.mjs` | one-shot materialize/check of topology + client carriers + domain surface set |
+| `oem-release-env.mjs` | render binding-owned server/container runtime env without touching a tracked topology carrier |
 | `oem-surface-config.mjs` | generate/verify the domain-named surface-config set; assert one build's file matches its carrier |
 | `oem-access-token-refresh.mjs` | regenerate a signed runtime access token by calling the selected OEM domain's `appAccessTokens.create` API with the domain-local operator credential |
 | `materialize-topology-env.mjs` / `materialize-client-env.mjs` | accept `--oem-domain` and refuse a key/domain mismatch |
@@ -326,6 +350,8 @@ error, never a skip.
       remote mutation with that path in the diagnostic.
 - [ ] Release preflight/package/build entrypoints require and forward the domain; missing, wrong, staged, and swapped-domain cases fail.
 - [ ] Packaged artifact metadata records the OEM identity and config hash, and the post-package gate reads it back from the artifact.
+- [ ] Server/container packaging uses `oem-release-env.mjs` and `--release-context`; it never edits a tracked topology carrier merely to switch OEMs.
+- [ ] OEM install bundles live under a domain-isolated path, are selected by exact domain/version, and reuse an OEM-neutral immutable image only after identity verification.
 - [ ] Desktop installed identity and branding agree with the binding through `OEM_BRANDING_SPEC.md`.
 
 ## 9. Related Standards And Amendments

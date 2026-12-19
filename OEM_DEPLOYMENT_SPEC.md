@@ -505,6 +505,10 @@ Rules:
   when neither is supplied; the catalog default and bare `--oem <key>` are not release selections.
   A domain and key supplied together `MUST` resolve to the same binding. The domain must equal the
   binding's normalized `brand.primaryDomain`; see `OEM_SURFACE_CONFIG_SPEC.md` §2.
+- The one-command production release entrypoint `bin/docker-release.sh` `MUST` require the explicit
+  CLI option `--oem-domain <domain>`. It `MUST NOT` infer a mutation target from the catalog
+  default, the active materialized profile, or an ambient `SDKWORK_OEM_DOMAIN`; lower-level build
+  and package lanes may accept the environment form for CI composition.
 - A staged binding (`release.enabled=false`) is resolvable for authoring and validation, but every
   build and release gate `MUST` refuse it with the binding key and the reason. Staging is a
   pre-registration state, not a quieter release.
@@ -746,6 +750,42 @@ table above keep their canonical OEM-free names.
 
 - Exactly one OEM is selected per build. A release build `MUST` fail when `release.enabled` is false
   for the selected binding.
+- The standard OEM release entrypoint is one idempotent command:
+
+  ```bash
+  bin/docker-release.sh --environment production --oem-domain <domain> [--version <version>] \
+    [--build-container <image>] --yes
+  ```
+
+  It `MUST` print the resolved OEM key/domain/digest, version, image, artifact, target, and ordered
+  phases before side effects. The sequence is fixed: explicit resolution → unit/schema/database
+  preflight → immutable image build **or verified reuse** → fresh domain-isolated package →
+  artifact readback → pre-change installer backup → deploy → health/readiness verification.
+  Operators MUST NOT need to edit tracked files or materialize a canonical profile between OEMs.
+- A container release `MUST NOT` use the checked-in resolved topology carrier as its OEM selector.
+  One canonical carrier can only be materialized for one OEM at a time; rewriting it to package
+  another OEM makes the repository dirty and makes concurrent/multi-OEM releases unsafe. The server
+  release lane `MUST` resolve the binding, use the standard release-environment renderer
+  (`tools/oem-release-env.mjs`), validate the domain-named OEM configuration manifest, and write
+  OEM runtime env files only into the isolated image/package staging inputs.
+- The canonical application container image is OEM-neutral. It `MUST NOT` embed an OEM key, public
+  host, token, or brand binding; the domain-isolated install bundle is the OEM-bound release
+  artifact that records and deploys those values. An existing immutable image tag may be reused
+  only after its recorded source fingerprint, OCI image id, and OEM-neutral format are re-verified.
+  A source change under the same version `MUST` fail; it never overwrites the tag.
+- Install bundles `MUST` be isolated by domain (for example
+  `dist/docker-install/<domain>/<app>-<domain>-<version>.bundle`) and selected by exact
+  `(domain, version)` path. "Newest bundle by mtime" is forbidden for an OEM deployment because it
+  can silently select another customer's artifact.
+- Re-running the same release command for the same OEM, version, source identity, and healthy live
+  installation `MUST` converge without rebuilding or restarting the application. Re-running after a
+  local package/deploy failure `MUST` reuse only artifacts whose recorded identity still matches;
+  mismatched identity fails closed and names the new version required.
+- For an OEM container release, the pre-deploy backup profile is installer-package only. It `MUST`
+  exclude database dumps, runtime volumes, and live env files; it captures the installed Docker
+  installer/control files, verifies checksums, and retains the newest five packages. This narrow
+  profile supplements, and does not relax, `OPERATIONS_SPEC.md` §5 for non-OEM or explicitly
+  requested full data backups.
 - Build output still writes the canonical `dist/<deployment-profile>/<env-alias>/` tree
   (`ENVIRONMENT_SPEC.md` §5.1). The release pipeline `MUST` archive or package that tree per OEM
   before materializing the next binding; two OEMs `MUST NOT` be expected to coexist in one output
@@ -792,6 +832,13 @@ table above keep their canonical OEM-free names.
   profile nor a complete domain-named surface-config set, so a release pipeline cannot claim
   completeness while a shippable OEM was never built. Because resolved topology profiles are
   one-binding-at-a-time, the domain-named set is the multi-OEM-ready form of that proof.
+- `--release-context` is the server/container packaging verification mode. It validates the catalog,
+  binding set, brand domains, selected release-enabled binding, and the selected domain-named
+  surface-config set, while intentionally not requiring the tracked resolved profile matrix to
+  belong to that same OEM. `--all --require-materialized --release-context` remains valid across a
+  multi-OEM repository because both bindings' domain-named sets are checked. Normal local
+  application/profile checks without `--release-context` continue to require the selected binding
+  to match the materialized carrier.
 - `tools/check-app-access-token-env.mjs` and `tools/check-release-access-token-env.mjs` accept
   `--oem-domain <domain>` and `--oem <key>` and verify the resolved profile's binding before
   checking tokens. A release gate uses `--oem-domain`; without either option the source-checkout
@@ -958,6 +1005,17 @@ another customer's binding in place:
 - [ ] Registration uses the selected OEM's servers and tenant and writes only that binding.
 - [ ] A release build selects one OEM, archives its artifact with the OEM key/digest, and refuses a
       release-disabled binding.
+- [ ] One `bin/docker-release.sh --environment <env> --oem-domain <domain>` command runs the
+      complete preflight/build/package/verify/deploy/health flow and never asks the operator to edit
+      or materialize a tracked profile between OEMs.
+- [ ] Server/container package generation derives OEM runtime env from the binding, leaves tracked
+      topology carriers untouched, and uses `--release-context` for the selected OEM gate.
+- [ ] Container images are OEM-neutral; install bundles are domain-isolated and selected by exact
+      `(domain, version)` identity, never by newest mtime.
+- [ ] Repeating the same healthy OEM/version release is a verified no-op; same tag with different
+      source or OEM identity fails closed.
+- [ ] The OEM container release backup contains only the Docker installer package, has no database
+      dump or runtime volume archive, passes checksum verification, and retains the newest five.
 - [ ] The OEM gate runs once per release-enabled binding, and `--require-materialized` proves each
       one has a resolved profile.
 - [ ] A repository without `etc/oem/` is unchanged.

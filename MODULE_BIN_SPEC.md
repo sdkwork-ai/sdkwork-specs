@@ -52,6 +52,7 @@ to it. The two scopes are defined once in §7.
   bin/
     docker-image.sh        # image build / push / save / load / update / inspect
     docker-deploy.sh       # image deployment to a target host (install/upgrade/rollback/status/logs/down/start/stop/restart/check-config)
+    docker-release.sh      # OEM/container one-command release (§4.10; REQUIRED for OEM-hosting container modules)
     config.sh              # deployed-configuration inspection and mutation (OPERATIONS_SPEC.md §3)
     doctor.sh              # read-only environment diagnostics (OPERATIONS_SPEC.md §4)
     backup.sh              # backup / list / verify / restore (OPERATIONS_SPEC.md §5)
@@ -302,6 +303,7 @@ sdkwork_package_app()   { … }                     # app-type → repo packagin
 sdkwork_deploy_app()    { … }                     # app-type → repo deployment delegation
 sdkwork_installer_app() { … }                     # app-type + platform → repo native-installer delegation (§4.9)
 sdkwork_image_build()   { … }                     # → repo container image build command
+sdkwork_release_container() { … }                 # OEM-hosting container module: one-command release coordinator (§4.10)
 sdkwork_module_install_bundle_dir() { … }         # OPTIONAL: resolve the newest packaged install bundle (default: newest under dist/docker-install)
 ```
 
@@ -354,7 +356,7 @@ same daemon, never against a missing Windows docker.
 
 
 ```text
-docker-image.sh build  [--image-tag <v>]            # build the canonical image ref (delegates to the repo container build)
+docker-image.sh build  [--image-tag <v>] [--build-container <image>]  # build/reuse the canonical image ref
 docker-image.sh push   [--image-tag <v>]            # push to the registry
 docker-image.sh save   [--image-tag <v>] [-o file]  # docker save → .tar.gz (+ sha256)
 docker-image.sh load   -i file                      # docker load a saved image
@@ -370,6 +372,15 @@ Rules:
 - `build` `MUST` delegate to the repository's canonical container build
   (e.g. `pnpm build:container`, `scripts/webserver-release.mjs`), never to a
   hand-rolled `docker build` with a second Dockerfile path.
+- `--build-container <image>` runs that same build entrypoint inside an
+  explicitly named non-`latest` Linux toolchain image. The shared runner
+  mounts the workspace at its real path, the Docker socket, and the canonical
+  `/home/<oem-domain>/cargo-target` (host bind when reusable, otherwise an
+  OEM-named persistent volume). It is evidence/logged like any local run and
+  never introduces a second build command.
+- An existing immutable tag may be reused only when its recorded source
+  fingerprint, OCI image id, and artifact format match. The build must fail
+  rather than overwrite a tag whose identity differs.
 - `update` refreshes the **local** image reference: it pulls the tag from the
   registry, or loads a saved archive when given `-i <file>`, then prunes
   dangling layers. It is a **local** action — it takes no `--host` and touches
@@ -689,6 +700,48 @@ platform ∈ windows|linux|macos|android|ios
   formatted like `sha256sum`, and run on Windows PowerShell 5.1+ without
   bash in the wrapper. A module that ships the companion `MUST` document
   per-OS command execution in its `docs/guides/operator/pkg-installers.md`.
+
+### 4.10 `bin/docker-release.sh` — OEM/Container One-Command Release (Normative)
+
+Every OEM-hosting container module `MUST` ship this thin entrypoint. It is
+the single operator command for a complete production release; the low-level
+`docker-image.sh`, `docker-*` and `docker-deploy.sh` entries remain available
+for diagnosis and day-2 actions.
+
+```text
+docker-release.sh --environment <env> --oem-domain <domain>
+                  [--version <immutable-version>] [--build-container <image>]
+                  [--replicas N] [--deps external|embedded] [--yes] [--dry-run]
+```
+
+- For an OEM-hosting module, `--oem-domain` `MUST` be an explicit CLI option.
+  The shared entrypoint does not accept ambient `SDKWORK_OEM_DOMAIN`,
+  catalog-default selection, or the currently materialized profile as the
+  mutation target.
+- The command `MUST` run and report these phases in order: fast unit/schema/
+  migration preflight; immutable image build or verified reuse; fresh,
+  domain-isolated install-bundle package; artifact readback/checksum;
+  pre-change backup; deploy through `docker-deploy.sh`; health/readiness
+  verification. A failure before a phase prevents all later mutations.
+- The module hook delegates repository-specific orchestration; it `MUST NOT`
+  reimplement image build, packager, SSH, deploy, or health primitives. Every
+  delegated side effect continues through the canonical `bin/` entrypoints.
+- Repeating a successful release for the same `(domain, version, source
+  fingerprint, bundle digest)` `MUST` converge as a verified no-op. An
+  immutable image/bundle mismatch `MUST` fail and require a new version; it
+  `MUST NOT` overwrite or select by newest mtime.
+- `--build-container <image>` delegates execution of the same build
+  entrypoint inside an explicitly selected Linux toolchain image. The shared
+  primitive mounts the workspace read/write, preserves the canonical
+  `/home/<oem-domain>/cargo-target` path (host bind when present, otherwise a
+  domain-named persistent Docker volume), and strips the outer selection flag
+  so recursion cannot occur.
+- OEM container release backups are installer-package only: no database dump
+  and no runtime volume archive, with the newest five verified packages
+  retained (`OPERATIONS_SPEC.md` §5).
+- `--dry-run` prints the resolved plan and all phases without image, package,
+  backup, transfer, or remote mutation. Production mutations still require
+  `--yes`.
 
 ## 5. Rust Module Requirements (Normative)
 

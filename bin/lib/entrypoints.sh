@@ -11,7 +11,9 @@ sdkwork_entry_usage() {
   cat <<EOF
 [sdkwork-bin] ${SDKWORK_MODULE_ID:-module} — MODULE_BIN_SPEC.md entrypoints
 
-  docker-image.sh  <build|push|save|load|update|inspect|doctor> [--image-tag <v>] [-o <file>] [-i <file>]
+  docker-image.sh  <build|push|save|load|update|inspect|doctor> [--image-tag <v>] [--oem-domain <domain>] [--build-container <image>] [-o <file>] [-i <file>]
+  docker-release.sh --environment <env> --oem-domain <domain> [--version <v>] [--build-container <image>]
+                    [--replicas N] [--deps external|embedded] [--yes] [--dry-run]
   docker-deploy.sh <install|upgrade|rollback|status|logs|down|start|stop|restart|check-config|doctor> --environment <env>
                    [--replicas N] [--host wsl|ssh://[user@]host[:port]]
                    [--oem-domain <domain>]
@@ -122,6 +124,7 @@ sdkwork_entry_docker_image() {
     case "$1" in
       --image-tag) tag="$(sdkwork_need_value --image-tag "${2-}")"; shift 2 ;;
       --oem-domain) SDKWORK_BIN_OEM_DOMAIN="$(sdkwork_need_value --oem-domain "${2-}")"; shift 2 ;;
+      --build-container) SDKWORK_IMAGE_BUILD_CONTAINER="$(sdkwork_need_value --build-container "${2-}")"; shift 2 ;;
       -o|--out)    out_file="$(sdkwork_anchor_invocation_path "$(sdkwork_need_value --out "${2-}")")"; shift 2 ;;
       -i|--in)     file="$(sdkwork_anchor_invocation_path "$(sdkwork_need_value --in "${2-}")")"; shift 2 ;;
       --dry-run)   SDKWORK_BIN_DRY_RUN=1; shift ;;
@@ -143,7 +146,12 @@ sdkwork_entry_docker_image() {
     build)
       sdkwork_validate_image_tag "${tag}"
       sdkwork_evidence "docker-image build ${ref}"
-      sdkwork_image_build "${ref}" "${tag}"
+      if [[ -n "${SDKWORK_IMAGE_BUILD_CONTAINER}" ]]; then
+        SDKWORK_IMAGE_BUILD_CONTAINER="${SDKWORK_IMAGE_BUILD_CONTAINER}" \
+          sdkwork_image_build "${ref}" "${tag}"
+      else
+        sdkwork_image_build "${ref}" "${tag}"
+      fi
       sdkwork_assert_image_present "${ref}" ;;
     push)
       sdkwork_evidence "docker-image push ${ref}"
@@ -255,13 +263,73 @@ sdkwork_entry_require_oem_release_selection() {
 }
 
 # ----------------------------------------------------------------------------
+# bin/docker-release.sh — one-command OEM/container release
+# ----------------------------------------------------------------------------
+# This is the release orchestration entrypoint. The module hook owns the
+# concrete preflight/build/package/deploy commands; the shared layer owns the
+# explicit-selection rule, production confirmation, evidence, and forwarding.
+#
+# OEM-hosting modules REQUIRE the explicit CLI option `--oem-domain`; the
+# process environment is intentionally not accepted as an implicit substitute
+# for a release mutation.
+sdkwork_entry_docker_release() {
+  sdkwork_entry_wants_help "$@" && { sdkwork_entry_usage; return 0; }
+  local version="" build_container="" replicas="${SDKWORK_REPLICAS_DEFAULT:-1}" deps=""
+  local oem_explicit=0
+  SDKWORK_BIN_ENVIRONMENT=""
+  while (($#)); do
+    case "$1" in
+      --environment) SDKWORK_BIN_ENVIRONMENT="$(sdkwork_need_value --environment "${2-}")"; shift 2 ;;
+      --oem-domain) SDKWORK_BIN_OEM_DOMAIN="$(sdkwork_need_value --oem-domain "${2-}")"; oem_explicit=1; shift 2 ;;
+      --version|--image-tag) version="$(sdkwork_need_value "$1" "${2-}")"; shift 2 ;;
+      --build-container) build_container="$(sdkwork_need_value --build-container "${2-}")"; shift 2 ;;
+      --replicas) replicas="$(sdkwork_need_value --replicas "${2-}")"; shift 2 ;;
+      --deps) deps="$(sdkwork_need_value --deps "${2-}")"; shift 2 ;;
+      --yes) SDKWORK_BIN_YES=1; shift ;;
+      --dry-run) SDKWORK_BIN_DRY_RUN=1; shift ;;
+      -h|--help) sdkwork_entry_usage; return 0 ;;
+      *) sdkwork_die "${SDKWORK_BIN_E_USAGE}" "unknown option '$1' for docker-release.sh" ;;
+    esac
+  done
+  [[ -n "${SDKWORK_BIN_ENVIRONMENT}" ]] || sdkwork_die "${SDKWORK_BIN_E_USAGE}" \
+    "docker-release.sh requires --environment <environment>"
+  sdkwork_validate_environment "${SDKWORK_BIN_ENVIRONMENT}" >/dev/null
+  [[ "${replicas}" =~ ^[1-9][0-9]*$ ]] || sdkwork_die "${SDKWORK_BIN_E_USAGE}" \
+    "--replicas must be a positive integer"
+  case "${deps}" in ""|external|embedded) ;; *) sdkwork_die "${SDKWORK_BIN_E_ENV}" \
+    "--deps must be external or embedded" ;; esac
+  if [[ -f "${SDKWORK_MODULE_ROOT}/etc/oem/oem.catalog.json" && "${oem_explicit}" != "1" ]]; then
+    sdkwork_die "${SDKWORK_BIN_E_ENV}" \
+      "OEM release requires an explicit --oem-domain <domain>; SDKWORK_OEM_DOMAIN is not accepted for a release mutation"
+  fi
+  if [[ -n "${version}" ]]; then sdkwork_validate_image_tag "${version}"; fi
+  if [[ -n "${SDKWORK_BIN_OEM_DOMAIN:-}" ]]; then
+    SDKWORK_BIN_HOST="$(sdkwork_oem_deploy_host "${SDKWORK_BIN_OEM_DOMAIN}" "${SDKWORK_BIN_ENVIRONMENT}")"
+  fi
+  sdkwork_entry_export_oem_domain
+  if [[ "${SDKWORK_BIN_DRY_RUN}" != "1" ]]; then
+    sdkwork_confirm_production
+  fi
+  declare -F sdkwork_release_container >/dev/null 2>&1 || sdkwork_die "${SDKWORK_BIN_E_STATE}" \
+    "this module has not implemented the docker-release module hook (sdkwork_release_container)"
+  sdkwork_evidence "docker-release env=${SDKWORK_BIN_ENVIRONMENT} oem=${SDKWORK_BIN_OEM_DOMAIN:-<none>} version=${version:-<default>}"
+  sdkwork_release_container \
+    "${SDKWORK_BIN_ENVIRONMENT}" \
+    "${SDKWORK_BIN_OEM_DOMAIN:-}" \
+    "${version}" \
+    "${build_container}" \
+    "${replicas}" \
+    "${deps}"
+}
+
+# ----------------------------------------------------------------------------
 # bin/docker-deploy.sh — image deployment (§4.2)
 # ----------------------------------------------------------------------------
 sdkwork_entry_docker_deploy() {
   sdkwork_entry_wants_help "$@" && { sdkwork_entry_usage; return 0; }
   [[ $# -ge 1 ]] || { sdkwork_entry_usage; return "${SDKWORK_BIN_E_USAGE}"; }
   local action="$1"; shift
-  local replicas="${SDKWORK_REPLICAS_DEFAULT:-1}" purge=0 deps="" to_version="" skip_backup=0
+  local replicas="${SDKWORK_REPLICAS_DEFAULT:-1}" purge=0 deps="" to_version="" skip_backup=0 skip_if_current=0
   # Runtime port/domain overrides (MODULE_BIN_SPEC §4.2): forwarded verbatim to
   # the bundle deploy.sh, which applies them above the env-file defaults. Empty
   # when not requested, so the bundle keeps its env-file fallbacks unchanged.
@@ -289,6 +357,7 @@ sdkwork_entry_docker_deploy() {
       --export)      log_export="$(sdkwork_anchor_invocation_path "$(sdkwork_need_value --export "${2-}")")"; shift 2 ;;
       --purge)       purge=1; shift ;;
       --skip-backup) skip_backup=1; shift ;;
+      --skip-if-current) skip_if_current=1; shift ;;
       --yes)         SDKWORK_BIN_YES=1; shift ;;
       --dry-run)     SDKWORK_BIN_DRY_RUN=1; shift ;;
       -h|--help)     sdkwork_entry_usage; return 0 ;;
@@ -366,6 +435,31 @@ sdkwork_entry_docker_deploy() {
       sdkwork_confirm_production
       if declare -F sdkwork_module_verify_oem_bundle >/dev/null 2>&1; then
         sdkwork_module_verify_oem_bundle "${bundle}" "${SDKWORK_BIN_ENVIRONMENT}" "${SDKWORK_BIN_OEM_DOMAIN:-}"
+      fi
+      # One-command release retries use this internal guard to avoid a fresh
+      # backup and bundle sync when the exact same installer controls are
+      # already recorded as current and the live fleet passes its health gate.
+      if [[ "${skip_if_current}" == "1" && "${SDKWORK_BIN_DRY_RUN}" != "1" && -d "${bundle}" ]]; then
+        local local_bundle_digest current_record skip_current_tag
+        local -a current_verify_args=(bash release.sh verify --environment "${SDKWORK_BIN_ENVIRONMENT}")
+        if [[ -n "${SDKWORK_BIN_OEM_DOMAIN:-}" ]]; then
+          current_verify_args+=(--oem-domain "${SDKWORK_BIN_OEM_DOMAIN}")
+        fi
+        local_bundle_digest="$(sdkwork_bundle_control_digest "${bundle}")"
+        current_record="$(sdkwork_remote_read_file "${SDKWORK_BIN_HOST}" \
+          "${remote_dir}/release-state/${SDKWORK_BIN_ENVIRONMENT}/current.json" 2>/dev/null || true)"
+        skip_current_tag="${SDKWORK_BIN_IMAGE_TAG:-${SDKWORK_IMAGE_TAG_DEFAULT}}"
+        if [[ -n "${local_bundle_digest}" && -n "${current_record}" ]] \
+           && printf '%s' "${current_record}" | grep -Fq "\"version\":\"${skip_current_tag}\"" \
+           && printf '%s' "${current_record}" | grep -Fq "\"bundleDigest\":\"${local_bundle_digest}\"" \
+           && printf '%s' "${current_record}" | grep -Fq "\"oemDomain\":\"${SDKWORK_BIN_OEM_DOMAIN:-}\"" \
+           && sdkwork_remote_in_dir "${SDKWORK_BIN_HOST}" "${remote_dir}" \
+                "${current_verify_args[@]}"; then
+          sdkwork_log \
+            "release already current and healthy: ${skip_current_tag} oem=${SDKWORK_BIN_OEM_DOMAIN:-<none>} bundle=${local_bundle_digest:0:12}; skipping backup, push, and apply"
+          sdkwork_evidence "docker-deploy ${action} verified-current-noop env=${SDKWORK_BIN_ENVIRONMENT} host=${SDKWORK_BIN_HOST} tag=${skip_current_tag}"
+          return 0
+        fi
       fi
       # Pre-change backup gate (OPERATIONS_SPEC.md §5.2): upgrade and first
       # install on staging/demo/production capture a backup set first. A

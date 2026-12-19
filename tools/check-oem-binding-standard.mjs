@@ -10,6 +10,8 @@
  *   node <sdkwork-specs>/tools/check-oem-binding-standard.mjs --root <repository>
  *   node <sdkwork-specs>/tools/check-oem-binding-standard.mjs --root <repository> --oem <key>
  *   node <sdkwork-specs>/tools/check-oem-binding-standard.mjs --root <repository> --json
+ *   node <sdkwork-specs>/tools/check-oem-binding-standard.mjs --root <repository> \
+ *     --oem <key> --release-context
  */
 
 import { existsSync, readFileSync } from 'node:fs';
@@ -38,7 +40,14 @@ import { verifyOemSurfaceConfigSetIntegrity } from './oem-surface-config.mjs';
 const PROFILE_PATTERN = /^(?:standalone|cloud)\.(?:development|test|staging|demo|production)$/u;
 
 function parseArgs(argv) {
-  const options = { root: process.cwd(), oem: '', json: false, all: false, requireMaterialized: false };
+  const options = {
+    root: process.cwd(),
+    oem: '',
+    json: false,
+    all: false,
+    requireMaterialized: false,
+    releaseContext: false,
+  };
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index];
     if (token === '--') continue;
@@ -52,6 +61,10 @@ function parseArgs(argv) {
     }
     if (token === '--require-materialized') {
       options.requireMaterialized = true;
+      continue;
+    }
+    if (token === '--release-context') {
+      options.releaseContext = true;
       continue;
     }
     if (token === '--root' || token === '--oem') {
@@ -254,6 +267,7 @@ export function checkOemBindingStandard({
   env = process.env,
   all = false,
   requireMaterialized = false,
+  releaseContext = false,
 } = {}) {
   const root = path.resolve(rootDir);
   const catalog = loadOemCatalog(root);
@@ -332,7 +346,25 @@ export function checkOemBindingStandard({
     (surface) => surface?.accessToken && typeof surface.accessToken === 'object' && !Array.isArray(surface.accessToken),
   );
 
-  for (const profileId of profiles) {
+  if (releaseContext) {
+    // Server/container release artifacts derive their immutable runtime env
+    // directly from the binding. The tracked resolved profiles stay assigned
+    // to whichever OEM is active for local development and are intentionally
+    // not rewritten merely to package another OEM. The domain-named surface
+    // manifest is the release input that must match this selection.
+    try {
+      verifyOemSurfaceConfigSetIntegrity({ rootDir: root, key: selected.key });
+    } catch (error) {
+      failures.push({
+        scope: 'release',
+        oem: selected.key,
+        reason: `domain-named OEM surface-config set is not valid for release context: `
+          + `${error instanceof Error ? error.message : String(error)}`,
+      });
+    }
+  }
+
+  for (const profileId of (releaseContext ? [] : profiles)) {
     try {
       assertOemResolvedProfile({
         rootDir: root,
@@ -543,6 +575,7 @@ function main() {
     oem: options.oem,
     all: options.all,
     requireMaterialized: options.requireMaterialized,
+    releaseContext: options.releaseContext,
   });
   if (options.json) {
     console.log(JSON.stringify(result, null, 2));

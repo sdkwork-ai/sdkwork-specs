@@ -23,6 +23,77 @@ sdkwork_backup_root() {
   printf '/opt/deploy/%s/backups' "${SDKWORK_MODULE_ID}"
 }
 
+sdkwork_backup_profile() {
+  if declare -F sdkwork_module_backup_profile >/dev/null 2>&1; then
+    sdkwork_module_backup_profile
+    return
+  fi
+  printf 'state'
+}
+
+sdkwork_backup_keep_default() {
+  local configured="${SDKWORK_BACKUP_KEEP:-}"
+  if [[ -z "${configured}" ]] && declare -F sdkwork_module_backup_keep >/dev/null 2>&1; then
+    configured="$(sdkwork_module_backup_keep)"
+  fi
+  printf '%s' "${configured:-7}"
+}
+
+sdkwork_backup_package_prune() {
+  local environment="$1" root keep listing name
+  root="$(sdkwork_backup_root)"
+  keep="${SDKWORK_BACKUP_KEEP:-$(sdkwork_module_backup_keep 2>/dev/null || printf 5)}"
+  case "${keep}" in ''|*[!0-9]*) keep=5 ;; esac
+  [[ "${keep}" -ge 1 ]] || keep=5
+  if [[ "${SDKWORK_BIN_DRY_RUN}" == "1" ]]; then
+    sdkwork_log "dry-run: would prune '${environment}' docker installer packages beyond the newest ${keep}"
+    return 0
+  fi
+  listing="$(sdkwork_remote_capture "${SDKWORK_BIN_HOST}" bash -lc \
+    "ls -1t $(printf '%q' "${root}")/docker-install-package-*.tar 2>/dev/null || true" \
+    2>/dev/null || true)"
+  while IFS= read -r name; do
+    [[ -n "${name}" ]] || continue
+    name="$(basename "${name}")"
+    [[ "${name}" =~ ^docker-install-package-[0-9A-Za-z._+-]+-[0-9]{8}T[0-9]{6}Z\.tar$ ]] || continue
+    sdkwork_log "pruning old docker installer package: ${root}/${name}"
+    sdkwork_remote "${SDKWORK_BIN_HOST}" rm -f -- "${root}/${name}" "${root}/${name}.sha256"
+  done < <(printf '%s\n' "${listing}" | tail -n +$((keep + 1)))
+}
+
+# Capture only the deployed Docker installer package. Live env files, release
+# state, database dumps, and runtime volumes are deliberately excluded: they
+# contain operator secrets or mutable business data and are not installer
+# rollback inputs.
+sdkwork_backup_create_installer_package() {
+  local environment="$1" root bundle_dir stamp version archive temp keep
+  root="$(sdkwork_backup_root)"
+  bundle_dir="$(sdkwork_remote_bundle_dir)"
+  stamp="$(date -u '+%Y%m%dT%H%M%SZ')"
+  if [[ "${SDKWORK_BIN_DRY_RUN}" == "1" ]]; then
+    version="${SDKWORK_IMAGE_TAG_DEFAULT:-unknown}"
+  else
+    version="$(sdkwork_remote_capture "${SDKWORK_BIN_HOST}" bash -lc \
+      "sed -n 's/^SDKWORK_API_CLOUD_GATEWAY_IMAGE_TAG=//p' $(printf '%q' "${bundle_dir}/image.env") 2>/dev/null | tail -1" \
+      2>/dev/null | tr -d '\r' || true)"
+  fi
+  case "${version}" in
+    ''|*[!A-Za-z0-9._+-]*) version='unknown' ;;
+  esac
+  keep="${SDKWORK_BACKUP_KEEP:-$(sdkwork_module_backup_keep 2>/dev/null || printf 5)}"
+  archive="${root}/docker-install-package-${version}-${stamp}.tar"
+  temp="${archive}.partial"
+  sdkwork_log "installer-package backup: ${SDKWORK_BIN_HOST}:${archive}"
+  if [[ "${SDKWORK_BIN_DRY_RUN}" == "1" ]]; then
+    sdkwork_log "dry-run: would archive ${bundle_dir} (excluding env/ and release-state/) without database or volumes"
+    return 0
+  fi
+  sdkwork_remote "${SDKWORK_BIN_HOST}" bash -lc \
+    "set -euo pipefail; mkdir -p $(printf '%q' "${root}"); chmod 700 $(printf '%q' "${root}"); rm -f -- $(printf '%q' "${temp}"); tar -cf $(printf '%q' "${temp}") --exclude='./env' --exclude='./release-state' -C $(printf '%q' "${bundle_dir}") .; mv -f -- $(printf '%q' "${temp}") $(printf '%q' "${archive}"); cd $(printf '%q' "${root}"); sha256sum $(printf '%q' "$(basename "${archive}")") > $(printf '%q' "$(basename "${archive}").sha256")"
+  sdkwork_backup_package_prune "${environment}"
+  sdkwork_log "installer-package backup complete (keep newest ${keep}, no database/volumes): ${archive}"
+}
+
 sdkwork_backup_db_prefix() {
   if declare -F sdkwork_module_backup_db_env_prefix >/dev/null 2>&1; then
     sdkwork_module_backup_db_env_prefix
@@ -94,6 +165,10 @@ sdkwork_backup_checksum() {
 sdkwork_backup_create() {
   local environment="$1" with_db="${2:-1}" with_volumes="${3:-1}"
   local root set_name set_dir bundle_dir env_file
+  if [[ "$(sdkwork_backup_profile)" == "installer-package" ]]; then
+    sdkwork_backup_create_installer_package "${environment}"
+    return 0
+  fi
   root="$(sdkwork_backup_root)"
   set_name="${SDKWORK_MODULE_ID}-${environment}-$(sdkwork_utc_stamp)"
   set_dir="${root}/${set_name}"
@@ -252,7 +327,7 @@ sdkwork_backup_decrypt_component() {
 sdkwork_backup_prune() {
   local environment="$1" root keep listing victims name
   root="$(sdkwork_backup_root)"
-  keep="${SDKWORK_BACKUP_KEEP:-7}"
+  keep="${SDKWORK_BACKUP_KEEP:-$(sdkwork_backup_keep_default)}"
   case "${keep}" in '' | *[!0-9]*) keep=7 ;; esac
   [[ "${keep}" -ge 1 ]] || keep=1
   if [[ "${SDKWORK_BIN_DRY_RUN}" == "1" ]]; then
@@ -284,8 +359,14 @@ sdkwork_backup_list() {
     return 0
   fi
   local out
-  out="$(sdkwork_remote_capture "${SDKWORK_BIN_HOST}" bash -lc \
-    "ls -1 $(printf '%q' "${root}") 2>/dev/null | grep -- '-${environment}-' || true" 2>/dev/null || true)"
+  if [[ "$(sdkwork_backup_profile)" == "installer-package" ]]; then
+    out="$(sdkwork_remote_capture "${SDKWORK_BIN_HOST}" bash -lc \
+      "ls -1t $(printf '%q' "${root}")/docker-install-package-*.tar 2>/dev/null | xargs -r -n1 basename || true" \
+      2>/dev/null || true)"
+  else
+    out="$(sdkwork_remote_capture "${SDKWORK_BIN_HOST}" bash -lc \
+      "ls -1 $(printf '%q' "${root}") 2>/dev/null | grep -- '-${environment}-' || true" 2>/dev/null || true)"
+  fi
   if [[ -z "${out}" ]]; then
     sdkwork_log "no backup set for '${environment}' in ${SDKWORK_BIN_HOST}:${root}"
     return 0
@@ -307,6 +388,17 @@ sdkwork_backup_verify() {
     sdkwork_log "dry-run: would verify checksums in ${root}/${set_name}"
     return 0
   fi
+  if [[ "$(sdkwork_backup_profile)" == "installer-package" ]]; then
+    [[ "${set_name}" == *.tar && "${set_name}" != */* ]] || sdkwork_die "${SDKWORK_BIN_E_ENV}" \
+      "installer-package verification requires a .tar file name"
+    if sdkwork_remote "${SDKWORK_BIN_HOST}" bash -lc \
+         "cd $(printf '%q' "${root}") && sha256sum -c --quiet $(printf '%q' "${set_name}.sha256") && tar -tf $(printf '%q' "${set_name}") >/dev/null"; then
+      sdkwork_log "installer package checksum and archive OK: ${root}/${set_name}"
+    else
+      sdkwork_die "${SDKWORK_BIN_E_FAILED}" "installer package verification failed: ${root}/${set_name}"
+    fi
+    return 0
+  fi
   if sdkwork_remote "${SDKWORK_BIN_HOST}" bash -lc \
        "cd $(printf '%q' "${root}/${set_name}") && sha256sum -c --quiet *.sha256"; then  # PORTABILITY:target-linux
     sdkwork_log "checksums OK: ${root}/${set_name}"
@@ -318,8 +410,14 @@ sdkwork_backup_verify() {
 sdkwork_backup_latest() {
   local environment="$1" root out
   root="$(sdkwork_backup_root)"
-  out="$(sdkwork_remote_capture "${SDKWORK_BIN_HOST}" bash -lc \
-    "ls -1 $(printf '%q' "${root}") 2>/dev/null | grep -- '-${environment}-' | tail -1 || true" 2>/dev/null || true)"
+  if [[ "$(sdkwork_backup_profile)" == "installer-package" ]]; then
+    out="$(sdkwork_remote_capture "${SDKWORK_BIN_HOST}" bash -lc \
+      "ls -1t $(printf '%q' "${root}")/docker-install-package-*.tar 2>/dev/null | head -1 | xargs -r -n1 basename || true" \
+      2>/dev/null || true)"
+  else
+    out="$(sdkwork_remote_capture "${SDKWORK_BIN_HOST}" bash -lc \
+      "ls -1 $(printf '%q' "${root}") 2>/dev/null | grep -- '-${environment}-' | tail -1 || true" 2>/dev/null || true)"
+  fi
   printf '%s' "${out}"
 }
 
@@ -335,6 +433,12 @@ sdkwork_backup_restore() {
   [[ -n "${set_name}" ]] || sdkwork_die "${SDKWORK_BIN_E_STATE}" \
     "no backup set for '${environment}' on ${SDKWORK_BIN_HOST}; pass --set <name>"
   set_dir="${root}/${set_name}"
+
+  if [[ "$(sdkwork_backup_profile)" == "installer-package" ]]; then
+    sdkwork_backup_verify "${environment}" "${set_name}"
+    sdkwork_die "${SDKWORK_BIN_E_REFUSED}" \
+      "installer-package backup ${set_dir} is not applied in place: it intentionally contains no live env, database, or runtime volume state. Restore service through the verified release rollback/redeploy path; the installer package remains available at ${set_dir}"
+  fi
 
   sdkwork_confirm_destructive "restore of ${set_name} into '${environment}' (overwrites live configuration, data, and volumes)"
   if [[ "${SDKWORK_BIN_DRY_RUN}" == "1" ]]; then

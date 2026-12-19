@@ -207,6 +207,17 @@ Rules:
   (or equivalent), then package from the staging root. Staging `MUST` be
   rebuilt from declared sources; reusing a stale staging directory without a
   content snapshot check is forbidden.
+- A release package `MUST` use a process-unique (or otherwise empty) staging
+  directory on every build, copy declared inputs without preserving source
+  file timestamps, verify the complete staged content, and then publish to an
+  immutable destination. Overwriting an existing same-version package with
+  different bytes is forbidden; verified identical reuse is the only
+  idempotent path.
+- An OEM package destination `MUST` be isolated by normalized domain and
+  version (`<output>/<domain>/...`). The artifact name and metadata both carry
+  the domain/key/binding digest, and the packager reads them back after the
+  build. Live operator env files are target state and `MUST NOT` be copied
+  from a previous local package into a new build.
 - Staging and output directories (`dist/`, `out/`, `artifacts/`) `MUST` be
   excluded from VCS via `.gitignore`; the packaging plan and content manifest
   are the only packaging outputs that are source-controlled.

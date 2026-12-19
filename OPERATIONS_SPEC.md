@@ -280,6 +280,36 @@ state:
 | `demo` | 7 |
 | `production` | 30 daily + the last pre-deploy backup of every release |
 
+### 5.4 Installer-Package-Only Profile (OEM Container Releases)
+
+An OEM-hosting container module `MAY` declare the shared backup hook
+`sdkwork_module_backup_profile` as `installer-package`. For the gateway/OEM
+release standard this profile is mandatory for the one-command release:
+
+- **Content:** Docker installer/control files only (`image.tar.gz`,
+  `image.sha256`, `image.env`, manifest, compose files, bundle executors,
+  domain-named OEM metadata, and package README). Live `env/*.env`,
+  `release-state/`, database dumps, and Docker data volumes `MUST` be
+  excluded.
+- **Artifact:** `docker-install-package-<version>-<UTC stamp>.tar` under the
+  module backup root with a `.sha256` sidecar. The archive is written under a
+  temporary name and renamed only after a successful tar stream.
+- **Retention:** the newest five verified installer packages, selected by
+  modification time and removed one validated explicit file at a time. Legacy
+  full sets, incident snapshots, and unrelated backups are not touched.
+- **Pre-change:** `docker-deploy.sh upgrade` calls the same module backup
+  primitive before bundle synchronization, so the capture is automatic and
+  cannot be replaced by the generic database/volume default.
+- **Verification:** `backup.sh verify` checks the sidecar checksum and archive
+  listing. `backup.sh restore` refuses in-place application for this profile
+  because the set intentionally has no live env/database/volume state; service
+  recovery uses the verified release rollback/redeploy path.
+
+The shared `sdkwork_backup_create <env> <with-db> <with-volumes>` arguments
+remain authoritative for non-installer profiles. The OEM installer profile
+does not claim a database recovery point and `MUST NOT` dump, delete, or
+restore business data.
+
 ## 6. Alerting And SLO Baseline
 
 Operations tooling does not install a monitoring stack, but it `MUST` expose

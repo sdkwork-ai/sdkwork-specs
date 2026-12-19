@@ -139,6 +139,12 @@ function checkModuleBin(root) {
         issues.push(`bin/lib/module.sh does not implement hook ${hook}`);
       }
     }
+    if (fs.existsSync(path.join(root, 'etc', 'oem', 'oem.catalog.json'))
+      && !/^\s*sdkwork_release_container\s*\(\)/m.test(text)) {
+      warnings.push(
+        'OEM-hosting module must implement the sdkwork_release_container hook for bin/docker-release.sh (MODULE_BIN_SPEC.md §4.10)',
+      );
+    }
     for (const { pattern, issue } of FORBIDDEN_IN_MODULE_SH) {
       if (pattern.test(text)) {
         issues.push(`bin/lib/module.sh reimplements a shared concern: ${issue} (§3)`);

@@ -148,3 +148,24 @@ test('the gate fails a binding change that the resolved profile does not carry',
     rmSync(root, { force: true, recursive: true });
   }
 });
+
+test('release-context verification does not require the tracked carrier to be re-materialized for another OEM', () => {
+  const root = createRoot();
+  try {
+    const result = checkOemBindingStandard({
+      rootDir: root,
+      oem: 'beta',
+      all: true,
+      releaseContext: true,
+    });
+    assert.equal(result.profiles.length, 0);
+    assert.ok(
+      !result.failures.some((entry) => (
+        entry.scope === 'profile' && /records SDKWORK_OEM=alpha/u.test(entry.reason)
+      )),
+      JSON.stringify(result.failures),
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

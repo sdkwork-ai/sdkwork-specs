@@ -133,6 +133,13 @@ Rules:
 - Image repositories are application-owned; multi-variant images of one
   application (for example the webserver standalone image) keep the variant
   suffix in the repository name, never in the tag.
+- A canonical application container image is OEM-neutral. OEM key/domain/brand,
+  public hosts, and runtime tokens belong to the domain-isolated install
+  bundle and are injected at deploy time (`OEM_DEPLOYMENT_SPEC.md` §8). The
+  image build may record the selected binding in host-side build evidence,
+  but the image filesystem/manifest `MUST NOT` embed that binding. Reusing an
+  existing immutable tag is permitted only after its source fingerprint, OCI
+  image id, and OEM-neutral identity are checked; overwrite is forbidden.
 
 ### 2.2 Dockerfile And Build Rules
 
@@ -144,6 +151,10 @@ Rules:
 - The image `MUST NOT` bake any environment binding: no
   `ENV SDKWORK_..._ENVIRONMENT=...`, no domain, no database credential, no
   profile id. The entrypoint resolves them from deployment inputs at start.
+- For an OEM-hosting application, the image `MUST NOT` bake an OEM key,
+  domain, public host, brand, or public application token. Those values are
+  rendered from the explicitly selected binding into the isolated install
+  bundle and supplied at container start.
 - The image `MUST` declare a `HEALTHCHECK` (or the compose service declares
   the equivalent healthcheck) probing the application health endpoint.
 - The runtime process `MUST` run as a non-root user.
@@ -251,9 +262,10 @@ image-baked):
 
 ## 4. Install Bundle Standard (Normative)
 
-Each deployable ships one self-consistent install bundle per release — the
-single artifact an operator downloads to install any environment with any
-instance count.
+Each deployable ships one self-consistent install bundle per `(OEM, release)`
+— the single artifact an operator downloads to install any environment with
+any instance count. Non-OEM modules use the version-only path; OEM-hosting
+modules use a domain-separated path so sibling bundles can coexist.
 
 > **Bundle executors are private.** `deploy.sh` (and a bundle-carried
 > `release.sh` ledger wrapper) are implementation invoked by
@@ -277,7 +289,8 @@ instance count.
 ### 4.1 Bundle Layout
 
 ```text
-<app>-docker-install-<version>.bundle/
+<app>-<oem-domain>-<version>.bundle/        # OEM: dist/docker-install/<oem-domain>/
+<app>-docker-install-<version>.bundle/      # non-OEM only
   deploy.sh                       # the single generic entrypoint (§4.2)
                                   #   source: bin/docker-bundle-deploy.sh
   release.sh                      # versioned release/rollback ledger wrapper
@@ -301,6 +314,15 @@ instance count.
 
 Rules:
 
+- OEM bundle selection is exact: the deployer derives the path from the
+  explicitly requested domain and immutable version (plus the installer
+  envelope metadata) and re-verifies the embedded OEM key/domain/digest. It
+  `MUST NOT` choose the newest directory by mtime or fall through to another
+  OEM's bundle.
+- Each package build starts in a fresh staging directory, copies without
+  preserving source timestamps, verifies the staged artifact, and atomically
+  publishes it at the immutable destination. A pre-existing destination with
+  a different image/source/OEM identity fails; it is never overwritten.
 - The bundle `MUST` carry the full five-environment env matrix. Shipping a
   subset (for example omitting `demo.env`) is a packaging defect.
 - `image.env` is the only place the image tag lives; env examples `MUST NOT`

@@ -41,6 +41,7 @@ fi
 : "${SDKWORK_SPECS_ROOT:=}"
 : "${SDKWORK_MODULE_ROOT:=}"
 : "${SDKWORK_WSL_BIN:=}"
+: "${SDKWORK_IMAGE_BUILD_CONTAINER:=}"
 
 # -----------------------------------------------------------------------------
 # Logging and failures
@@ -141,6 +142,100 @@ sdkwork_bin_doctor() {
   else
     sdkwork_warn "ssh not found on PATH (remote targets will fail)"
   fi
+}
+
+# Run a repository command inside an explicitly selected Linux build-toolchain
+# image. Release builds on hosts without native headers (for example
+# libssl-dev/libopus-dev) use this instead of an ad-hoc `docker run` outside
+# bin/: the same bin entrypoint, evidence trap, and guards remain active inside
+# the container.
+#
+# Usage: sdkwork_build_container_run <image-ref> <command...>
+sdkwork_build_container_run() {
+  local image="${1:-}"
+  shift || true
+  [[ -n "${image}" ]] || sdkwork_die "${SDKWORK_BIN_E_ENV}" \
+    "--build-container requires a non-empty image reference"
+  case "${image}" in
+    latest|*:latest|*' '*)
+      sdkwork_die "${SDKWORK_BIN_E_ENV}" \
+        "--build-container must name a pinned/non-mutable image reference (got '${image}')" ;;
+  esac
+  [[ $# -gt 0 ]] || sdkwork_die "${SDKWORK_BIN_E_USAGE}" \
+    "build-container execution requires a command"
+
+  local workspace_root domain cargo_target cargo_source host_uid host_gid
+  workspace_root="$(cd "${SDKWORK_MODULE_ROOT}/.." && pwd)"
+  host_uid="$(id -u)"
+  host_gid="$(id -g)"
+  domain="${SDKWORK_BIN_OEM_DOMAIN:-${SDKWORK_OEM_DOMAIN:-}}"
+  domain="$(printf '%s' "${domain}" | tr '[:upper:]' '[:lower:]' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+  cargo_target="${SDKWORK_CARGO_TARGET_DIR:-}"
+  if [[ -z "${cargo_target}" && -n "${domain}" ]]; then
+    cargo_target="/home/${domain}/cargo-target"
+  fi
+
+  local -a args=(run --rm --user "${host_uid}:${host_gid}" --workdir "${SDKWORK_MODULE_ROOT}")
+  args+=(--volume "${workspace_root}:${workspace_root}")
+  args+=(--volume /var/run/docker.sock:/var/run/docker.sock)
+  if [[ -S /var/run/docker.sock ]]; then
+    local docker_gid
+    docker_gid="$(stat -c '%g' /var/run/docker.sock 2>/dev/null || true)"
+    if [[ "${docker_gid}" =~ ^[0-9]+$ ]]; then
+      args+=(--group-add "${docker_gid}")
+    fi
+  fi
+  if [[ -x /usr/bin/docker ]]; then
+    args+=(--volume /usr/bin/docker:/usr/bin/docker:ro)
+  fi
+
+  local -a env_args=(
+    --env "HOME=/tmp/sdkwork-build-home"
+    --env "PATH=/opt/rustup/toolchains/stable-x86_64-unknown-linux-gnu/bin:/opt/cargo-home/bin:/usr/local/bin:/usr/bin:/bin"
+    --env "CARGO_HOME=/opt/cargo-home"
+    --env "RUSTUP_HOME=/opt/rustup"
+  )
+  if [[ -d "${HOME}/.cargo" ]]; then
+    args+=(--volume "${HOME}/.cargo:/opt/cargo-home")
+  fi
+  if [[ -d "${HOME}/.rustup" ]]; then
+    args+=(--volume "${HOME}/.rustup:/opt/rustup")
+  fi
+  if [[ -d "${HOME}/native-deps" ]]; then
+    args+=(--volume "${HOME}/native-deps:/native")
+    env_args+=(--env "LIBOPUS_LIB_DIR=/native/opus/lib")
+  fi
+
+  if [[ -n "${cargo_target}" ]]; then
+    if [[ -d "${cargo_target}" && -w "${cargo_target}" ]]; then
+      cargo_source="bind:${cargo_target}"
+      args+=(--volume "${cargo_target}:${cargo_target}")
+    else
+      local volume="sdkwork-cargo-target-${domain//./-}"
+      cargo_source="volume:${volume}"
+      if [[ "${SDKWORK_BIN_DRY_RUN}" != "1" ]]; then
+        sdkwork_local_run docker volume create "${volume}" >/dev/null
+        # Docker creates a named volume root-owned. Initialize only the
+        # canonical target path in that dedicated volume before the non-root
+        # build process writes it.
+        sdkwork_local_run docker run --rm --user 0:0 --entrypoint /bin/sh \
+          --volume "${volume}:${cargo_target}" "${image}" -c \
+          "mkdir -p '${cargo_target}' && chown '${host_uid}:${host_gid}' '${cargo_target}'" \
+          >/dev/null
+      fi
+      args+=(--volume "${volume}:${cargo_target}")
+    fi
+    env_args+=(--env "CARGO_TARGET_DIR=${cargo_target}")
+  fi
+  if [[ -n "${domain}" ]]; then
+    env_args+=(--env "SDKWORK_OEM_DOMAIN=${domain}")
+  fi
+  if [[ "${SDKWORK_BIN_DRY_RUN}" == "1" ]]; then
+    sdkwork_log "dry-run: build container ${image} (${cargo_source:-default cache})"
+    return 0
+  fi
+  sdkwork_log "build container: ${image} (${cargo_source:-default cache})"
+  sdkwork_local_run docker "${args[@]}" "${env_args[@]}" "${image}" "$@"
 }
 
 # -----------------------------------------------------------------------------
@@ -566,6 +661,25 @@ sdkwork_write_checksum() {
   # Two-space separator keeps the sidecar compatible with both
   # `sha256sum -c` (GNU) and `shasum -a 256 -c` (macOS).
   printf '%s  %s\n' "${digest}" "$(basename "${file}")" > "$(dirname "${file}")/$(basename "${file}").sha256"
+}
+
+# Stable digest of the installer-control files in a bundle. Runtime env and
+# release state are intentionally excluded. `docker-bundle-release.sh` uses
+# the identical algorithm to decide whether a repeated release is current.
+sdkwork_bundle_control_digest() {
+  local dir="${1:-}"
+  [[ -n "${dir}" && -d "${dir}" ]] || return 0
+  (
+    cd "${dir}" || exit 1
+    find . -type f \
+      ! -path './env/*' \
+      ! -path './release-state/*' \
+      ! -path './image.tar.gz' \
+      -print | LC_ALL=C sort | while IFS= read -r file; do
+        [ -f "${file}" ] || continue
+        printf '%s  %s\n' "$(sha256sum "${file}" | awk '{print $1}')" "${file}"
+      done | sha256sum | awk '{print $1}'
+  )
 }
 
 sdkwork_tar_artifact() {
