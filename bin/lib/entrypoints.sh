@@ -350,6 +350,9 @@ sdkwork_entry_docker_deploy() {
   # Bundle deploy.sh arguments — assembled once, forwarded verbatim.
   local deploy_args=(bash deploy.sh --environment "${SDKWORK_BIN_ENVIRONMENT}")
   if [[ "${replicas}" != "1" ]]; then deploy_args+=(--replicas "${replicas}"); fi
+  if [[ -n "${SDKWORK_BIN_OEM_DOMAIN:-}" ]]; then
+    deploy_args+=(--oem-domain "${SDKWORK_BIN_OEM_DOMAIN}")
+  fi
   if [[ -n "${SDKWORK_BIN_IMAGE_TAG}" ]]; then deploy_args+=(--image-tag "${SDKWORK_BIN_IMAGE_TAG}"); fi
   if [[ -n "${deps}" ]]; then deploy_args+=("--${deps}"); fi
   if [[ -n "${host_port}" ]]; then deploy_args+=(--host-port "${host_port}"); fi
@@ -361,6 +364,9 @@ sdkwork_entry_docker_deploy() {
   case "${action}" in
     install|upgrade)
       sdkwork_confirm_production
+      if declare -F sdkwork_module_verify_oem_bundle >/dev/null 2>&1; then
+        sdkwork_module_verify_oem_bundle "${bundle}" "${SDKWORK_BIN_ENVIRONMENT}" "${SDKWORK_BIN_OEM_DOMAIN:-}"
+      fi
       # Pre-change backup gate (OPERATIONS_SPEC.md §5.2): upgrade and first
       # install on staging/demo/production capture a backup set first. A
       # --skip-backup run is allowed but writes an evidence line. The gate
@@ -439,6 +445,9 @@ sdkwork_entry_docker_deploy() {
       sdkwork_evidence "docker-deploy rollback env=${SDKWORK_BIN_ENVIRONMENT} host=${SDKWORK_BIN_HOST} to=${to_version:-<previous>}"
       local rollback_args=(bash release.sh rollback --environment "${SDKWORK_BIN_ENVIRONMENT}")
       if [[ -n "${to_version}" ]]; then rollback_args+=(--to "${to_version}"); fi
+      if [[ -n "${SDKWORK_BIN_OEM_DOMAIN:-}" ]]; then
+        rollback_args+=(--oem-domain "${SDKWORK_BIN_OEM_DOMAIN}")
+      fi
       if sdkwork_remote_file_exists "${SDKWORK_BIN_HOST}" "${remote_dir}/release.sh"; then
         sdkwork_remote_in_dir "${SDKWORK_BIN_HOST}" "${remote_dir}" "${rollback_args[@]}"
       else
