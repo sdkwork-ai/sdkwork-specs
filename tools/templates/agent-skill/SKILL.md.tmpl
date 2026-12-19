@@ -1,0 +1,47 @@
+---
+name: {{name}}
+description: {{descriptionYaml}}
+owner: {{ownerYaml}}
+module: {{moduleYaml}}
+standards: AGENT_SKILLS_SPEC.md, SKILL_CAPABILITY_PROTOCOL_SPEC.md
+---
+
+# {{title}}
+
+TODO: State the owned domain outcome and the capability owner in one paragraph.
+
+## When to use
+
+Use this skill when TODO: describe the user request and the outcome this capability produces.
+
+Do not use this skill for TODO: name adjacent outcomes that belong to another skill.
+
+## Inputs
+
+- `references/request-contract.md` for the owning app-api operations, field mapping, and output.
+- `scripts/run.mjs` for the executable starter; replace its generic mapping with the named workflow.
+- TODO: list domain inputs and any required runtime tool.
+
+## Workflow
+
+1. Read `references/request-contract.md` and validate the user's request.
+2. TODO: complete the domain-specific planning and confirmation steps.
+3. Run `node scripts/run.mjs` with one JSON input on standard input.
+4. TODO: describe create, retrieve or poll, retry, and normalization steps.
+5. Report the typed `status`; report `result` only when it is `ok`.
+
+## Rules
+
+- Follow `SKILL_CAPABILITY_PROTOCOL_SPEC.md`; never implement login, token handling, billing identity, or a protected HTTP client.
+- Invoke only the owning module's declared app-api operations through the runtime capability bridge.
+- Never resubmit a side-effecting create after an unknown outcome; reuse its idempotency key and retrieve by the returned resource id.
+- TODO: add the domain rules that the owning API and product contract require.
+
+## Verification
+
+- From the repository root: `node ../sdkwork-specs/tools/check-agent-skills.mjs --root .`
+- TODO: state the exact script inputs and observable results that prove this workflow completed.
+
+## Output
+
+TODO: describe the user-visible result, identifiers, and failure statuses to report; leave no credential or repository artifact behind.

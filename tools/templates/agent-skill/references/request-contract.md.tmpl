@@ -1,0 +1,50 @@
+# Request Contract
+
+Owner: `{{owner}}`
+
+Authority: the owning repository's app-api OpenAPI and generated `{{sdk}}` SDK. This document
+records only this skill's binding and MUST NOT replace that contract.
+
+## Operations
+
+| Operation | Use | Side effect | Idempotency |
+|---|---|---|---|
+{{operationRows}}
+
+TODO: distinguish reads from creates and mutations, and state which operations require an
+idempotency key.
+
+## Input Mapping
+
+TODO: define the JSON input accepted by each production script and map it explicitly to each
+operation's generated SDK `path`, `query`, and `body` fields. Include defaults, validation,
+reference ordering, and a worked example.
+
+The starter script currently accepts:
+
+```json
+{
+  "operation": "<one listed operationId>",
+  "input": { "path": {}, "query": {}, "body": {} },
+  "idempotencyKey": "<required for side effects>"
+}
+```
+
+This generic starter is not the shipped workflow. Replace it with the domain-specific script
+and replace this section with that script's input contract.
+
+## Flow
+
+TODO: state the complete create, retrieve or poll, retry, and terminal-state rules. Poll by the
+returned resource id; never create a second logical action to inspect progress.
+
+## Output And Outcomes
+
+TODO: define the normalized success result and which semantic protocol statuses the script can
+return. Do not collapse sign-in, permission, grant, quota, and transport failures.
+
+## Runtime Boundary
+
+The script reads domain input as JSON on standard input, invokes the runtime capability bridge,
+and writes one protocol response to standard output. It must not contain login, token, account,
+payer, base URL, or authorization-header handling.

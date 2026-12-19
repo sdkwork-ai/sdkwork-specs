@@ -285,7 +285,26 @@ function validateSkill(skill) {
   const result = validateSkillContent(skill, skill.content);
   skill.fields = result.fields;
   skill.body = result.body;
-  return [...issues, ...result.issues];
+  issues.push(...result.issues);
+  const capabilityBridge = path.join(skill.dir, 'scripts', 'lib', 'capability-bridge.mjs');
+  if (fs.existsSync(capabilityBridge)) {
+    const contract = readIfFile(path.join(skill.dir, 'references', 'request-contract.md'));
+    if (contract === null || contract.trim() === '') {
+      issues.push(issue(
+        'missing-request-contract',
+        skill.relPath,
+        'scripts/lib/capability-bridge.mjs requires references/request-contract.md',
+      ));
+    }
+    if (!skill.content.includes('references/request-contract.md')) {
+      issues.push(issue(
+        'skill-missing-request-contract-reference',
+        skill.relPath,
+        'SKILL.md must direct the agent to references/request-contract.md when the package uses the capability bridge',
+      ));
+    }
+  }
+  return issues;
 }
 
 function validateSkillPackageDirectories(skill) {

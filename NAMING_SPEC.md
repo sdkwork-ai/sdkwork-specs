@@ -678,7 +678,9 @@ Rules:
 
 - A skill name `MUST` match `^[a-z0-9]+(-[a-z0-9]+)*$`, be 1 to 64 characters, equal its directory name, and equal the `SKILL.md` frontmatter `name`.
 - A skill name `MUST` be unique across the repository or application and every module `skills/` directory. A duplicate is a collision, not a precedence case.
-- A skill owned by a nested module `SHOULD` start with that module token; a repository-wide skill `SHOULD` start with the repository or domain token, such as `cloudrouter-sdk-generation`, `iam-login-bootstrap`, or `drive-upload-contract`.
+- A skill name `MUST` state the user-visible object and outcome in plain domain terms; a reader must be able to identify the work without knowing the owning package. Names such as `image-generation`, `knowledge-base-search`, and `content-publishing` are valid.
+- A new or renamed skill `MUST` be provider-neutral. A provider, model, OEM brand, internal codename, or module token `MUST NOT` be used only to distinguish an equivalent implementation; that variation belongs in provider binding or configuration. A domain token `MAY` qualify a genuinely domain-specific workflow, such as `cloudrouter-sdk-generation`, or resolve a collision, but it `MUST NOT` replace the outcome.
+- A name `MUST NOT` use a marketing or quality adjective such as `smart`, `super`, or `powerful` instead of naming the result. Existing branded or module-prefixed names `MAY` remain until a governed rename; this rule is mandatory for every new or renamed skill.
 - A name `MUST NOT` be a generic word (`skill`, `helper`, `utils`, `common`, `module`, `agent`) or restate only the module name without naming an outcome.
 - Renaming a skill changes its discovery identity and requires updating the owning module `skills/README.md` and every host compatibility entry in the same change.
 
@@ -721,7 +723,7 @@ Rules:
 - [ ] Edge protocol processes use `sdkwork-<application-code>-<edge-capability>-edge-runtime`,
       declare topology role `edge-runtime`, live under `crates/`, and own no application HTTP API surface.
 - [ ] Commerce sellable-item capabilities use `merchandise`, not retired capability token `product`.
-- [ ] Agent skill names match their directory and frontmatter `name`, are unique per repository, and name an outcome rather than a generic helper (section 5.1).
+- [ ] Agent skill names match their directory and frontmatter `name`, are unique per repository, and name a user-visible outcome rather than a generic helper. Every new or renamed skill is provider-neutral; a brand or module token does not replace or merely duplicate the outcome (section 5.1).
 - [ ] Client app packages use the required PC, H5, Flutter, mini program, Android native, iOS native, or Harmony native architecture segment and reserved role names.
 - [ ] Component manifests use matching names.
 - [ ] Database identifiers follow `DATABASE_SPEC.md`.

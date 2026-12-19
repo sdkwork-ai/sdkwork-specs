@@ -1,11 +1,12 @@
 # Agent Skills Standard
 
-- Version: 1.1
-- Scope: every authored SDKWork module, repository root, and application root that stores agent skills, and every agent, harness, or CI job that reads them
-- Related: `SDKWORK_WORKSPACE_SPEC.md`, `COMPONENT_SPEC.md`, `AGENTS_SPEC.md`, `NAMING_SPEC.md`, `TEST_SPEC.md`, `DOCUMENTATION_SPEC.md`, `CODE_REVIEW_SPEC.md`, `GOVERNANCE_SPEC.md`, `DESTRUCTIVE_OPERATION_SPEC.md`, `SOUL.md`
+- Version: 1.2
+- Scope: every authored SDKWork module, repository root, and application root that stores agent skills, and every agent, agent runtime, harness, or CI job that exposes or reads them
+- Related: `SDKWORK_WORKSPACE_SPEC.md`, `COMPONENT_SPEC.md`, `AGENTS_SPEC.md`, `NAMING_SPEC.md`, `TEST_SPEC.md`, `DOCUMENTATION_SPEC.md`, `CODE_REVIEW_SPEC.md`, `GOVERNANCE_SPEC.md`, `DESTRUCTIVE_OPERATION_SPEC.md`, `SOUL.md`, `API_SPEC.md`, `APP_ACCESS_TOKEN_SPEC.md`, `AUTHORIZATION_STATE_SPEC.md`, `IAM_LOGIN_INTEGRATION_SPEC.md`, `IAM_SSO_SPEC.md`, `SECURITY_SPEC.md`, `PRIVACY_SPEC.md`, `SKILL_CAPABILITY_PROTOCOL_SPEC.md`, `APP_BUILTIN_SKILLS_SPEC.md`
 
 This standard defines where an SDKWork agent skill is authored, what a skill package contains, how
-`SKILL.md` is written, how a skill is declared and discovered, and how it is verified.
+`SKILL.md` is written, how a skill is declared and discovered, how skill-authored work uses
+application-authorized capabilities, and how it is verified.
 
 A skill lives in the `skills/` directory of the module that owns it. A repository root and an
 application root are themselves authored modules, so repository-wide skills live in
@@ -36,7 +37,8 @@ Rules:
 - A product feature that ships skill packages as application data — a builtin skill catalog, a
   marketplace asset tree, or an app-managed pack under `assets/skills/` — is not an agent skill
   scope. It stays governed by the application asset and product contracts, and its index `MUST NOT`
-  cite this standard (section 2).
+  cite this standard (section 2). When such a catalog includes a domain-owned skill as a default
+  built-in, its source copy, lock, and default routing follow `APP_BUILTIN_SKILLS_SPEC.md`.
 - Skills `MUST NOT` become a second source of truth. A skill describes how to execute work;
   contracts stay in `sdkwork-specs/*_SPEC.md`, module `specs/`, and manifests.
 
@@ -83,8 +85,18 @@ Rules:
   64 characters, and `MUST` equal the frontmatter `name`.
 - A skill name `MUST` be unique inside the owning repository or application across every module
   `skills/` directory. Ambiguous duplicates are a defect, not a specialization.
-- A skill owned by a nested module `SHOULD` start with that module or domain token, such as
-  `cloudrouter-sdk-generation` or `iam-login-bootstrap`.
+- A skill name `MUST` state the user-visible object and outcome in plain domain terms, so a reader
+  can identify the work without knowing its owning package. `image-generation`, `image-editing`,
+  `knowledge-base-search`, and `content-publishing` are valid forms.
+- A new or renamed skill `MUST` be provider-neutral. A provider, model, OEM brand, internal
+  codename, or module token `MUST NOT` be used only to distinguish an equivalent implementation;
+  that variation belongs in provider binding or configuration. A domain token `MAY` qualify a name
+  when the workflow is genuinely domain-specific, such as `cloudrouter-sdk-generation`, or when it
+  resolves a collision, but it `MUST NOT` replace a clear outcome.
+- A name `MUST NOT` use a marketing or quality adjective such as `smart`, `super`, or `powerful`
+  instead of naming the result. Existing branded or module-prefixed names `MAY` remain until a
+  governed rename under `NAMING_SPEC.md` §5.1; this rule is mandatory for every new or renamed
+  skill.
 - Forbidden names: `skill`, `skills`, `helper`, `utils`, `util`, `common`, `misc`, `module`, `agent`,
   and any single generic word that does not name an outcome.
 - Renaming a skill is a public-discovery change. It follows `NAMING_SPEC.md` §5.1 and requires
@@ -141,8 +153,10 @@ Rules:
   listed in `SKILL.md` with the condition that makes it worth reading.
 - `references/` holds prose and examples. It `MUST NOT` hold executable logic.
 - `scripts/` holds deterministic helpers only: same input, same output, no hidden state, no
-  interactive prompt, and no network call unless `SKILL.md` documents the service, the credential
-  source, and a dry-run path.
+  interactive credential flow, and no protected or credential-bearing network call. A public
+  network call is permitted only when `SKILL.md` documents the service, its non-secret access
+  method, and a dry-run path. Authenticated work goes through the runtime capability boundary in
+  section 10 and the protocol in `SKILL_CAPABILITY_PROTOCOL_SPEC.md`.
 - Shell scripts under a skill's `scripts/` follow `PORTABILITY_SPEC.md`. Node scripts follow
   `TYPESCRIPT_CODE_SPEC.md`. Rust or Python helpers keep their file header comments and documented
   invocation.
@@ -174,6 +188,8 @@ Rules:
   minimization and retention behavior in `Rules`.
 - A skill `MUST NOT` assume a user-global skill, plugin, or machine-specific tool exists. Required
   tooling is declared in `Inputs`.
+- A skill that invokes a protected business capability follows section 10. It `MUST NOT` contain
+  login, session, token, account-selection, or payer logic.
 
 ## 7. Discovery And Precedence
 
@@ -249,7 +265,199 @@ Rules:
   `<module-root>/skills/` and the host path becomes a pointer.
 - A migration `MUST NOT` leave the same skill at both the old and the new location.
 
-## 10. Verification
+## 10. Capability Authorization And Session Reuse
+
+A skill is not an authentication boundary. A **runtime capability** is a typed operation exposed
+to an agent by the runtime and backed by an SDKWork API/SDK operation. The capability owns its
+input/output schema, authorization requirement, user-visible effect, and usage policy. A skill
+selects capabilities and orders work; the runtime enforces authorization and the service resolves
+the acting user.
+
+### 10.1 Skill-Authored Boundary
+
+Rules:
+
+- A skill `MUST` invoke protected business work only through a runtime capability, including an
+  approved generated SDK wrapper supplied by the runtime. It `MUST NOT` call the protected HTTP
+  route directly, construct an API client, open a parallel transport, or switch endpoint,
+  provider, or account after an authorization failure. Executable calls use
+  `SKILL_CAPABILITY_PROTOCOL_SPEC.md`.
+- A skill `MUST NOT` implement or prescribe login, registration, session validation, token
+  refresh, logout, token storage, authorization-header assembly, token decoding, account
+  selection, or login UI. These concerns belong to the application session authority described by
+  `IAM_LOGIN_INTEGRATION_SPEC.md`.
+- A skill, including its references, assets, scripts, examples, tool arguments, and generated
+  command input, `MUST NOT` request, return, log, cache, or pass through a password, verification
+  code, cookie, access token, auth token, refresh token, API key, authorization code, or private
+  certificate. A skill `MUST NOT` ask the user to paste such material into the conversation.
+- A skill `MAY` explain that a capability requires an authenticated account and what user-visible
+  effect the account makes possible. User sign-in, consent, context selection, and step-up
+  verification `MUST` happen through the application's existing trusted surface invoked by the
+  runtime.
+- `Inputs` and `Workflow` `MUST` name the required runtime capabilities or SDK operations, not
+  protected endpoint URLs. Authorization requirement, permission scope, eligibility, price, and
+  usage rules belong to the API/SDK/capability contract. A skill `MUST NOT` override them.
+- When a capability returns a typed authorization, consent, context, or quota outcome, the skill
+  `MUST` pause only the dependent call and let the runtime handle the user interaction. It `MAY`
+  finish independent local or public work. It `MUST NOT` retry the denied call through another
+  credential, account, provider, anonymous route, or direct request.
+- A skill `MUST NOT` compute, supply, or alter the acting user, tenant, organization, app, or
+  payer. It `MAY` display the usage and account summary returned by the runtime.
+
+### 10.2 Runtime Capability Authorization Requirement
+
+Each runtime capability `MUST` declare exactly one of these requirements in its owning capability
+or tool contract. A skill `MUST NOT` override the declaration.
+
+| Requirement | Rule |
+| --- | --- |
+| `public` | No user session is required or used. The capability `MUST NOT` read or write user-owned data or attribute usage to a user. |
+| `optional-session` | The declared anonymous path is allowed without a session. When a valid application session is present, the runtime `MUST` use it without a separate prompt. An anonymous result `MUST NOT` contain user-owned data. |
+| `app-session` | An authenticated SDKWork/OEM application user principal is required, established by the live application session or a delegated grant under section 10.5. An API key, service account, public application access token, or cached profile is not a substitute. |
+
+Rules:
+
+- A protected capability `MUST` fail closed when its requirement is not satisfied. It `MUST NOT`
+  fall back to an anonymous request, a different credential class, or a lower-privilege endpoint
+  that returns user data.
+- The pre-login application access token used to resolve an application's tenant and environment
+  is not a user session credential. It `MUST NOT` satisfy `app-session`; authority:
+  `APP_ACCESS_TOKEN_SPEC.md`.
+- The service still decides whether the authenticated principal is authorized. A declared
+  requirement, a valid login, or a successful session refresh never grants permission by itself.
+
+### 10.3 One Session Authority For Every Skill-Capable Agent
+
+Rules:
+
+- This section applies to every agent execution that can invoke a runtime capability: the
+  built-in assistant, experts, team members, subagents, workflow steps, scheduled or background
+  jobs, cloud or remote agents, CLI or other hosts, and integrated third-party agents.
+- All such agents in one application and identity domain `MUST` use the same application session
+  authority and capability runtime. Agents `MUST NOT` keep separate login state, refresh tokens,
+  token managers, account pickers, or per-agent authentication flows.
+- The agent runtime `MUST NOT` receive raw user session tokens. When execution occurs outside the
+  application process, the session authority or a trusted backend capability gateway performs the
+  authorized call. Credentials `MUST NOT` enter the model prompt, agent memory, tool arguments or
+  results, plugin storage, artifacts, or logs.
+- An agent has an **agent execution identity** separate from the acting user: its agent identity,
+  version, publisher, and root task, supplied by the runtime rather than by model-generated text.
+  The gateway and service `MUST` validate both the agent execution identity and the verified user
+  context. An agent identity `MUST NOT` become a user identity, payer, or permission bypass.
+- Subagents and workers `MUST` inherit the root task's user and active login context. They may
+  only narrow the available capability scope; they `MUST NOT` switch user, login context,
+  organization, or payer or expand their grant.
+- In a shared or multi-user conversation, each capability call `MUST` use the user who initiated
+  that call. The runtime `MUST NOT` choose the first, last, or most recently signed-in account.
+  If the initiating identity or context is ambiguous, the result is a typed context-required
+  outcome, not an automatic account choice.
+- An agent runtime or tool that cannot use this boundary `MUST` be limited to `public`
+  capabilities. It `MUST NOT` receive application session tokens or a shared service credential
+  as a workaround.
+
+### 10.4 Interactive Session Reuse And Recovery
+
+Rules:
+
+- The runtime `MUST` resolve signed-in state from the application's canonical current session,
+  not from the presence of a cached profile or locally readable token. A valid existing session
+  `MUST` be reused across capabilities and agents without another login prompt.
+- All skill-capable agents under the same authenticated session `MUST` share the application's
+  global token manager and session recovery coordinator. A skill, agent, or subagent `MUST NOT`
+  implement a refresh or token-error path of its own.
+- Token expiry, concurrent `401` responses, refresh, at-most-once replay, and terminal clearing
+  follow `IAM_LOGIN_INTEGRATION_SPEC.md` section 5.2. Concurrent calls and multiple agents
+  `MUST` coalesce into one refresh or login challenge. HTTP `403` and an invalid or revoked
+  delegated grant `MUST NOT` trigger token refresh.
+- When sign-in is required, the runtime `MUST` withhold the protected call and return a typed
+  login-required outcome after stopping only dependent work. It opens the application's existing
+  login surface and preserves a resumable pending call. After login commits, the runtime `MUST`
+  resume only calls whose user, context, and authorization constraints still match; otherwise it
+  revalidates or asks again.
+- A login or authorization challenge may state the action and its user-visible effect. It `MUST
+  NOT` contain a credential, an authorization code, or a token-bearing continuation URL visible
+  to the skill.
+- Logout, account switch, or login-context change `MUST` invalidate pending interactive work
+  bound to the old session and stop its future calls. Outputs from the old context `MUST NOT` be
+  attributed to the new principal, and old pending calls `MUST NOT` automatically execute under
+  the new login.
+- The runtime `MUST` expose stable, typed outcomes sufficient to distinguish sign-in required,
+  consent or context required, permission denied, invalid or expired grant, insufficient scope,
+  insufficient balance, and retryable transport failure. A skill `MUST NOT` infer a login
+  requirement from a generic error or raw HTTP status.
+
+### 10.5 Delegated Grants For Unattended Agents
+
+A **delegated grant** is a server-side authorization record, not a copy of a user access token.
+It lets an unattended agent act for a user within explicitly approved limits. This section defines
+the required authorization semantics; the IAM and capability-gateway contracts own the concrete
+issuance, storage, revocation, and token-exchange protocol.
+
+Rules:
+
+- A scheduled, background, asynchronous, or remote agent `MUST NOT` rely on a copied interactive
+  token, stale browser state, or an open client to make a protected call after the user has left.
+  It `MUST` use an `app-session` capability through a valid delegated grant or pause until the
+  user authorizes or signs in again.
+- A grant `MUST` be created by an explicit authorization action of the user, or by an authorized
+  administrator under an application policy that remains visible to the user, through a trusted
+  runtime surface while authenticated. Before approval, that surface `MUST` identify the agent,
+  user and active login context, capability set, validity or revocation condition, and
+  applicable usage or cost policy. A model message, skill instruction, or installation default
+  `MUST NOT` create or expand a grant.
+- A grant `MUST` be bound to its application, user, login context, agent execution identity, and
+  declared capabilities. It `MUST NOT` authorize another application, OEM, user, agent, or
+  capability outside that set. The service `MUST` recheck the user's current authority on every
+  call and may narrow or reject a grant when that authority has changed.
+- A subagent or worker `MUST` use only an attenuated subset of its parent's grant under the same
+  root task. A parent revocation `MUST` stop descendant calls. A grant `MUST NOT` be transferred
+  between tasks or exposed as a portable bearer credential; any runtime-held reference is
+  audience-bound and unusable outside the capability boundary.
+- The application `MUST` provide an authenticated surface where a user can inspect grants acting
+  for them and revoke every grant they are entitled to revoke. An administrator-managed grant
+  `MUST` identify its policy owner and a revocation path. Expiry, explicit revocation, or a
+  failed current-authority check `MUST` stop new calls with a typed grant-invalid outcome and
+  notify the user when the paused task can no longer continue. It `MUST NOT` degrade to an
+  anonymous or different-account call.
+- A valid grant never satisfies a capability policy that requires fresh user presence, explicit
+  confirmation, or step-up authentication for a sensitive action.
+- Clearing an interactive session `MUST NOT` create, extend, or transfer a delegated grant. A
+  grant has its own server-side lifetime and revocation behavior; clearing a client session alone
+  does not prove that all grants were revoked.
+- A session or grant is confined to its target application and audience. SSO may establish the
+  same subject at another application, but the target application establishes its own session
+  under `IAM_SSO_SPEC.md`. Tokens and grants `MUST NOT` be copied across applications or OEM
+  deployments.
+
+### 10.6 Server Attribution, Usage, And Billing
+
+Rules:
+
+- A capability gateway `MUST` validate the standard session or delegated grant before calling a
+  protected API. The protected API `MUST` validate the standard session credential and derive the
+  acting user, tenant, organization, application, and login context from verified context. User
+  IDs, tenant IDs, organization IDs, or payer IDs supplied by a skill, model, tool argument, or
+  request body `MUST NOT` become authorization context.
+- Authorization `MUST` be resolved from current service state on every call, including current
+  membership, permission, and grant scope. A successful login, a still-valid token, or a prior
+  successful call `MUST NOT` be treated as standing authorization.
+- The service and application billing policy `MUST` determine the payer from the verified
+  principal and active context. The agent execution identity is attribution, not a payer or a
+  new user. Team members, subagents, and retries `MUST NOT` create separate user identities or
+  balances.
+- Usage `MUST` remain attributable to the acting user or organization and traceable to the
+  application, agent execution, root task, capability, and delegated grant when one is used.
+  Retries across agents in one task `MUST` reuse the contract-authorized idempotency identity so
+  a logical operation is not charged twice.
+- Sign-in, permission or consent, and insufficient balance are independent outcomes. Insufficient
+  balance `MUST NOT` prompt a login, and a login `MUST NOT` be used to bypass an entitlement or
+  quota decision. A skill `MAY` present backend-returned usage or price information but `MUST NOT`
+  declare it authoritative.
+- A user's application token `MUST NOT` be forwarded to a third-party provider. Separate provider
+  OAuth or API-key connections do not replace the application user session and `MUST NOT` cause a
+  protected `app-session` capability to fall back to another credential.
+
+## 11. Verification
 
 Verify a repository or application root:
 
@@ -286,7 +494,11 @@ Exit code is `1` when any error is reported and `0` when only warnings are repor
 promotes warnings to errors; use it after a recorded migration window in `GOVERNANCE_SPEC.md` §3 has
 closed. `--json` prints the same result as machine-readable JSON.
 
-## 11. Acceptance Checklist
+The package checker verifies structure and prohibited content, not authorization behavior. The
+session-reuse, delegated-grant, identity, and billing tests required by `TEST_SPEC.md` verify
+section 10 for every skill-capable runtime.
+
+## 12. Acceptance Checklist
 
 - [ ] Every skill lives at `<module-root>/skills/<skill-name>/SKILL.md` in its owning module.
 - [ ] No skill exists at `.sdkwork/skills/`, at a host discovery path as an authoritative copy, or in
@@ -297,6 +509,8 @@ closed. `--json` prints the same result as machine-readable JSON.
   standard.
 - [ ] Every skill directory name is lowercase kebab-case, at most 64 characters, and equals its
   frontmatter `name`.
+- [ ] Every new or renamed skill name states the user-visible outcome in provider-neutral terms;
+  an OEM, provider, model, or internal codename is not used to duplicate an equivalent workflow.
 - [ ] Every `SKILL.md` has flat frontmatter with `name` and a `Use when` description, plus the six
   required body sections.
 - [ ] Every `SKILL.md` is at or below 500 lines and 32 KiB, with detail moved into `references/`.
@@ -304,4 +518,15 @@ closed. `--json` prints the same result as machine-readable JSON.
 - [ ] No skill contains secrets, machine-absolute paths, generated output, runtime state, build
   artifacts, or product source.
 - [ ] No skill weakens a root spec, bypasses SDK generation, or removes a quality gate.
+- [ ] No skill implements login, token handling, account selection, or protected API calls outside
+  the runtime capability boundary.
+- [ ] Every skill script binds the owning module's generated app-api operation through
+  `SKILL_CAPABILITY_PROTOCOL_SPEC.md`, ships its request-contract reference, and remains usable
+  from its installed directory.
+- [ ] Every protected capability uses the application session authority or a valid delegated
+  grant; all skill-capable agents reuse one session rather than creating per-agent credentials.
+- [ ] Background agents use inspectable, revocable delegated grants instead of copied interactive
+  tokens, and revoked or expired grants stop work without anonymous fallback.
+- [ ] User attribution and billing are server-derived, trace agent execution and root-task usage,
+  and do not duplicate charges across retries or child agents.
 - [ ] `node <sdkwork-specs>/tools/check-agent-skills.mjs --root .` passes.

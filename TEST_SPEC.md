@@ -330,6 +330,56 @@ Rules:
 - Skill tests `MUST` fail when a skill contains secrets or machine-absolute paths, or when a skill
   package contains a `node_modules`, `dist`, `build`, `target`, `generated`, `coverage`, or `.cache`
   directory.
+- Skill tests and review `MUST` reject a skill that implements login, token or session handling,
+  account selection, payer selection, or a protected business call outside the runtime capability
+  boundary in `AGENT_SKILLS_SPEC.md` §10.
+- Skill review `MUST` reject a new or renamed skill whose provider, model, OEM brand, or internal
+  codename is the only thing distinguishing an otherwise equivalent workflow name.
+- Executable-skill tests `MUST` prove the package lives in the capability-owning module, binds
+  only that module's generated app-api operations, and includes a complete
+  `references/request-contract.md` plus runnable scripts for its named workflow.
+- Capability-protocol tests `MUST` prove the exact request `target` and input buckets, bridge
+  discovery precedence, one invocation per request, idempotency reuse on retry, polling by
+  returned resource id, and the response envelope requirements of
+  `SKILL_CAPABILITY_PROTOCOL_SPEC.md`.
+- Capability-protocol tests `MUST` reject credentials, identity and payer selectors, base-URL or
+  method overrides, raw headers, unknown fields, unknown operations, and unsupported protocol
+  versions before dispatch.
+- Capability-protocol tests `MUST` cover every semantic status in
+  `SKILL_CAPABILITY_PROTOCOL_SPEC.md` §4.1, preserve typed failures without mapping all errors to
+  sign-in or retry, and prove that a missing or invalid bridge still yields a valid error
+  envelope only where the script can emit one.
+- Skill scaffold tests `MUST` prove valid output at the canonical owning-module path, updated
+  `skills/README.md`, no overwrite, no path traversal, and structural acceptance by the skill
+  checker; generated starters `MUST` identify unfinished domain bindings and contain no login,
+  token, or raw protected HTTP implementation.
+- Built-in skill bundling tests `MUST` prove every domain-owned default binding has an exact
+  snapshot matching its source, file hashes and aggregate digest; the default catalog includes the
+  declared aggregate and excludes its decomposed variants; and built-in registration preserves
+  project, custom, and user skill precedence.
+- Skill-capable runtime tests `MUST` prove that the built-in assistant, experts, team members,
+  subagents, workflow steps, and other agent roles under one authenticated application session
+  reuse that session without separate login state, per-agent token managers, or repeated login
+  prompts.
+- Capability tests `MUST` prove that concurrent calls and leaf agents share one refresh and one
+  login challenge, and that a user, account, login-context, organization, or payer change is never
+  selected implicitly by an agent.
+- Capability tests `MUST` prove that a subagent or worker inherits its root task's principal and
+  context, can only narrow capability scope, and cannot transfer or expand an authorization.
+- Unattended-agent tests `MUST` prove that a scheduled, background, or remote capability call
+  requires an inspectable, revocable delegated grant, stops after expiry or revocation without an
+  anonymous or alternate-account fallback, and never reuses a copied interactive token.
+- Capability tests `MUST` prove that `public`, `optional-session`, and `app-session` fail closed
+  as declared, the pre-login application access token does not satisfy `app-session`, and no
+  failed sign-in, permission, or balance check falls back to an API key, service account, or
+  unprotected endpoint.
+- Capability tests `MUST` prove that identity, organization, payer, and current authorization are
+  server-derived; the agent execution identity is retained for attribution but cannot become the
+  payer or bypass permission; and child agents and retries do not create duplicate user balances
+  or duplicate charges for one logical operation.
+- Capability tests `MUST` prove that credentials never appear in model-visible prompts, tool
+  arguments or results, skill artifacts, or logs, and that an application session or delegated
+  grant is not accepted by a different application or OEM audience.
 - Skill verification command:
   `node <sdkwork-specs>/tools/check-agent-skills.mjs --root .` or `--workspace <workspace-root>`.
 - Plugin tests `MUST` fail when an installable plugin under `.sdkwork/plugins/<plugin-name>/` lacks

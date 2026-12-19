@@ -1,0 +1,51 @@
+#!/usr/bin/env node
+/**
+ * Scaffold starter. Replace this generic dispatcher with the named domain workflow
+ * before shipping the skill.
+ */
+import process from 'node:process'
+
+import {
+  emitResponse,
+  invokeCapability,
+  localError,
+  readJsonInput,
+} from './lib/capability-bridge.mjs'
+
+const TARGETS = new Map([
+{{targetRows}}
+])
+
+async function main() {
+  if (process.argv.includes('--help')) {
+    process.stdout.write('Reads one JSON object on stdin. Starter input: {"operation": "<operationId>", "input": {"path"?, "query"?, "body"?}, "idempotencyKey"?}.\n')
+    return
+  }
+  let raw
+  try {
+    raw = await readJsonInput()
+  } catch {
+    emitResponse(localError('invalid-input', 'protocol.invalid_json', 'Standard input must be one JSON object.'))
+    return
+  }
+  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
+    emitResponse(localError('invalid-input', 'protocol.invalid_input', 'Standard input must be one JSON object.'))
+    return
+  }
+  const sdk = TARGETS.get(raw.operation)
+  if (sdk === undefined) {
+    emitResponse(localError('invalid-input', 'protocol.unknown_operation', 'The requested operation is not part of this skill.'))
+    return
+  }
+  const response = await invokeCapability({
+    sdk,
+    operationId: raw.operation,
+    input: raw.input ?? {},
+    idempotencyKey: raw.idempotencyKey,
+  })
+  emitResponse(response)
+}
+
+main().catch(() => {
+  emitResponse(localError('failed', 'skill.script_failed', 'The skill script could not complete.'))
+})

@@ -311,3 +311,19 @@ test('parses flat frontmatter and reports nested syntax', () => {
   ].join('\n'));
   assert.ok(nested.errors.includes('non-flat-frontmatter'));
 });
+
+test('requires a request-contract reference for a skill that ships the capability bridge', () => {
+  const root = temporaryDirectory();
+  const directory = addSkill(root, 'image-generation', {
+    sections: SECTIONS.replace('- a request', '- a request and references/request-contract.md'),
+  });
+  const scripts = path.join(directory, 'image-generation', 'scripts', 'lib');
+  fs.mkdirSync(scripts, { recursive: true });
+  fs.writeFileSync(path.join(scripts, 'capability-bridge.mjs'), 'export {}\n');
+
+  assert.ok(kinds(root).includes('missing-request-contract'));
+
+  fs.mkdirSync(path.join(directory, 'image-generation', 'references'), { recursive: true });
+  fs.writeFileSync(path.join(directory, 'image-generation', 'references', 'request-contract.md'), '# Request Contract\n');
+  assert.deepEqual(validateAgentSkills(root), []);
+});

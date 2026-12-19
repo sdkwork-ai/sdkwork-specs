@@ -911,7 +911,7 @@ Repository/application workspace verification `MUST` check:
 - Nested modules that ship agent skills have `<module-root>/skills/<skill-name>/SKILL.md` and `<module-root>/skills/README.md`.
 - `.sdkwork/skills/` is absent. It is a retired location; the verifier reports it during migration.
 - Skill packages, names, declarations, indexes, and host compatibility entries pass
-  `tools/check-agent-skills.mjs` per `AGENT_SKILLS_SPEC.md` §10.
+`tools/check-agent-skills.mjs` per `AGENT_SKILLS_SPEC.md` §11.
 - Installable plugins have `.sdkwork/plugins/<plugin-name>/.codex-plugin/plugin.json`.
 - `.sdkwork/` does not contain obvious secret-bearing files, runtime database files, generated SDK transport outputs, or `sdkgen` generated control-plane reports outside generated SDK output.
 - Repository/application `.gitignore` files `MUST` ignore root and nested `.runtime/` as defense
