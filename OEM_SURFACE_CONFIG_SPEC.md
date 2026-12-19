@@ -21,7 +21,7 @@ paths independent of the selected OEM.
 | --- | --- |
 | Where is the OEM value authority? | `etc/oem/<key>/oem.json`; no second copy in an app env file or packaging lane |
 | What selects an OEM for a release build? | Explicit `--oem-domain <domain>` or `SDKWORK_OEM_DOMAIN`; the catalog default is never used |
-| What must the domain match? | The exact normalized `brand.primaryDomain` of one binding; key and domain supplied together must agree |
+| What must the domain match? | The exact normalized `brand.primaryDomain` of one binding; there is no binding-key selector |
 | What is a surface? | One client application root / artifact target declared in `etc/client-env.materialization.json`; it owns one `runtimeTarget` and one public token anchor |
 | What is an OEM surface-config set? | `etc/oem/<key>/config/<domain>/` — the generated, domain-named, verifiable build input for every surface profile |
 | Where is the runtime carrier? | Inside the package, the canonical `.env.<profile-id>` / `env/sdkwork.<profile-id>.json` / `config/...` path; its name never gains an OEM segment |
@@ -48,9 +48,9 @@ The framework has five layers. Each layer has one owner and one job.
 4. **OEM surface-config set** — generated files under `etc/oem/<key>/config/<domain>/`, named
    with the domain. It is a snapshot of layer 1 + layer 2 rendered through layer 3 for one binding,
    one profile-id matrix, and every declared surface. It is never edited by hand.
-5. **Build context** — the resolved domain/key/digest and the selected target/profile used by a
-   build or package lane. It is derived through one shared resolver; it is not re-spelled in a
-   build script, workflow `env`, or app-local dotenv.
+5. **Build context** — the resolved domain and resulting binding key, digest, and provenance for
+   the selected target/profile used by a build or package lane. It is derived through one shared
+   resolver; it is not re-spelled in a build script, workflow `env`, or app-local dotenv.
 
 A layer MUST consume only the layer below it. An adapter MUST NOT read the binding and
 materialize a value on its own; it receives the resolved values from the shared resolver. A build
@@ -71,17 +71,25 @@ the standard verifier.
 - The normalized domain MUST equal exactly one binding's normalized `brand.primaryDomain`. A
   substring, suffix, or `api.` host match is not a match. Zero or multiple matches fail with the
   domain, the candidate keys, and the declaration file named.
-- `--oem <key>` remains available for authoring, validation, and non-release use. When both a key
-  and a domain are supplied they MUST resolve to the same binding; otherwise the command fails.
-  With neither, the catalog default is an authoring convenience only.
+- The domain is the only user-facing OEM selection input for authoring, development, registration,
+  builds, gates, and deployment. A binding key is never a CLI option or environment selector and
+  has no compatibility alias. `--oem-config <file>` is a separate `register-module` JSON override,
+  and `--key` belongs only to `oem-scaffold` when creating a catalog key.
+- Without an explicit domain or `SDKWORK_OEM_DOMAIN`, only non-release authoring or validation
+  commands may use the catalog default. Release builds, packaging, deployment, and public or signed
+  token generation or refresh MUST receive an explicit domain. A read-only check of an existing
+  resolved topology profile MAY read its recorded `SDKWORK_OEM_DOMAIN`; it MUST NOT select from
+  `SDKWORK_OEM`.
 - A release selection MUST fail when the binding is staged (`release.enabled=false`). Staging is
   a pre-registration state, never a quieter release.
-- The resolved selection records `SDKWORK_OEM`, `SDKWORK_OEM_DOMAIN`, and
-  `SDKWORK_OEM_BINDING_SHA256` in every generated profile. A profile that records another key,
-  domain, or digest is stale and MUST fail every gate that reads it.
-- Selection, materialization, config checking, browser build, and packaging MUST use
+- The resolved topology profile records `SDKWORK_OEM`, `SDKWORK_OEM_DOMAIN`, and
+  `SDKWORK_OEM_BINDING_SHA256`. `SDKWORK_OEM` is the selected binding's provenance key, never a
+  selection input; a profile that records another key, domain, or digest is stale and MUST fail
+  every gate that reads it.
+- Domain selection, materialization, config checking, browser build, and packaging MUST use
   `resolveSelectedOem` / `resolveReleaseOem` from `tools/oem-binding.mjs` (or an equivalent shared
-  re-export). A second spelling in an app script is a defect.
+  re-export), which accept only a domain or `SDKWORK_OEM_DOMAIN`. A second spelling in an app
+  script is a defect.
 
 ## 3. OEM Surface-Config Set (Normative)
 
@@ -96,8 +104,8 @@ etc/oem/<key>/config/<domain>/
 - `<domain>` is the normalized OEM registrable domain. The domain MUST appear in every generated
   configuration file name; a file that is missing it, or whose name carries another domain, is not
   a valid OEM surface config.
-- The path is computed, never discovered by glob. The only allowed input is the resolved
-  key/domain, the declared surface, and a canonical profile-id from
+- The path is computed, never discovered by glob. The allowed inputs are the resolved domain and
+  its binding, the declared surface, and a canonical profile-id from
   `ENVIRONMENT_SPEC.md` (`<deployment-profile>.<environment>`).
 - `<ext>` is owned by the standard architecture adapter for the surface `format`:
 
@@ -230,7 +238,8 @@ Build and package rules:
   file name, has another binding digest, or differs from the canonical runtime carrier.
 - A browser build MUST pass the domain through `build-browser-client.mjs --oem-domain` (or
   `SDKWORK_OEM_DOMAIN`). The tool asserts the domain config file, the manifest, and the carrier
-  content before Vite runs. `--oem <key>` alone is not a release selection.
+  content before Vite runs. The domain is the only OEM binding selector; no binding-key CLI or
+  environment option exists.
 - A server/container packaging lane `MUST` render and verify its OEM runtime env directly from the
   immutable binding through `oem-release-env.mjs`; it `MUST NOT` require the checked-in canonical
   topology carrier to be rewritten to that OEM. The domain-named surface-config manifest remains
@@ -292,10 +301,11 @@ Build and package rules:
   selected binding/surface/profile is foreign and fails materialization, both token gates, and
   the surface-config gate.
 - A staged binding MUST NOT produce a release surface-config set. Token gates accept
-  `--oem-domain` and verify the binding before comparing tokens; without a domain they may use
-  the recorded/selected key for source-checkout/authoring checks.
-- Public-token generation (materialization) `MUST` receive the OEM domain explicitly; a bare key
-  or the catalog default `MUST NOT` be accepted for a generation run. The signed runtime
+  `--oem-domain` and verify the binding before comparing tokens; without an explicit domain they
+  may use the materialized profile's recorded `SDKWORK_OEM_DOMAIN` and check `SDKWORK_OEM` as
+  provenance only. They MUST NOT select a binding from `SDKWORK_OEM`.
+- Public-token generation (materialization) `MUST` receive the OEM domain explicitly; the catalog
+  default and any binding-key selector MUST NOT be accepted for a generation run. The signed runtime
   credential `MUST` be regenerated through the same binding's `iamBaseUrl` and
   `appAccessTokenPath`, using the domain-local operator credential under
   `~/.sdkwork/iam-bootstrap/<domain>/`; a missing operator `MUST` fail closed, never fall back to
@@ -312,15 +322,17 @@ The standard tool family is:
 
 | Tool | Job |
 | --- | --- |
-| `oem-binding.mjs` | catalog/binding validation, set validation, key/domain resolution, release selection |
+| `oem-binding.mjs` | catalog/binding validation, set validation, domain-only resolution, and release selection |
 | `oem-build-context.mjs` | one-shot materialize/check of topology + client carriers + domain surface set |
 | `oem-release-env.mjs` | render binding-owned server/container runtime env without touching a tracked topology carrier |
 | `oem-surface-config.mjs` | generate/verify the domain-named surface-config set; assert one build's file matches its carrier |
 | `oem-access-token-refresh.mjs` | regenerate a signed runtime access token by calling the selected OEM domain's `appAccessTokens.create` API with the domain-local operator credential |
-| `materialize-topology-env.mjs` / `materialize-client-env.mjs` | accept `--oem-domain` and refuse a key/domain mismatch |
+| `materialize-topology-env.mjs` / `materialize-client-env.mjs` | accept `--oem-domain` / `SDKWORK_OEM_DOMAIN` and resolve by primary domain only; token generation requires an explicit domain, and check mode may read recorded `SDKWORK_OEM_DOMAIN` |
 | `build-browser-client.mjs` | accepts `--oem-domain`; validates the selected surface config before compiling |
 | `check-app-access-token-env.mjs` / `check-release-access-token-env.mjs` | accept `--oem-domain`; verify the binding before token claims |
 | `check-oem-binding-standard.mjs` | catalog/set validation and resolved-profile provenance |
+| `register-module.mjs` | accepts `--oem-domain` to select the binding for registration and materialization; `--oem-config` remains a registration JSON override |
+| `oem-scaffold.mjs` | accepts `--key` only to create a new staged binding key |
 | `check-brand-domains.mjs` | family/customer-managed domain order and binding membership |
 
 Exit code `0` means every checked file was verified; a missing catalog may return `skipped` only
@@ -330,14 +342,14 @@ error, never a skip.
 ## 8. Acceptance Checklist
 
 - [ ] A release build names the OEM domain explicitly; no catalog-default fallback exists for release.
-- [ ] The domain resolves to exactly one release-enabled binding; key+domain agree; staged/unknown fail.
+- [ ] The domain resolves to exactly one release-enabled binding; staged/unknown/ambiguous domains fail, and no binding-key selector exists.
 - [ ] Every declared surface has a domain-named config file for every declared profile, with the exact computed name and extension.
 - [ ] The manifest records key/domain/binding digest/path and every file hash; the directory contains exactly the expected files.
 - [ ] The generated config file equals the canonical runtime carrier byte-for-byte.
 - [ ] Application code and runtime carrier names contain no OEM segment; only the OEM config set and release metadata do.
 - [ ] Each architecture target with a distinct runtime target/anchor/carrier is its own declared surface.
 - [ ] Token anchors, tenant, environment, deployment profile, and runtime target match the selected binding/surface/profile.
-- [ ] Public-token materialization requires an explicit OEM domain; a bare key or catalog default cannot generate.
+- [ ] Public-token materialization requires an explicit OEM domain; a binding-key selector or catalog default cannot generate.
 - [ ] Signed runtime access-token refresh calls the selected domain's own IAM API with the domain-local operator profile; a missing operator fails closed and never produces a token.
 - [ ] A domain-selected browser build asserts the surface config and carrier before compiling.
 - [ ] The generated OEM env file carries the selected binding's API base URL and application

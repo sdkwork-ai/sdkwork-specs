@@ -8,10 +8,10 @@
  *
  * Usage:
  *   node <sdkwork-specs>/tools/check-oem-binding-standard.mjs --root <repository>
- *   node <sdkwork-specs>/tools/check-oem-binding-standard.mjs --root <repository> --oem <key>
+ *   node <sdkwork-specs>/tools/check-oem-binding-standard.mjs --root <repository> --oem-domain <domain>
  *   node <sdkwork-specs>/tools/check-oem-binding-standard.mjs --root <repository> --json
  *   node <sdkwork-specs>/tools/check-oem-binding-standard.mjs --root <repository> \
- *     --oem <key> --release-context
+ *     --oem-domain <domain> --release-context
  */
 
 import { existsSync, readFileSync } from 'node:fs';
@@ -42,7 +42,7 @@ const PROFILE_PATTERN = /^(?:standalone|cloud)\.(?:development|test|staging|demo
 function parseArgs(argv) {
   const options = {
     root: process.cwd(),
-    oem: '',
+    domain: '',
     json: false,
     all: false,
     requireMaterialized: false,
@@ -67,12 +67,12 @@ function parseArgs(argv) {
       options.releaseContext = true;
       continue;
     }
-    if (token === '--root' || token === '--oem') {
+    if (token === '--root' || token === '--oem-domain') {
       const value = String(argv[index + 1] ?? '').trim();
       if (!value) {
         throw new Error(`${token} requires a value.`);
       }
-      options[token.slice(2)] = value;
+      options[token === '--oem-domain' ? 'domain' : 'root'] = value;
       index += 1;
       continue;
     }
@@ -263,7 +263,7 @@ function readResolvedValues(rootDir, deployment, profileId) {  const relative = 
 
 export function checkOemBindingStandard({
   rootDir = process.cwd(),
-  oem = '',
+  domain = '',
   env = process.env,
   all = false,
   requireMaterialized = false,
@@ -302,16 +302,19 @@ export function checkOemBindingStandard({
     };
   }
 
-  const selectedKey = String(oem ?? '').trim() || String(env?.SDKWORK_OEM ?? '').trim() || catalog.default;
   let selected;
   try {
-    selected = resolveSelectedOem({ rootDir: root, oem: selectedKey });
+    selected = resolveSelectedOem({
+      rootDir: root,
+      domain,
+      env: { SDKWORK_OEM_DOMAIN: String(env?.SDKWORK_OEM_DOMAIN ?? '').trim() },
+    });
   } catch (error) {
     failures.push({ scope: 'selection', reason: error instanceof Error ? error.message : String(error) });
     return {
       root,
       skipped: false,
-      selectedOem: selectedKey,
+      selectedOem: null,
       bindings: [...set.bindings.keys()],
       profiles: [],
       releaseReadiness: [],
@@ -369,8 +372,8 @@ export function checkOemBindingStandard({
       assertOemResolvedProfile({
         rootDir: root,
         profileId,
-        oem: selected.key,
-        env,
+        domain: selected.binding.brand.primaryDomain,
+        env: {},
         deploymentConfigPath: 'etc/sdkwork.deployment.config.json',
       });
     } catch (error) {
@@ -507,7 +510,10 @@ export function checkOemBindingStandard({
   for (const key of readinessKeys) {
     let ready = false;
     try {
-      verifyOemSurfaceConfigSetIntegrity({ rootDir: root, key });
+      verifyOemSurfaceConfigSetIntegrity({
+        rootDir: root,
+        domain: set.bindings.get(key).brand.primaryDomain,
+      });
       ready = true;
     } catch {
       ready = false;
@@ -529,7 +535,10 @@ export function checkOemBindingStandard({
         : false;
       if (!surfaceConfigReady.has(key)) {
         try {
-          verifyOemSurfaceConfigSetIntegrity({ rootDir: root, key });
+          verifyOemSurfaceConfigSetIntegrity({
+            rootDir: root,
+            domain: set.bindings.get(key).brand.primaryDomain,
+          });
           surfaceConfigPresent = true;
         } catch {
           surfaceConfigPresent = false;
@@ -572,7 +581,7 @@ function main() {
   const options = parseArgs(process.argv.slice(2));
   const result = checkOemBindingStandard({
     rootDir: options.root,
-    oem: options.oem,
+    domain: options.domain,
     all: options.all,
     requireMaterialized: options.requireMaterialized,
     releaseContext: options.releaseContext,

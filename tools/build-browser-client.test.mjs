@@ -188,7 +188,7 @@ test('materializeBrowserRuntimeEnv applies the selected OEM identity and origin'
     deploymentProfile: 'cloud',
     environment: 'production',
     repositoryRoot: root,
-    oem: 'acme',
+    oemDomain: 'acme.test',
   });
   assert.equal(value.SDKWORK_OEM, 'acme');
   assert.match(value.SDKWORK_OEM_BINDING_SHA256, /^[0-9a-f]{64}$/u);
@@ -220,7 +220,7 @@ test('materializeBrowserRuntimeEnv refuses a source recorded for another OEM', (
       deploymentProfile: 'cloud',
       environment: 'production',
       repositoryRoot: root,
-      oem: 'acme',
+      oemDomain: 'acme.test',
     }),
     /records SDKWORK_OEM=sdkwork, but the build selected acme/u,
   );
@@ -240,7 +240,7 @@ test('a staged binding cannot be built', async () => {
       dryRun: true,
       environment: 'prod',
       repositoryRoot: root,
-      oem: 'acme',
+      oemDomain: 'acme.test',
     }),
     /OEM binding acme is staged \(release\.enabled=false\) and cannot build/u,
   );

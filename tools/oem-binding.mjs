@@ -323,27 +323,16 @@ export function resolveOemKeyByDomain({ rootDir, domain = '', env = process.env,
   return matches[0];
 }
 
-export function resolveOemKey({ rootDir, oem = '', domain = '', env = process.env, catalog } = {}) {
+export function resolveOemKey({ rootDir, domain = '', env = process.env, catalog } = {}) {
   const loadedCatalog = catalog ?? loadOemCatalog(rootDir);
   const domainKey = resolveOemKeyByDomain({ rootDir, domain, env, catalog: loadedCatalog });
   if (!loadedCatalog) {
-    if (trim(oem) || domainKey) {
-      throw new OemBindingError(
-        `--oem ${trim(oem)} was requested, but ${OEM_CATALOG_RELATIVE_PATH} is missing.`,
-      );
-    }
     return null;
   }
-  const explicit = trim(oem) || trim(env?.SDKWORK_OEM);
-  if (domainKey && explicit && explicit !== domainKey) {
+  const key = domainKey || trim(loadedCatalog.default);
+  if (!key) {
     throw new OemBindingError(
-      `OEM key ${explicit} and OEM domain ${trim(domain) || trim(env?.[OEM_DOMAIN_ENV])} select different bindings (${domainKey}).`,
-    );
-  }
-  const key = domainKey || explicit || trim(loadedCatalog.default);
-  if (!explicit && !domainKey && !key) {
-    throw new OemBindingError(
-      `no OEM selected: pass --oem-domain or --oem, set ${OEM_DOMAIN_ENV} or SDKWORK_OEM, or declare a default in ${OEM_CATALOG_RELATIVE_PATH}.`,
+      `no OEM selected: pass --oem-domain <domain>, set ${OEM_DOMAIN_ENV}, or declare a default in ${OEM_CATALOG_RELATIVE_PATH}.`,
     );
   }
   if (!Object.hasOwn(loadedCatalog.oems, key)) {
@@ -359,17 +348,17 @@ export function resolveOemKey({ rootDir, oem = '', domain = '', env = process.en
  * Resolve the selected binding. Returns null when the repository has no OEM
  * catalog and no explicit selection; legacy repositories keep their behavior.
  */
-export function resolveSelectedOem({ rootDir, oem = '', domain = '', env = process.env } = {}) {
+export function resolveSelectedOem({ rootDir, domain = '', env = process.env } = {}) {
   const catalog = loadOemCatalog(rootDir);
   if (!catalog) {
-    if (trim(oem) || trim(domain) || trim(env?.[OEM_DOMAIN_ENV])) {
+    if (trim(domain) || trim(env?.[OEM_DOMAIN_ENV])) {
       throw new OemBindingError(
-        `--oem ${trim(oem)} was requested, but ${OEM_CATALOG_RELATIVE_PATH} is missing.`,
+        `--oem-domain ${trim(domain) || trim(env?.[OEM_DOMAIN_ENV])} was requested, but ${OEM_CATALOG_RELATIVE_PATH} is missing.`,
       );
     }
     return null;
   }
-  const key = resolveOemKey({ rootDir, oem, domain, env, catalog });
+  const key = resolveOemKey({ rootDir, domain, env, catalog });
   const binding = loadOemBinding(rootDir, key, { catalog });
   return {
     key,
@@ -391,14 +380,14 @@ export function resolveSelectedOem({ rootDir, oem = '', domain = '', env = proce
  * @param options - repository root, explicit domain, optional key, env
  * @returns the selected OEM binding with key, domain, digest, and path
  */
-export function resolveReleaseOem({ rootDir, oem = '', domain = '', env = process.env } = {}) {
+export function resolveReleaseOem({ rootDir, domain = '', env = process.env } = {}) {
   const explicitDomain = trim(domain) || trim(env?.[OEM_DOMAIN_ENV]);
   if (!explicitDomain) {
     throw new OemBindingError(
       `a release build requires an explicit OEM domain: pass --oem-domain <domain> or set ${OEM_DOMAIN_ENV}.`,
     );
   }
-  const selected = resolveSelectedOem({ rootDir, oem, domain: explicitDomain, env });
+  const selected = resolveSelectedOem({ rootDir, domain: explicitDomain, env });
   if (!selected) {
     throw new OemBindingError(
       `OEM domain ${normalizeOemDomain(explicitDomain)} was selected for a release build, but ${OEM_CATALOG_RELATIVE_PATH} is missing.`,
@@ -1303,7 +1292,6 @@ export function readResolvedOemProfile(rootDir, profileId, {
 export function assertOemResolvedProfile({
   rootDir,
   profileId,
-  oem = '',
   domain = '',
   env = process.env,
   deploymentConfigPath = 'etc/sdkwork.deployment.config.json',
@@ -1322,15 +1310,15 @@ export function assertOemResolvedProfile({
   }
   const recorded = trim(resolved?.values?.SDKWORK_OEM);
   const explicitDomain = trim(domain) || trim(env?.[OEM_DOMAIN_ENV]);
-  const key = trim(oem) || trim(env?.SDKWORK_OEM) || recorded || trim(catalog.default);
-  const selected = explicitDomain
+  const recordedDomain = trim(resolved?.values?.[OEM_DOMAIN_ENV]);
+  const selectionDomain = explicitDomain || recordedDomain;
+  const selected = selectionDomain
     ? resolveSelectedOem({
       rootDir,
-      oem: trim(oem) || trim(env?.SDKWORK_OEM) || '',
-      domain: explicitDomain,
-      env: { ...env, SDKWORK_OEM: '', SDKWORK_OEM_DOMAIN: '' },
+      domain: selectionDomain,
+      env: {},
     })
-    : resolveSelectedOem({ rootDir, oem: key, env });
+    : resolveSelectedOem({ rootDir, env: { ...env, [OEM_DOMAIN_ENV]: '' } });
   if (!resolved) {
     if (required) {
       throw new OemBindingError(`${profileId} has no resolved topology profile; run the topology env materializer.`);

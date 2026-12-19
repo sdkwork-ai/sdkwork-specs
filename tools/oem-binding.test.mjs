@@ -188,7 +188,7 @@ test('a repository without etc/oem keeps the legacy materialization', () => {
 test('the OEM layer wins over repository overrides and records the binding', () => {
   const root = createRoot();
   try {
-    materializeTopologyEnv({ root, oem: 'alpha' });
+    materializeTopologyEnv({ root, oemDomain: 'alpha.example.com' });
     const resolved = readFileSync(path.join(root, 'etc', 'topology', 'cloud.production.env'), 'utf8');
     assert.match(resolved, /^SDKWORK_OEM=alpha$/mu);
     assert.match(resolved, /^SDKWORK_OEM_BRAND_NAME=.*alpha workspace.*$/mu);
@@ -208,9 +208,9 @@ test('the OEM layer wins over repository overrides and records the binding', () 
 test('switching the selected OEM rewrites the same canonical profile paths', () => {
   const root = createRoot();
   try {
-    materializeTopologyEnv({ root, oem: 'alpha' });
+    materializeTopologyEnv({ root, oemDomain: 'alpha.example.com' });
     const alpha = readFileSync(path.join(root, 'etc', 'topology', 'cloud.production.env'), 'utf8');
-    materializeTopologyEnv({ root, oem: 'beta' });
+    materializeTopologyEnv({ root, oemDomain: 'beta.example.com' });
     const beta = readFileSync(path.join(root, 'etc', 'topology', 'cloud.production.env'), 'utf8');
     assert.match(alpha, /^SDKWORK_OEM=alpha$/mu);
     assert.match(beta, /^SDKWORK_OEM=beta$/mu);
@@ -225,10 +225,10 @@ test('switching the selected OEM rewrites the same canonical profile paths', () 
 test('check mode trusts the OEM recorded in the resolved profile and detects a foreign selection', () => {
   const root = createRoot();
   try {
-    materializeTopologyEnv({ root, oem: 'alpha' });
+    materializeTopologyEnv({ root, oemDomain: 'alpha.example.com' });
     materializeTopologyEnv({ root, check: true });
     assert.throws(
-      () => materializeTopologyEnv({ root, check: true, oem: 'beta' }),
+      () => materializeTopologyEnv({ root, check: true, oemDomain: 'beta.example.com' }),
       /missing or stale/u,
     );
   } finally {
@@ -247,7 +247,7 @@ test('a shared topology layer may not carry OEM-owned keys', () => {
       '',
     ].join('\n'));
     assert.throws(
-      () => materializeTopologyEnv({ root, oem: 'alpha' }),
+      () => materializeTopologyEnv({ root, oemDomain: 'alpha.example.com' }),
       /carries OEM-owned key\(s\) SDKWORK_DEPLOY_APPLICATION_ID/u,
     );
   } finally {
@@ -312,10 +312,13 @@ test('a binding rejects secret-shaped keys and a missing surface anchor', () => 
   }
 });
 
-test('unknown OEM keys fail instead of falling back', () => {
+test('unknown OEM domains fail instead of falling back', () => {
   const root = createRoot();
   try {
-    assert.throws(() => resolveSelectedOem({ rootDir: root, oem: 'gamma' }), /not declared/u);
+    assert.throws(
+      () => resolveSelectedOem({ rootDir: root, domain: 'gamma.example.com' }),
+      /not declared/u,
+    );
   } finally {
     rmSync(root, { force: true, recursive: true });
   }

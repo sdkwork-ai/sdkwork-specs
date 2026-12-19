@@ -40,8 +40,29 @@ function fail(message, details = []) {
   process.exit(1);
 }
 
+function scanScopedInventoryNormative(root) {
+  const apiPath = path.join(root, 'API_SPEC.md');
+  if (!fs.existsSync(apiPath)) return ['API_SPEC.md missing'];
+  const api = fs.readFileSync(apiPath, 'utf8');
+  const issues = [];
+  for (const required of [
+    '#### 10.4.1.1 Scoped AI Resource Administration',
+    '#### 10.4.1.2 Curated Stores And Resource Ownership',
+    'The platform view is explicit in the operation contract',
+    'must not be attributed to the requesting organization',
+  ]) {
+    if (!api.includes(required)) issues.push(`API resource-scope authority missing: ${required}`);
+  }
+  return issues;
+}
+
+function resourceScopePolicyProblems(root) {
+  return scanScopedInventoryNormative(root);
+}
+
 function scanSpecsNormative(root) {
   const issues = [];
+  issues.push(...scanScopedInventoryNormative(root));
   const apiSpec = path.join(root, 'API_SPEC.md');
   if (!fs.existsSync(apiSpec)) {
     issues.push('API_SPEC.md missing');

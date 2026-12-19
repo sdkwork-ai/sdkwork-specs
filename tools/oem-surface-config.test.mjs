@@ -199,10 +199,6 @@ test('the OEM domain is the explicit release selection and names the config file
       () => resolveReleaseOem({ rootDir: root, domain: 'staged.example.com' }),
       /staged/u,
     );
-    assert.throws(
-      () => resolveSelectedOem({ rootDir: root, oem: 'acme', domain: 'staged.example.com' }),
-      /select different bindings/u,
-    );
     const name = oemSurfaceConfigFileName({
       domain: 'acme.example.com',
       surfaceId: 'app-pc',
@@ -218,8 +214,8 @@ test('the OEM domain is the explicit release selection and names the config file
 test('surface configs are named by domain, match the carrier, and fail when tampered', () => {
   const root = createRoot();
   try {
-    materializeTopologyEnv({ root, oem: 'acme' });
-    materializeClientEnv({ rootDir: root, oem: 'acme', oemDomain: 'acme.example.com' });
+    materializeTopologyEnv({ root, oemDomain: 'acme.example.com' });
+    materializeClientEnv({ rootDir: root, oemDomain: 'acme.example.com' });
     const result = materializeOemSurfaceConfigs({
       rootDir: root,
       oemDomain: 'acme.example.com',

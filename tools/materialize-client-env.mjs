@@ -56,7 +56,6 @@ export function parseClientEnvArgs(argv) {
     check: false,
     environments: [],
     surfaces: [],
-    oem: '',
   };
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index];
@@ -77,7 +76,7 @@ export function parseClientEnvArgs(argv) {
       index += 1;
       continue;
     }
-    if (token === '--root' || token === '--config' || token === '--oem' || token === '--oem-domain') {
+    if (token === '--root' || token === '--config' || token === '--oem-domain') {
       const value = String(argv[index + 1] ?? '').trim();
       if (!value) {
         throw new Error(`${token} requires a value.`);
@@ -1119,7 +1118,6 @@ export function materializeClientEnv({
   check = false,
   environments = [],
   surfaces = [],
-  oem = '',
   oemDomain = '',
   collect = false,
   env = process.env,
@@ -1172,24 +1170,17 @@ export function materializeClientEnv({
       config,
       profileId,
     });
-    const recordedOem = String(sourceProfile.values.SDKWORK_OEM ?? '').trim();
     const recordedDomain = String(sourceProfile.values.SDKWORK_OEM_DOMAIN ?? '').trim();
-    let selectionOem = String(oem ?? '').trim() || String(env?.SDKWORK_OEM ?? '').trim();
     let selectionDomain = String(oemDomain ?? '').trim()
       || String(env?.SDKWORK_OEM_DOMAIN ?? '').trim();
-    if (!selectionOem && !selectionDomain) {
-      selectionOem = recordedOem;
+    if (!selectionDomain) {
       selectionDomain = recordedDomain;
-      if (!selectionOem && !selectionDomain) {
-        selectionOem = String(oemCatalog?.default ?? '').trim();
-      }
     }
     const selectedOem = oemCatalog
       ? resolveSelectedOem({
         rootDir: normalizedRoot,
-        oem: selectionOem,
         domain: selectionDomain,
-        env: { ...env, SDKWORK_OEM: '', SDKWORK_OEM_DOMAIN: '' },
+        env: { ...env, SDKWORK_OEM_DOMAIN: '' },
       })
       : null;
     assertOemProfileSelection({
@@ -1426,13 +1417,11 @@ function runCli() {
     check: options.check,
     environments: options.environments,
     surfaces: options.surfaces,
-    oem: options.oem,
     oemDomain: options.oemDomain,
   });
   const scope = [
     options.environments.length > 0 ? `environments: ${options.environments.join(', ')}` : '',
     options.surfaces.length > 0 ? `surfaces: ${options.surfaces.join(', ')}` : '',
-    options.oem ? `oem: ${options.oem}` : '',
     options.oemDomain ? `oemDomain: ${options.oemDomain}` : '',
   ].filter(Boolean).join('; ');
   console.log(

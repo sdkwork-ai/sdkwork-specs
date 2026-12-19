@@ -95,7 +95,10 @@ export function runReleaseAccessTokenHook({
       );
     }
     selectedOem = resolveReleaseOem({ rootDir: root, domain, env });
-    verifyOemSurfaceConfigSetIntegrity({ rootDir: root, key: selectedOem.key });
+    verifyOemSurfaceConfigSetIntegrity({
+      rootDir: root,
+      domain: selectedOem.binding.brand.primaryDomain,
+    });
   } else if (domain) {
     resolveReleaseOem({ rootDir: root, domain, env });
   }
@@ -128,7 +131,6 @@ export function runReleaseAccessTokenHook({
     surfaceIds: chosenSurfaceIds,
     env,
     requireAnchor: true,
-    oem: selectedOem?.key ?? '',
     oemDomain: domain,
   });
 
@@ -139,7 +141,6 @@ export function runReleaseAccessTokenHook({
     rootDir: root,
     check: true,
     surfaces: chosenSurfaceIds,
-    oem: selectedOem?.key ?? '',
     oemDomain: domain,
     env,
   });

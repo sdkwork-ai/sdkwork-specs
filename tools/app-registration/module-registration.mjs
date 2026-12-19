@@ -56,8 +56,8 @@ import { registerApplications } from './register.mjs';
 import { createApplicationAccessToken } from '../app-access-token.mjs';
 import {
   oemBindingDigest,
-  loadOemBinding,
   loadOemCatalog,
+  resolveSelectedOem,
 } from '../oem-binding.mjs';
 
 const MODULE_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -217,25 +217,30 @@ function hostOfUrl(value) {
  * the module has no OEM catalog; a module that has one and selects nothing uses
  * the catalog default, exactly like the materializers.
  */
-export function loadOemRegistrationContext({ moduleRoot, environment, oem = '', env = process.env } = {}) {
+export function loadOemRegistrationContext({ moduleRoot, environment, oemDomain = '', env = process.env } = {}) {
   const catalog = loadOemCatalog(moduleRoot);
   if (!catalog) {
-    if (trim(oem)) {
+    if (trim(oemDomain) || trim(env?.SDKWORK_OEM_DOMAIN)) {
       throw new RegistrationConfigurationError(
-        `--oem ${trim(oem)} was requested, but etc/oem/oem.catalog.json is missing`,
+        `--oem-domain ${trim(oemDomain) || trim(env?.SDKWORK_OEM_DOMAIN)} was requested, but etc/oem/oem.catalog.json is missing`,
       );
     }
     return null;
   }
-  const key = trim(oem) || trim(env.SDKWORK_OEM) || trim(catalog.default);
-  const binding = loadOemBinding(moduleRoot, key, { catalog });
+  const selected = resolveSelectedOem({
+    rootDir: moduleRoot,
+    domain: oemDomain,
+    env,
+  });
+  const key = selected.key;
+  const binding = selected.binding;
   const envBinding = binding.environments?.[environment];
   if (!envBinding) {
     throw new RegistrationConfigurationError(
       `OEM ${key} has no environments.${environment} binding`,
     );
   }
-  const bindingPath = path.join(moduleRoot, 'etc', 'oem', catalog.oems[key].binding);
+  const bindingPath = selected.bindingPath;
   return {
     key,
     binding,
@@ -310,10 +315,10 @@ export function writeOemBindingAnchors({ moduleRoot, oemContext, report, materia
   return { changed, skipped, bindingPath };
 }
 
-function runOemMaterialization(moduleRoot, oemKey, oemDomain) {
+function runOemMaterialization(moduleRoot, oemDomain) {
   const steps = [
-    ['materialize-topology-env.mjs', '--oem', oemKey, '--oem-domain', oemDomain],
-    ['materialize-client-env.mjs', '--oem', oemKey, '--oem-domain', oemDomain],
+    ['materialize-topology-env.mjs', '--oem-domain', oemDomain],
+    ['materialize-client-env.mjs', '--oem-domain', oemDomain],
   ];
   for (const [tool, ...toolArgs] of steps) {
     const result = spawnSync(process.execPath, [path.join(TOOLS_DIR, tool), '--root', moduleRoot, ...toolArgs], {
@@ -325,7 +330,7 @@ function runOemMaterialization(moduleRoot, oemKey, oemDomain) {
     if (result.error) throw result.error;
     if (result.status !== 0) {
       throw new RegistrationConfigurationError(
-        `${tool} failed for OEM ${oemKey} with exit code ${result.status ?? 1}`,
+        `${tool} failed for OEM domain ${oemDomain} with exit code ${result.status ?? 1}`,
       );
     }
   }
@@ -630,7 +635,7 @@ export async function registerModule(options = {}, deps = {}) {
   const oemContext = loadOemRegistrationContext({
     moduleRoot,
     environment,
-    oem: options.oem,
+    oemDomain: options.oemDomain,
     env: deps.env ?? process.env,
   });
   let oemConfig = options.oemConfig;
@@ -658,7 +663,7 @@ export async function registerModule(options = {}, deps = {}) {
   }
   if (oemContext && authMode !== 'operator') {
     throw new RegistrationConfigurationError(
-      `--oem ${oemContext.key} requires --auth operator; a USER publication must not write the shared OEM binding`,
+      `--oem-domain ${oemContext.binding.brand.primaryDomain} requires --auth operator; a USER publication must not write the shared OEM binding`,
     );
   }
   const oem = resolveModuleOemSettings({
@@ -868,7 +873,6 @@ export async function registerModule(options = {}, deps = {}) {
     }
   runOemMaterialization(
     moduleRoot,
-    oemContext.key,
     trim(oemContext.binding?.brand?.primaryDomain) || trim(process.env.SDKWORK_OEM_DOMAIN),
   );
   }
@@ -1161,8 +1165,8 @@ export function parseArgs(argv) {
         options.oemConfig = JSON.parse(fs.readFileSync(path.resolve(valueOf(index, arg)), 'utf8'));
         index += 1;
         break;
-      case '--oem':
-        options.oem = valueOf(index, arg);
+      case '--oem-domain':
+        options.oemDomain = valueOf(index, arg);
         index += 1;
         break;
       case '--username':
@@ -1297,7 +1301,7 @@ Identity:
                            native target must be named explicitly.
 
 OEM / cluster:
-  --oem <key>              Select an etc/oem/<key>/oem.json deployment binding
+  --oem-domain <domain>    Select the etc/oem/<key>/oem.json binding by its primary domain
   --api-domain <host>      One gateway origin for Deploy + IAM
   --deploy-base-url <url>  Explicit Deploy app-api origin
   --iam-base-url <url>     Explicit IAM backend origin

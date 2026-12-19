@@ -47,10 +47,14 @@ Rules:
   key placeholders survive. `--environment <lifecycle>`
   (repeatable or comma-separated) limits materialization to that lifecycle's
   profiles, so one environment's deploy anchor never overwrites another's
-  committed profile files. `--oem <key>` (or `SDKWORK_OEM`) and
-  `--oem-domain <domain>` (or `SDKWORK_OEM_DOMAIN`) select one
-  `etc/oem/<key>/oem.json` binding; the selected binding's brand, API origin,
+  committed profile files. `--oem-domain <domain>` (or `SDKWORK_OEM_DOMAIN`) selects one
+  `etc/oem/<key>/oem.json` binding by its normalized `brand.primaryDomain`; the
+  binding key in the path and the recorded `SDKWORK_OEM` provenance are never
+  CLI or environment selectors. The selected binding's brand, API origin,
   tenant scope, and per-surface anchors drive the token and OEM identity keys.
+  Token generation requires an explicit domain; check mode without a domain may
+  use the resolved topology profile's recorded `SDKWORK_OEM_DOMAIN`, never select
+  from `SDKWORK_OEM`.
   When the binding declares localized brand/vendor names it also projects the
   per-locale `*_BRAND_NAME_<TOKEN>` / `*_VENDOR_NAME_<TOKEN>` keys and
   `*_OEM_LOCALES`. A profile recorded for another binding fails closed
@@ -85,8 +89,9 @@ Rules:
 - `check-oem-binding-standard.mjs` validates the `etc/oem` catalog and every
   binding as a set (unique keys, anchors, lifecycle API origins, surface domains,
   database profile references, non-secret references), then proves the resolved
-  profile matrix belongs to the selected binding by `SDKWORK_OEM` and binding
-  digest. It exits non-zero with the binding, profile, and offending key named.
+  profile matrix belongs to the domain-selected binding by checking its recorded
+  `SDKWORK_OEM` and binding digest as provenance. It exits non-zero with the
+  binding, profile, and offending key named.
   `--all` reports release readiness (release-enabled, materialized) for every
   binding; `--require-materialized` additionally fails each release-enabled
   binding that has no materialized resolved profile **or** complete domain-named
@@ -131,12 +136,17 @@ Rules:
   anchors untouched unless `--materialize-user` asks for a local
   materialization. `--ownership organization --organization-id <org>` registers the same module at organization isolation (IAM `ownershipScope=ORGANIZATION`, data scope `organization:<org>`). OEM clusters switch one configuration: `--api-domain`
   (Deploy + IAM origin), `--brand`, `--domain-suffix`/`--domain-pattern`, or one
-  `--oem-config` JSON (`oem.example.json` in the tool directory). See
+  `--oem-config` JSON (`oem.example.json` in the tool directory). A repository OEM
+  binding is selected only with `--oem-domain <domain>` (or `SDKWORK_OEM_DOMAIN`);
+  the binding key in `etc/oem/<key>/oem.json` and recorded `SDKWORK_OEM` provenance
+  are never CLI or environment selectors, and `--oem-config` does not replace the domain
+  selector. See
   `APPLICATION_FACTORY_DEPLOYMENT_SPEC.md` §14. `--audit` classifies every root before running; `--default-app-type`/`--default-permission-scope` cover manifests the SDKWork generator did not write; `--iam-transport auto` (default) reconciles older gateways that expose only the legacy tenant-application route. The deploy application kind is derived from the manifest surface (`runtime.family`/`runtime.framework`, `clientArchitectures`, `publish.platforms`), never from `app.appType` or a default: a Flutter root becomes `FLUTTER_APP` and a mini program becomes `WECHAT_MINIPROGRAM`/`DOUYIN_MINIPROGRAM`, and an unclassifiable root fails with the conflicting fact named. `--deploy-app-kind <kind>` records an explicit choice for a genuinely multi-surface root, and `--fix-app-types` repairs only a contradicted `app.appType`. Re-running against a draft row registered under the wrong kind can correct it in place with `--repair-app-kind` (a guarded `apps.update` the API refuses once the app has platform targets or releases) and re-provisions the IAM installation type; without the flag the mismatch still fails closed. The same correction is offered as "correct app type" on a draft row in the App Center console. `--token-out` derives its `runtime_target` claim from the surface declaration, then an unambiguous kind default, and requires `--runtime-target` for a Flutter or native target.
 
 - `register-workspace.mjs` runs that same module initializer for every
   `sdkwork-*` repository in the workspace, so a new module needs no bespoke
-  command. It forwards the operator/OEM flags, stops on the first failing module
+  command. It forwards operator and OEM domain flags (including `--oem-domain`),
+  stops on the first failing module
   in the summary, and `--print-audiences` emits the
   `GATEWAY_IAM_ALLOWED_AUDIENCES=<anchors>` line an OEM cluster must merge.
   USER self-publication stays per module (`--auth user`) because the login token
@@ -160,7 +170,7 @@ Rules:
   with no source the item fails at plan time. It then writes
   `SDKWORK_DEPLOY_APPLICATION_ID` into the authored topology override layer and
   re-runs `materialize-topology-env.mjs` plus `materialize-client-env.mjs`. With
-  `--oem <key>` the same run reads that customer's Deploy/IAM origins, tenant,
+  `--oem-domain <domain>` the same run reads that customer's Deploy/IAM origins, tenant,
   and domain pattern from `etc/oem/<key>/oem.json`, writes every returned anchor
   into the binding instead of the shared override layer, and re-materializes the
   selected binding. It
@@ -437,19 +447,19 @@ node ../sdkwork-specs/tools/register-module.mjs \
 
 # OEM customer binding: endpoints, tenant, domain, and anchors from etc/oem/<key>/oem.json
 node ../sdkwork-specs/tools/register-module.mjs \
-  --environment production --auth operator --oem acme \
+  --environment production --auth operator --oem-domain acme.example.com \
   --username operator --password "$SDKWORK_IAM_OPERATOR_PASSWORD"
 
 # Verify one OEM binding and its resolved profiles
-node ../sdkwork-specs/tools/check-oem-binding-standard.mjs --root . --oem acme
-node ../sdkwork-specs/tools/check-release-access-token-env.mjs --root . --oem acme
+node ../sdkwork-specs/tools/check-oem-binding-standard.mjs --root . --oem-domain acme.example.com
+node ../sdkwork-specs/tools/check-release-access-token-env.mjs --root . --oem-domain acme.example.com
 
 # Release closure across every binding: readiness plus a materialized profile per release-enabled OEM
 node ../sdkwork-specs/tools/check-oem-binding-standard.mjs --root . --all --require-materialized
 
 # Build one white-label browser artifact with the OEM binding as the cloud API authority
 node ../sdkwork-specs/tools/build-browser-client.mjs --root . --architecture pc \
-  --deployment-profile cloud --environment production --oem acme
+  --deployment-profile cloud --environment production --oem-domain acme.example.com
 
 # Organization isolation: non-zero organization id, ORGANIZATION ownership
 node ../sdkwork-specs/tools/register-module.mjs \

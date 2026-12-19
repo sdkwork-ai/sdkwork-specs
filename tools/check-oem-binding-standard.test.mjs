@@ -114,19 +114,19 @@ function createRoot() {
   write(root, 'etc/oem/beta/oem.json', JSON.stringify(binding('beta', {
     repository: '9201', surface: '9202', tenant: '200001',
   }), null, 2));
-  materializeTopologyEnv({ root, oem: 'alpha' });
+  materializeTopologyEnv({ root, oemDomain: 'alpha.example.com' });
   return root;
 }
 
 test('the gate passes the selected binding and fails a foreign selection', () => {
   const root = createRoot();
   try {
-    const ok = checkOemBindingStandard({ rootDir: root, oem: 'alpha' });
+    const ok = checkOemBindingStandard({ rootDir: root, domain: 'alpha.example.com' });
     assert.equal(ok.failures.length, 0, JSON.stringify(ok.failures));
     assert.equal(ok.selectedOem, 'alpha');
     assert.equal(ok.profiles.length, 2);
 
-    const foreign = checkOemBindingStandard({ rootDir: root, oem: 'beta' });
+    const foreign = checkOemBindingStandard({ rootDir: root, domain: 'beta.example.com' });
     assert.ok(foreign.failures.length > 0);
     assert.match(JSON.stringify(foreign.failures), /SDKWORK_OEM=alpha/u);
   } finally {
@@ -141,7 +141,7 @@ test('the gate fails a binding change that the resolved profile does not carry',
     const alpha = JSON.parse(readFileSync(bindingPath, 'utf8'));
     alpha.brand.displayName = 'Renamed Alpha';
     writeFileSync(bindingPath, JSON.stringify(alpha, null, 2));
-    const result = checkOemBindingStandard({ rootDir: root, oem: 'alpha' });
+    const result = checkOemBindingStandard({ rootDir: root, domain: 'alpha.example.com' });
     assert.ok(result.failures.length > 0);
     assert.match(JSON.stringify(result.failures), /binding digest|BRAND_NAME/u);
   } finally {

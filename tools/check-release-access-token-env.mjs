@@ -50,7 +50,6 @@ function parseArgs(argv) {
     allowNoSurfaces: false,
     requireAnchor: false,
     surfaceIds: [],
-    oem: '',
     oemDomain: '',
   };
   for (let index = 0; index < argv.length; index += 1) {
@@ -69,15 +68,13 @@ function parseArgs(argv) {
       options.requireAnchor = true;
       continue;
     }
-    if (token === '--root' || token === '--profiles' || token === '--surface' || token === '--oem' || token === '--oem-domain') {
+    if (token === '--root' || token === '--profiles' || token === '--surface' || token === '--oem-domain') {
       const value = String(argv[index + 1] ?? '').trim();
       if (!value) throw new Error(`${token} requires a value.`);
       if (token === '--root') {
         options.root = path.resolve(value);
       } else if (token === '--profiles') {
         options.profiles = value.split(',').map((profile) => profile.trim()).filter(Boolean);
-      } else if (token === '--oem') {
-        options.oem = value;
       } else if (token === '--oem-domain') {
         options.oemDomain = value;
       } else {
@@ -166,7 +163,6 @@ export function checkReleaseAccessTokenEnv(
     requireAnchor = false,
     surfaceIds = [],
     env = process.env,
-    oem = '',
     oemDomain = '',
   } = {},
 ) {
@@ -198,7 +194,6 @@ export function checkReleaseAccessTokenEnv(
       assertOemResolvedProfile({
         rootDir: root,
         profileId,
-        oem,
         domain: oemDomain,
         env,
         deploymentConfigPath: DEFAULT_DEPLOYMENT_CONFIG_PATH,
@@ -398,7 +393,7 @@ function main() {
     allowNoSurfaces: options.allowNoSurfaces,
     requireAnchor: options.requireAnchor,
     surfaceIds: options.surfaceIds,
-    oem: options.oem,
+    oemDomain: options.oemDomain,
   });
   if (options.json) {
     console.log(JSON.stringify(result, null, 2));

@@ -30,7 +30,7 @@ deploy-standard.sh --module-root ../../sdkwork-api-cloud-gateway \
 
 # 3. A new OEM customer on a new server.
 deploy-standard.sh --module-root . --environment production \
-    --host ssh://ops@10.0.0.9 --oem acme --yes
+    --host ssh://ops@10.0.0.9 --oem-domain acme.com --yes
 ```
 
 `deploy-assess.sh --json` emits the same checks for CI.
@@ -113,6 +113,6 @@ COLD_RELEASE_LINK_SECONDS=300 WARM_RELEASE_LINK_SECONDS=60 deploy-assess.sh ...
 - The ETA models the upload, load, and deploy stages. A source change pays the
   cargo link and image build *before* the assessment can run, which is why those
   two are reported separately rather than folded into the total.
-- `--oem <key>` reads `etc/oem/<key>/oem.json` and never writes it back;
+- `--oem-domain <domain>` resolves the binding by its primary domain and never writes it back;
   writing anchors belongs to the registrar (`APPLICATION_FACTORY_DEPLOYMENT_SPEC.md`
   §14.3).

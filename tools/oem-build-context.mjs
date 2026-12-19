@@ -65,13 +65,11 @@ export function prepareOemBuildContext({
   const selectedOem = resolveReleaseOem({ rootDir: root, domain, env });
   const topology = materializeTopologyEnv({
     root,
-    oem: selectedOem.key,
     oemDomain: domain,
     check,
   });
   const carriers = materializeClientEnv({
     rootDir: root,
-    oem: selectedOem.key,
     oemDomain: domain,
     check,
     env,

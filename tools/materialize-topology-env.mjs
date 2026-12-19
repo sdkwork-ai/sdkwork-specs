@@ -47,7 +47,7 @@ const SECRET_FILE_SUFFIX = /_(?:FILE|PATH)$/u;
 const INTERPOLATION_PATTERN = /\$\{([A-Z0-9_]+)\}/gu;
 
 function parseArgs(argv) {
-  const options = { root: process.cwd(), profile: '', check: false, oem: '', oemDomain: '' };
+  const options = { root: process.cwd(), profile: '', check: false, oemDomain: '' };
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index];
     if (token === '--') continue;
@@ -55,7 +55,7 @@ function parseArgs(argv) {
       options.check = true;
       continue;
     }
-    if (token === '--root' || token === '--profile' || token === '--oem' || token === '--oem-domain') {
+    if (token === '--root' || token === '--profile' || token === '--oem-domain') {
       const value = String(argv[index + 1] ?? '').trim();
       if (!value) {
         throw new Error(`${token} requires a value.`);
@@ -237,7 +237,7 @@ function renderResolved({ profileId, expanded, winningLayer, layers }, { relativ
   return `${lines.join('\n')}\n`;
 }
 
-export function materializeTopologyEnv({ root = process.cwd(), profile = '', check = false, oem = '', oemDomain = '' } = {}) {
+export function materializeTopologyEnv({ root = process.cwd(), profile = '', check = false, oemDomain = '' } = {}) {
   const rootDir = path.resolve(root);
   const etcDir = path.join(rootDir, 'etc');
   const deploymentConfigPath = path.join(etcDir, 'sdkwork.deployment.config.json');
@@ -259,7 +259,6 @@ export function materializeTopologyEnv({ root = process.cwd(), profile = '', che
   const topologySpec = readTopologySpec(rootDir);
   const materialization = readMaterialization(rootDir);
   const catalog = loadOemCatalog(rootDir);
-  const explicitOem = String(oem ?? '').trim() || String(process.env.SDKWORK_OEM ?? '').trim();
   const explicitDomain = String(oemDomain ?? '').trim() || String(process.env.SDKWORK_OEM_DOMAIN ?? '').trim();
   const results = [];
   for (const profileId of profiles) {
@@ -297,24 +296,21 @@ export function materializeTopologyEnv({ root = process.cwd(), profile = '', che
     }
 
     // The OEM binding is the highest-precedence source layer. During --check
-    // without an explicit selection, honour the key recorded in the resolved
+    // without an explicit selection, honour the domain recorded in the resolved
     // file so the command verifies the artifact that exists instead of silently
     // switching the repository to its default customer.
-    let selectedOemKey = explicitOem;
     let selectedOemDomain = explicitDomain;
-    if (!selectedOemKey && !selectedOemDomain && check && catalog) {
+    if (!selectedOemDomain && check && catalog) {
       const resolvedPath = path.join(topologyDir, `${profileId}.env`);
       if (existsSync(resolvedPath)) {
         const resolvedValues = parseClientEnvDotenv(readFileSync(resolvedPath, 'utf8'));
-        selectedOemKey = String(resolvedValues.SDKWORK_OEM ?? '').trim();
         selectedOemDomain = String(resolvedValues.SDKWORK_OEM_DOMAIN ?? '').trim();
       }
     }
     const selectedOem = resolveSelectedOem({
       rootDir,
-      oem: selectedOemKey,
       domain: selectedOemDomain,
-      env: { ...process.env, SDKWORK_OEM: '', SDKWORK_OEM_DOMAIN: '' },
+      env: { ...process.env, SDKWORK_OEM_DOMAIN: '' },
     });
     if (selectedOem) {
       for (const layer of layers) {

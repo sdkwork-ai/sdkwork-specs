@@ -1249,6 +1249,55 @@ Rules:
   without a registry entry, or a registry entry without a matching operation, is a defect that
   the same change `MUST` repair.
 
+#### 10.4.1.1 Scoped AI Resource Administration
+
+AI resources (agents, expert divisions/teams, skills, MCP servers and connectors, plugins,
+application listings, knowledge spaces and their documents, sources, and indexes) are
+resource data, not dictionary fallback. The own resource lane applies to the resource's
+mutation, authorization, ownership, release and installation checks; an explicit catalog
+read of public/seed records is not a resource fallback. Admin lists, detail, counts,
+related-child lookups, filters, cursors and export start from the same resolved scope.
+The client cannot send an organization selector, alternate to a deployment default, or
+select all organizations with `0`. Tenant-global shared shelves are a declared, separately
+readable shelf, not rows to splice into an organization's inventory.
+
+A first-party `backend-admin` console may offer a separately named, permission-gated
+`platform` inventory view only when the server confirms a platform staff credential,
+a current `platform_super_admin` grant and the specific read permission for that view.
+The platform view is explicit in the operation contract, never the default response to
+an omitted organization or a generic list query. A `TENANT` or `ORGANIZATION` credential
+does not acquire it by sending `platform`. Platform inventory is read-only; mutation,
+save, publish, install, reveal-credential and policy-write actions still require a
+specific authorized tenant/organization target. A foreign target is denied independently
+of the view. An organization admin or ordinary tenant user cannot use the platform
+view to enumerate private resources even if its read permission matches.
+Shared/public market discovery is a separate surface and grant; its matching title or
+`public` visibility does not make an owned resource readable from the inventory.
+
+Cross-organization administration requires a server-authenticated platform staff actor
+and a separately declared, permission-gated read operation. An organization admin, an
+ordinary platform system administrator holding bounded operational permissions, an
+application bootstrap owner, an API key, or an unverified role code cannot acquire this
+scope. A super-admin grant alone also does not confer it: the effective grant must allow
+the operation and evidence must identify the platform actor, authorized scope and trace.
+The read scope may include all organizations within the verified platform authority,
+but is never inherited by writes, credentials, private records or per-user libraries.
+The operation is declared in the owning contract and its response is read-only. When
+that server state is unavailable, fail closed or expose an honest unavailable state.
+
+#### 10.4.1.2 Curated Stores And Resource Ownership
+
+A tenant-wide curated storefront is not an organization's owned inventory. Market
+collections and featured slots whose schema has only a verified `tenant_id` binding
+must not be attributed to the requesting organization. Publish an explicit
+tenant-curated read/product model: a `TENANT` session reads the `0` curated catalog,
+while an `ORGANIZATION` admin session returns an unavailable curated surface unless
+the owning contract separately declares and authorizes a tenant-curated read. That
+read never includes supplier drafts, work queues, moderation notes, grant records,
+installation sets, or private files. Generic `tenant`/`public` plugin and listing
+visibility controls discovery, not resource ownership. Collections in an
+organization's library remain owner-scoped even if a promoted item is tenant-shared.
+
 #### 10.4.2 Declared Tenant-Global Fallback For Organization Logins
 
 `organization_id = 0` is the **tenant-global** bucket of the verified tenant. Its rows are

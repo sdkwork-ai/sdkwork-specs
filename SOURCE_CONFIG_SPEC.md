@@ -126,7 +126,7 @@ Rules:
   `etc/topology/environments/<environment>.base.env`,
   `etc/topology/<deployment-profile>.base.env`, and
   `etc/topology/overrides/<profile-id>.env`; when the repository declares
-  `etc/oem/oem.catalog.json`, the selected `etc/oem/<key>/oem.json` binding is
+  `etc/oem/oem.catalog.json`, the domain-selected `etc/oem/<key>/oem.json` binding is
   the highest-precedence source layer (`OEM_DEPLOYMENT_SPEC.md` §5). The
   resolved file is produced by `tools/materialize-topology-env.mjs`
   (`ENVIRONMENT_SPEC.md` §5.1.7.1).
@@ -229,8 +229,10 @@ Bootstrap resolves configuration in this order, with later explicit sources over
 1. Source `etc/` profile selected by typed `environment`, `deploymentProfile`, and `runtimeTarget`.
 2. The selected OEM deployment binding (`etc/oem/<key>/oem.json`, `OEM_DEPLOYMENT_SPEC.md`), when
    the repository declares `etc/oem/oem.catalog.json`. It is the highest source layer for
-   OEM-owned keys (brand, public origins, anchors, tenant, cluster/database profile) and is proven
-   by the `SDKWORK_OEM`/digest the resolved profile records.
+   OEM-owned keys (brand, public origins, anchors, tenant, cluster/database profile). The binding is
+   selected only by `--oem-domain <domain>` or `SDKWORK_OEM_DOMAIN`; the resolved profile records
+   `SDKWORK_OEM_DOMAIN`, the provenance key `SDKWORK_OEM`, and the binding digest. A recorded
+   `SDKWORK_OEM` value proves which binding produced the file and `MUST NOT` be used as a selector.
 3. Installed/operator config at the canonical `RUNTIME_DIRECTORY_SPEC.md` path.
 4. Secret manager or referenced secret files.
 5. Process environment overrides.

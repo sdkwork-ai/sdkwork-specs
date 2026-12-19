@@ -32,6 +32,7 @@ import { fileURLToPath } from 'node:url';
 
 import { CLIENT_ENV_PROFILE_IDS, materializeClientEnv } from './materialize-client-env.mjs';
 import {
+  loadOemBinding,
   loadOemCatalog,
   normalizeOemDomain,
   OEM_DOMAIN_ENV,
@@ -242,7 +243,6 @@ export function materializeOemSurfaceConfigs({
   // is the source of the domain-named configuration set.
   const carriers = materializeClientEnv({
     rootDir: root,
-    oem: selectedOem.key,
     oemDomain: domain,
     env,
     collect: true,
@@ -419,24 +419,26 @@ export function assertOemSurfaceConfigFile({
  * file's hash is checked against the manifest; the manifest's OEM identity is
  * checked against the binding. This is the repo-wide readiness form that lets
  * every release-enabled OEM keep its own domain-named set side by side.
- * @param options - root, binding key, and optional domain
+ * @param options - root and OEM registrable domain
  * @returns the verified manifest and file count
  */
 export function verifyOemSurfaceConfigSetIntegrity({
   rootDir = process.cwd(),
-  key = '',
   domain = '',
 } = {}) {
   const root = path.resolve(rootDir);
+  const normalizedDomain = normalizeOemDomain(domain);
   const selectedOem = resolveSelectedOem({
     rootDir: root,
-    oem: key,
-    env: { ...process.env, SDKWORK_OEM: '', SDKWORK_OEM_DOMAIN: '' },
+    domain: normalizedDomain,
+    env: { SDKWORK_OEM_DOMAIN: '' },
   });
   if (!selectedOem) {
-    throw new Error(`OEM binding ${JSON.stringify(key)} is not declared.`);
+    throw new Error(`OEM domain ${JSON.stringify(domain)} is not declared.`);
   }
-  const normalizedDomain = normalizeOemDomain(domain || selectedOem.binding.brand.primaryDomain);
+  if (normalizeOemDomain(selectedOem.binding.brand.primaryDomain) !== normalizedDomain) {
+    throw new Error(`OEM binding ${selectedOem.key} does not declare domain ${normalizedDomain}.`);
+  }
   const materialization = readMaterialization(root);
   if (!materialization) {
     throw new Error('etc/client-env.materialization.json is missing.');
@@ -544,16 +546,15 @@ function runCli() {
     let verified = 0;
     let staged = 0;
     for (const key of Object.keys(catalog.oems)) {
-      const selected = resolveSelectedOem({
-        rootDir: root,
-        oem: key,
-        env: { ...process.env, SDKWORK_OEM: '', SDKWORK_OEM_DOMAIN: '' },
-      });
-      if (selected.binding.release?.enabled === false) {
+      const binding = loadOemBinding(root, key, { catalog });
+      if (binding.release?.enabled === false) {
         staged += 1;
         continue;
       }
-      const result = verifyOemSurfaceConfigSetIntegrity({ rootDir: root, key });
+      const result = verifyOemSurfaceConfigSetIntegrity({
+        rootDir: root,
+        domain: binding.brand.primaryDomain,
+      });
       verified += result.fileCount;
     }
     console.log(

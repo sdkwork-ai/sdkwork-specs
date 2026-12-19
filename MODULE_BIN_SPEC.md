@@ -529,8 +529,9 @@ Rules:
 - An OEM-hosting module `MUST` accept `--oem-domain <domain>` on its online build,
   package, image, and installer entrypoints and forward the explicit value to the
   owning build lane. A release build/package `MUST` fail before output when the
-  value is missing; the catalog default and `SDKWORK_OEM` alone are not release
-  selections. The lane `MUST` resolve the release-enabled binding from the domain,
+  value is missing; the catalog default and recorded `SDKWORK_OEM` provenance are
+  not release selections, and no binding-key CLI or environment option exists.
+  The lane `MUST` resolve the release-enabled binding from the domain,
   run the standard OEM build context, validate the domain-named surface-config
   set against the binding, and record the OEM identity in the artifact metadata
   (`OEM_SURFACE_CONFIG_SPEC.md`). The shell entrypoint passes the option to the
@@ -555,8 +556,8 @@ apps-package.sh <app-type> <environment>[:<profile>] [--out <dir>]
   missing inputs are warnings, not failures.
 - Content rules follow `PACKAGING_SPEC.md` (forbidden/required content);
   artifacts carry no secrets and no environment-baked config.
-- Packaging with OEM hosting enabled `MUST` require `--oem-domain` (or the
-  explicit release environment variable); the collected artifact `MUST` carry the
+- Packaging with OEM hosting enabled `MUST` require `--oem-domain` (or
+  `SDKWORK_OEM_DOMAIN`); the collected artifact `MUST` carry the
   selected domain or brand-derived artifact prefix, and the packaging lane must
   not silently collect the default OEM's artifact for another customer.
 - Container packaging routes through 4.1 (`docker-image.sh save`).

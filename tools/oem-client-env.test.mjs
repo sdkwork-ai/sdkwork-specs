@@ -182,12 +182,12 @@ function createRoot() {
 test('client materialization writes the OEM brand, API origin, and token anchor', () => {
   const root = createRoot();
   try {
-    materializeTopologyEnv({ root, oem: 'acme' });
+    materializeTopologyEnv({ root, oemDomain: 'acme.example.com' });
     assert.throws(
-      () => materializeClientEnv({ rootDir: root, oem: 'acme' }),
+      () => materializeClientEnv({ rootDir: root }),
       /requires an explicit OEM domain/u,
     );
-    materializeClientEnv({ rootDir: root, oem: 'acme', oemDomain: 'acme.example.com' });
+    materializeClientEnv({ rootDir: root, oemDomain: 'acme.example.com' });
     const profilePath = path.join(root, 'apps', 'app-pc', '.env.cloud.production');
     const values = parseClientEnvDotenv(readFileSync(profilePath, 'utf8'));
     assert.equal(values.VITE_SDKWORK_OEM, 'acme');
@@ -213,7 +213,7 @@ test('client materialization writes the OEM brand, API origin, and token anchor'
 
     materializeClientEnv({ rootDir: root, check: true });
     assert.throws(
-      () => materializeClientEnv({ rootDir: root, check: true, oem: 'unknown' }),
+      () => materializeClientEnv({ rootDir: root, check: true, oemDomain: 'unknown.example.com' }),
       /not declared/u,
     );
   } finally {

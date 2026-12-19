@@ -202,7 +202,10 @@ function auditOemHosting(moduleDir, findings) {
   }
   for (const key of releaseEnabled) {
     try {
-      verifyOemSurfaceConfigSetIntegrity({ rootDir: moduleDir, key });
+      verifyOemSurfaceConfigSetIntegrity({
+        rootDir: moduleDir,
+        domain: set.bindings.get(key).brand.primaryDomain,
+      });
     } catch (error) {
       findings.push(finding(
         'error',
@@ -249,7 +252,7 @@ function auditOemHosting(moduleDir, findings) {
     findings.push(finding(
       'warning',
       'oem',
-      `catalog default ${catalog.default} is staged; a build without --oem/SDKWORK_OEM cannot be released`,
+      `catalog default ${catalog.default} is staged; a build without --oem-domain/SDKWORK_OEM_DOMAIN cannot be released`,
     ));
   }
   return { default: catalog.default, oems: Object.keys(catalog.oems), releaseEnabled, staged };

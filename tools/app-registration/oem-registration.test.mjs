@@ -84,7 +84,7 @@ function createRoot() {
 test('registration context selects the OEM servers, tenant, and binding path', () => {
   const root = createRoot();
   try {
-    const context = loadOemRegistrationContext({ moduleRoot: root, environment: 'production', oem: 'acme' });
+    const context = loadOemRegistrationContext({ moduleRoot: root, environment: 'production', oemDomain: 'acme.example.com' });
     assert.equal(context.key, 'acme');
     assert.equal(context.envBinding.deployBaseUrl, 'https://deploy.acme.example.com');
     assert.equal(context.envBinding.iamBaseUrl, 'https://iam.acme.example.com');
@@ -92,7 +92,7 @@ test('registration context selects the OEM servers, tenant, and binding path', (
     assert.match(context.bindingPath, /etc[\\/]oem[\\/]acme[\\/]oem\.json$/u);
     assert.match(context.digest, /^[0-9a-f]{64}$/u);
     assert.throws(
-      () => loadOemRegistrationContext({ moduleRoot: root, environment: 'production', oem: 'unknown' }),
+      () => loadOemRegistrationContext({ moduleRoot: root, environment: 'production', oemDomain: 'unknown.example.com' }),
       /not declared/u,
     );
   } finally {
@@ -103,7 +103,7 @@ test('registration context selects the OEM servers, tenant, and binding path', (
 test('returned anchors are written into the selected OEM binding only', () => {
   const root = createRoot();
   try {
-    const context = loadOemRegistrationContext({ moduleRoot: root, environment: 'production', oem: 'acme' });
+    const context = loadOemRegistrationContext({ moduleRoot: root, environment: 'production', oemDomain: 'acme.example.com' });
     const result = writeOemBindingAnchors({
       moduleRoot: root,
       oemContext: context,

@@ -486,13 +486,18 @@ property of the repository layout, not a hand-maintained list.
 The API domain and the public domain suffix are **deployment configuration**,
 never source constants:
 
-- `--oem <key>` selects one `etc/oem/<key>/oem.json` deployment binding
-  (`OEM_DEPLOYMENT_SPEC.md`). The binding supplies that customer's Deploy/IAM
+- `--oem-domain <domain>` (or `SDKWORK_OEM_DOMAIN`) selects the
+  `etc/oem/<key>/oem.json` deployment binding whose normalized `brand.primaryDomain`
+  equals `<domain>` (`OEM_DEPLOYMENT_SPEC.md`). The domain is the only binding
+  selector: the binding key in the path and resolved artifact provenance is never
+  accepted as a CLI option or environment selection input, and there is no
+  key-based compatibility alias. The binding supplies that customer's Deploy/IAM
   origins, tenant/organization, domain pattern, cluster/database profile
   reference, and per-surface anchors; the registrar writes returned anchors back
-  into that binding only, then materializes the selected binding. Explicit
+  into that binding only, then materializes the domain-selected binding. Explicit
   `--deploy-base-url`/`--iam-base-url`/`--tenant-id`/`--primary-domain` still
-  win for one run.
+  win for one run. `--oem-config <file>` is a separate registration JSON override,
+  not a binding selector.
 - `--api-domain <host>` points both the Deploy app-api and the IAM backend at
   `https://<host>`; `--deploy-base-url`/`--iam-base-url` override either side.
 - `--brand`, `--domain-suffix`, and `--domain-pattern` (or one `--oem-config`

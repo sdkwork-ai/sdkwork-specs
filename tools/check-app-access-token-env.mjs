@@ -38,7 +38,6 @@ function parseArgs(argv) {
     profileId: '',
     surfaceIds: [],
     requireAnchor: false,
-    oem: '',
     oemDomain: '',
   };
   for (let index = 0; index < argv.length; index += 1) {
@@ -47,7 +46,7 @@ function parseArgs(argv) {
       options.requireAnchor = true;
       continue;
     }
-    if (token === '--root' || token === '--config' || token === '--profile' || token === '--surface' || token === '--oem' || token === '--oem-domain') {
+    if (token === '--root' || token === '--config' || token === '--profile' || token === '--surface' || token === '--oem-domain') {
       const value = String(argv[index + 1] ?? '').trim();
       if (!value) {
         throw new Error(`${token} requires a value.`);
@@ -141,7 +140,6 @@ export function checkAppAccessTokenEnv({
   surfaceIds = [],
   env = process.env,
   requireAnchor = false,
-  oem = '',
   oemDomain = '',
 } = {}) {
   const rootDir = path.resolve(root);
@@ -171,7 +169,6 @@ export function checkAppAccessTokenEnv({
     assertOemResolvedProfile({
       rootDir,
       profileId: profile.profileId,
-      oem,
       domain: oemDomain,
       env,
       deploymentConfigPath,

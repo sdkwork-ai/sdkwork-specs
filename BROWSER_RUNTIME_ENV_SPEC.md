@@ -94,16 +94,18 @@ It is git-ignored; deployed artifacts must carry domain values only.
 `tools/align-browser-runtime-env.mjs` and
 `tools/regress-browser-runtime-env.mjs` own the matrix.
 
-For a white-label build (`tools/build-browser-client.mjs --oem <key>`) of a cloud profile, the
-selected OEM deployment binding (`OEM_DEPLOYMENT_SPEC.md`) is the API authority:
+For a white-label build (`tools/build-browser-client.mjs --oem-domain <domain>`) of a cloud profile,
+the domain-selected OEM deployment binding (`OEM_DEPLOYMENT_SPEC.md`) is the API authority:
 
 - every authored `*ApiBaseUrl` and `*_API_BASE_URL` in the source
   `config/browser/runtime-env.<profile>.json` is rewritten to the binding's
   `environments.<environment>.apiBaseUrl`;
 - the materialized document records `SDKWORK_OEM`, `SDKWORK_OEM_BINDING_SHA256`, and
-  `SDKWORK_BRAND_NAME`, so a release artifact names the brand it was built for;
+  `SDKWORK_BRAND_NAME`; the key is provenance, not a selection input, so a release artifact
+  names the brand it was built for;
 - a source that records another `SDKWORK_OEM` fails the build, and a staged binding
-  (`release.enabled=false`) cannot be built.
+  (`release.enabled=false`) cannot be built. `--oem-domain` or `SDKWORK_OEM_DOMAIN` is the only
+  OEM binding selection input; no binding-key CLI or environment selector exists.
 
 The shared source file remains the default-brand authoring input and `MUST NOT` be shipped verbatim
 for a white-label build. An application env overlay `MUST NOT` define an OEM-owned key; see

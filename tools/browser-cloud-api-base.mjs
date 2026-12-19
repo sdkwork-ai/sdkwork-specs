@@ -205,14 +205,14 @@ export function resolveCloudApiOriginListForRepository({
 export function resolveOemCloudApiOriginList({
   repositoryRoot,
   environment,
-  oem = '',
+  oemDomain = '',
   env = process.env,
 } = {}) {
   const catalog = loadOemCatalog(repositoryRoot);
   if (!catalog) {
     return null;
   }
-  const selected = resolveSelectedOem({ rootDir: repositoryRoot, oem, env });
+  const selected = resolveSelectedOem({ rootDir: repositoryRoot, domain: oemDomain, env });
   const raw = selected?.binding?.environments?.[environment]?.apiBaseUrl;
   if (typeof raw !== 'string' || raw.trim().length === 0) {
     throw new Error(`OEM ${selected?.key ?? '<unselected>'} does not declare environments.${environment}.apiBaseUrl`);

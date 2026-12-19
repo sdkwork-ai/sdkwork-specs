@@ -125,19 +125,23 @@ Rules:
   materialization and both token gates.
 - `materialize-topology-env.mjs`, `materialize-client-env.mjs`,
   `check-app-access-token-env.mjs`, and `check-release-access-token-env.mjs`
-  accept `--oem <key>` and `--oem-domain <domain>`. A release build/package
-  gate MUST use `--oem-domain` (or `SDKWORK_OEM_DOMAIN`) and MUST NOT fall
-  back to the catalog default; source-checkout authoring checks without either
-  option use the binding recorded in the resolved profile, then the catalog
-  default. The domain-named OEM surface-config set and its build-time checks
-  are owned by `OEM_SURFACE_CONFIG_SPEC.md`; every token-bearing surface
-  profile must have its domain-named file, and its content must equal the
-  canonical runtime carrier byte-for-byte.
+  accept `--oem-domain <domain>` and select a binding only by that domain or
+  `SDKWORK_OEM_DOMAIN`. A binding key is never a CLI or environment selector,
+  and there is no key-based compatibility alias. Release builds, packaging,
+  deployment, and token generation or refresh MUST receive an explicit domain
+  and MUST NOT fall back to the catalog default. A read-only check without an
+  explicit domain may use the domain recorded in the existing resolved topology
+  profile (`SDKWORK_OEM_DOMAIN`); it compares `SDKWORK_OEM` and the binding
+  digest as provenance, never as a selector. The domain-named OEM
+  surface-config set and its build-time checks are owned by
+  `OEM_SURFACE_CONFIG_SPEC.md`; every token-bearing surface profile must have
+  its domain-named file, and its content must equal the canonical runtime
+  carrier byte-for-byte.
 - Generating (not merely checking) a token in an OEM-hosting repository
   `MUST` receive the OEM domain explicitly: `--oem-domain <domain>` or
-  `SDKWORK_OEM_DOMAIN`. A bare `--oem <key>` or the catalog default is not
-  enough, and a generation run that omits the domain fails before writing a
-  token.
+  `SDKWORK_OEM_DOMAIN`. The catalog default and any binding-key selector are
+  not enough, and a generation run that omits the domain fails before writing
+  a token.
 - The signed runtime credential (`appAccessTokens.create`) `MUST` be
   regenerated through the selected domain's `environments.<environment>.iamBaseUrl`
   at `cluster.tokenIssuer.appAccessTokenPath` / `POST /app/v3/api/iam/app_access_tokens`.
@@ -566,17 +570,20 @@ direct generation still names the organization id.
 ## 6. Generation And Validation Commands
 
 ```bash
-# materialize one selected OEM binding (omit --oem for a single-binding repository)
-node <sdkwork-specs>/tools/materialize-topology-env.mjs --root <repository> --oem <key>
-node <sdkwork-specs>/tools/materialize-client-env.mjs --root <repository> --oem <key>
+# materialize one domain-selected OEM binding
+node <sdkwork-specs>/tools/materialize-topology-env.mjs --root <repository> --oem-domain acme.example.com
+node <sdkwork-specs>/tools/materialize-client-env.mjs --root <repository> --oem-domain acme.example.com
 
 # verify the committed matrix without rewriting
-node <sdkwork-specs>/tools/materialize-client-env.mjs --root <repository> --oem <key> --check
-node <sdkwork-specs>/tools/check-oem-binding-standard.mjs --root <repository> --oem <key>
-node <sdkwork-specs>/tools/check-app-access-token-env.mjs --root <repository> --oem <key>
+node <sdkwork-specs>/tools/materialize-client-env.mjs --root <repository> --oem-domain acme.example.com --check
+node <sdkwork-specs>/tools/check-oem-binding-standard.mjs --root <repository> --oem-domain acme.example.com
+node <sdkwork-specs>/tools/check-app-access-token-env.mjs --root <repository> --oem-domain acme.example.com
 
 # fail fast for test/staging/demo/production profiles
-node <sdkwork-specs>/tools/check-release-access-token-env.mjs --root <repository> --oem <key>
+node <sdkwork-specs>/tools/check-release-access-token-env.mjs --root <repository> --oem-domain acme.example.com
+
+# refresh the signed runtime credential through the selected domain's IAM server
+node <sdkwork-specs>/tools/oem-access-token-refresh.mjs --root <repository> --oem-domain acme.example.com
 
 # workspace adoption report
 node <sdkwork-specs>/tools/audit-app-access-token-workspace.mjs --workspace <workspace-root>
@@ -603,8 +610,9 @@ node <sdkwork-specs>/tools/adopt-app-access-token-files.mjs --workspace <workspa
 - [ ] The token's level matches the deployment: tenant-level uses
   `organization_id=0` and keys isolation by `tenant_id`; organization-level uses
   the deployment's non-zero organization and keys isolation by that id.
-- [ ] An OEM-enabled repository records `SDKWORK_OEM` and the binding digest in the selected
-  profile, and no token names another OEM's anchor (`OEM_DEPLOYMENT_SPEC.md`).
+- [ ] An OEM-enabled repository records `SDKWORK_OEM` and `SDKWORK_OEM_DOMAIN` as provenance in
+  the resolved topology profile plus the binding digest, and no token names another OEM's anchor
+  (`OEM_DEPLOYMENT_SPEC.md`).
 - [ ] No session, auth, refresh, API-key, OAuth, or signing secret is committed.
 - [ ] `dev`, `start`, and `build` fail closed when the selected token is absent.
 - [ ] Generated files are deterministic and reviewed as a normal diff.

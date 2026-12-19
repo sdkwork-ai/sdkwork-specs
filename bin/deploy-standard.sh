@@ -49,7 +49,7 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 module_root=""
 environment="production"
 host_spec="local"
-oem_key=""
+oem_domain="${SDKWORK_OEM_DOMAIN:-}"
 public_domain=""
 skip_build=0
 dry_run=0
@@ -86,9 +86,10 @@ Target:
   --domain <host>         Public API host to report after the cutover.
 
 OEM:
-  --oem <key>             Read etc/oem/<key>/oem.json and apply its domain
-                          binding for this run (APPLICATION_FACTORY_DEPLOYMENT_
-                          SPEC.md §14.3). The binding is never mutated.
+  --oem-domain <domain>   Resolve the etc/oem/<key>/oem.json binding whose
+                          primary domain is <domain> and apply its deployment
+                          origins (APPLICATION_FACTORY_DEPLOYMENT_SPEC.md
+                          §14.3). The binding is never mutated.
 
 Behaviour:
   --skip-build            Never build or package; require an existing bundle
@@ -117,7 +118,7 @@ Examples:
 
   # a new OEM customer on a new server
   deploy-standard.sh --module-root . --environment production \
-      --host ssh://ops@10.0.0.9 --oem acme --yes
+      --host ssh://ops@10.0.0.9 --oem-domain acme.com --yes
 USAGE
 }
 
@@ -133,7 +134,7 @@ while [[ $# -gt 0 ]]; do
     --environment)   [[ $# -ge 2 ]] || die_usage "--environment needs a value"; environment="$2"; shift 2 ;;
     --host)          [[ $# -ge 2 ]] || die_usage "--host needs a value"; host_spec="$2"; shift 2 ;;
     --domain)        [[ $# -ge 2 ]] || die_usage "--domain needs a value"; public_domain="$2"; shift 2 ;;
-    --oem)           [[ $# -ge 2 ]] || die_usage "--oem needs a value"; oem_key="$2"; shift 2 ;;
+    --oem-domain)    [[ $# -ge 2 ]] || die_usage "--oem-domain needs a value"; oem_domain="$2"; shift 2 ;;
     --keep-backups)  [[ $# -ge 2 ]] || die_usage "--keep-backups needs a value"; keep_backups="$2"; shift 2 ;;
     --skip-build)    skip_build=1; shift ;;
     --no-rollback)   auto_rollback=0; shift ;;
@@ -196,23 +197,31 @@ print_timings() {
 # OEM binding: read-only. The binding supplies this customer's domains; the
 # deploy never writes back into it (that is the registrar's job, §14.3).
 
-oem_domain_suffix=""
-oem_domain_pattern=""
-if [[ -n "${oem_key}" ]]; then
-  oem_file="${module_root}/etc/oem/${oem_key}/oem.json"
-  if [[ ! -f "${oem_file}" ]]; then
-    warn "OEM binding not found: ${oem_file}"
-    warn "continuing without the binding; pass --domain explicitly to publish the right host"
-  else
-    note "OEM binding: ${oem_file}"
-    oem_domain_suffix="$(node -e 'try{const o=require(process.argv[1]);process.stdout.write(o.domainSuffix||o.domain_suffix||"")}catch(e){}' "${oem_file}")"
-    oem_domain_pattern="$(node -e 'try{const o=require(process.argv[1]);process.stdout.write(o.domainPattern||o.domain_pattern||"")}catch(e){}' "${oem_file}")"
-    [[ -n "${oem_domain_suffix}" ]] && note "domain suffix: ${oem_domain_suffix}"
-    [[ -n "${oem_domain_pattern}" ]] && note "domain pattern: ${oem_domain_pattern}"
-    if [[ -z "${public_domain}" && -n "${oem_domain_suffix}" ]]; then
-      public_domain="api.${oem_domain_suffix}"
-      note "public domain derived from the binding: ${public_domain}"
-    fi
+if [[ -n "${oem_domain}" ]]; then
+  resolved_oem="$(node --input-type=module - "${module_root}" "${oem_domain}" "${script_dir}/../tools/oem-binding.mjs" <<'NODE'
+import { pathToFileURL } from 'node:url';
+const { resolveSelectedOem } = await import(pathToFileURL(process.argv[3]).href);
+try {
+  const selected = resolveSelectedOem({ rootDir: process.argv[1], domain: process.argv[2], env: {} });
+  const binding = selected.binding;
+  process.stdout.write(`${binding.brand.primaryDomain}\n${binding.environments?.production?.apiBaseUrl ?? ''}\n${selected.bindingPath}\n`);
+} catch (error) {
+  console.error(error instanceof Error ? error.message : String(error));
+  process.exit(1);
+}
+NODE
+)" || die_usage "cannot resolve --oem-domain ${oem_domain}"
+  resolved_domain="$(printf '%s\n' "${resolved_oem}" | sed -n '1p')"
+  resolved_api_url="$(printf '%s\n' "${resolved_oem}" | sed -n '2p')"
+  resolved_binding_path="$(printf '%s\n' "${resolved_oem}" | sed -n '3p')"
+  note "OEM domain: ${resolved_domain}"
+  note "OEM binding: ${resolved_binding_path}"
+  [[ -n "${resolved_api_url}" ]] && note "OEM API origin: ${resolved_api_url}"
+  if [[ -z "${public_domain}" ]]; then
+    public_domain="${resolved_api_url#https://}"
+    public_domain="${public_domain#http://}"
+    public_domain="${public_domain%%/*}"
+    note "public domain derived from the binding: ${public_domain}"
   fi
 fi
 

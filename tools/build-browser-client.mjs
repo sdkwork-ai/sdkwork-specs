@@ -305,7 +305,7 @@ function applyOemRuntimeIdentity(document, selectedOem, cloudOrigins) {
   return document;
 }
 
-export function materializeBrowserRuntimeEnv({ appRoot, deploymentProfile, environment, repositoryRoot, oem = '', check = false }) {
+export function materializeBrowserRuntimeEnv({ appRoot, deploymentProfile, environment, repositoryRoot, oemDomain = '', check = false }) {
   const profileId = `${deploymentProfile}.${environment}`;
   const deploymentConfigPath = path.join(appRoot, 'etc', 'sdkwork.deployment.config.json');
   if (!existsSync(deploymentConfigPath)) {
@@ -321,7 +321,7 @@ export function materializeBrowserRuntimeEnv({ appRoot, deploymentProfile, envir
     throw new Error(`browser runtime source does not exist for ${profileId}: ${sourcePath}`);
   }
   const value = readJson(sourcePath, sourcePath);
-  const selectedOem = resolveSelectedOem({ rootDir: repositoryRoot, oem });
+  const selectedOem = resolveSelectedOem({ rootDir: repositoryRoot, domain: oemDomain });
 
   if (selectedOem) {
     const recorded = String(value.SDKWORK_OEM ?? '').trim();
@@ -357,7 +357,7 @@ export function materializeBrowserRuntimeEnv({ appRoot, deploymentProfile, envir
       throw new Error(`${profileId}.browserOriginMode must equal cross-origin`);
     }
     const cloudApiOrigins = selectedOem
-      ? resolveOemCloudApiOriginList({ repositoryRoot, environment, oem: selectedOem.key })
+      ? resolveOemCloudApiOriginList({ repositoryRoot, environment, oemDomain })
       : resolveCloudApiOriginListForRepository({
         repositoryRoot,
         environment,
@@ -426,7 +426,6 @@ export async function buildBrowserClient(options) {
   const architecture = String(options.architecture ?? '').trim();
   const environment = normalizeEnvironmentAlias(options.environment ?? 'prod');
   const deploymentProfile = String(options.deploymentProfile ?? 'standalone').trim();
-  const oem = String(options.oem ?? '').trim();
   const oemDomain = String(options.oemDomain ?? '').trim();
   const dryRun = options.dryRun === true;
   const skipTypecheck = options.skipTypecheck === true;
@@ -439,7 +438,7 @@ export async function buildBrowserClient(options) {
   }
 
   const app = resolveBrowserAppRoot({ repositoryRoot, architecture });
-  const selectedOem = resolveSelectedOem({ rootDir: repositoryRoot, oem, domain: oemDomain });
+  const selectedOem = resolveSelectedOem({ rootDir: repositoryRoot, domain: oemDomain });
   if (selectedOem && selectedOem.binding.release?.enabled === false) {
     throw new Error(
       `OEM binding ${selectedOem.key} is staged (release.enabled=false) and cannot build; `
@@ -574,7 +573,7 @@ export async function buildBrowserClient(options) {
       deploymentProfile,
       '--environment',
       environment,
-      ...(selectedOem ? ['--oem', selectedOem.key] : []),
+      ...(selectedOem ? ['--oem-domain', effectiveOemDomain] : []),
     ], app.root);
   } else {
     // Canonical materialization: apps without a local runtime-env script still
@@ -586,7 +585,7 @@ export async function buildBrowserClient(options) {
       deploymentProfile,
       environment,
       repositoryRoot,
-      oem: selectedOem?.key ?? '',
+      oemDomain: selectedOem ? effectiveOemDomain : '',
     });
   }
 
@@ -646,7 +645,6 @@ export async function buildBrowserClientFromAppSurface(options) {
     deploymentProfile: options.deploymentProfile,
     dryRun: options.dryRun,
     environment: options.environment,
-    oem: options.oem,
     oemDomain: options.oemDomain,
     repositoryRoot: path.resolve(options.repositoryRoot ?? path.join(appRoot, '..', '..')),
     skipTypecheck: options.skipTypecheck === true,
@@ -729,15 +727,14 @@ async function main() {
       'skip-typecheck': { type: 'boolean', default: false },
       environment: { type: 'string', default: 'prod' },
       help: { type: 'boolean', short: 'h' },
-      oem: { type: 'string', default: '' },
       'oem-domain': { type: 'string', default: '' },
       root: { type: 'string', default: '.' },
     },
   });
 
   if (values.help) {
-    console.log('Usage: node tools/build-browser-client.mjs --root <repo> --architecture pc|h5 --environment dev|test|staging|demo|prod [--deployment-profile standalone|cloud] [--oem-domain <domain>] [--oem <key>] [--skip-typecheck]');
-    console.log('       node tools/build-browser-client.mjs --app-root <apps/...> --environment dev|test|staging|demo|prod [--deployment-profile standalone|cloud] [--oem-domain <domain>] [--oem <key>]');
+    console.log('Usage: node tools/build-browser-client.mjs --root <repo> --architecture pc|h5 --environment dev|test|staging|demo|prod [--deployment-profile standalone|cloud] [--oem-domain <domain>] [--skip-typecheck]');
+    console.log('       node tools/build-browser-client.mjs --app-root <apps/...> --environment dev|test|staging|demo|prod [--deployment-profile standalone|cloud] [--oem-domain <domain>]');
     return;
   }
 
@@ -747,7 +744,6 @@ async function main() {
       deploymentProfile: values['deployment-profile'],
       dryRun: values['dry-run'],
       environment: values.environment,
-      oem: values.oem,
       oemDomain: values['oem-domain'],
       skipTypecheck: values['skip-typecheck'],
     });
@@ -763,7 +759,6 @@ async function main() {
     deploymentProfile: values['deployment-profile'],
     dryRun: values['dry-run'],
     environment: values.environment,
-    oem: values.oem,
     oemDomain: values['oem-domain'],
     repositoryRoot: values.root,
     skipTypecheck: values['skip-typecheck'],

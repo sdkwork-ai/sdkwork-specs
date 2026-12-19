@@ -421,10 +421,10 @@ test('the CLI accepts --surface as a repeatable or comma-separated filter', () =
       check: false,
       environments: ['development'],
       surfaces: ['demo-pc', 'demo-h5'],
-      oem: '',
     },
   );
-  assert.equal(parseClientEnvArgs(['--oem', 'acme']).oem, 'acme');
+  assert.equal(parseClientEnvArgs(['--oem-domain', 'acme.example.com']).oemDomain, 'acme.example.com');
+  assert.throws(() => parseClientEnvArgs(['--oem', 'acme']), /Unsupported client env materialization option/u);
   assert.throws(() => parseClientEnvArgs(['--surface']), /requires a value/u);
 });
 

@@ -97,7 +97,15 @@ The catalog is served under `/app/v3/api/ai/` in the standard API envelope (`Res
 Rules:
 
 1. Read-only; no expert write endpoint is part of this contract. User custom experts are managed agents.
-2. Only `status = 1`, `deleted_at IS NULL` rows are visible; visibility follows the caller's tenant scope.
+2. Only `status = 1`, `deleted_at IS NULL` rows are visible. An `ORGANIZATION` reader sees
+   its own resource lane; a `TENANT` reader sees the tenant-global `0` lane. The catalog's
+   scope is its data owner, not the caller's membership list. Neither lane implicitly
+   includes seeded catalog rows. A client offering a shared shelf must identify that shelf
+   explicitly and obtain a separately authorized read; it cannot concatenate or overlay
+   shared and organization records under one ordinary catalog response. List, detail,
+   counts, persona resolution and shelf membership use the same scope. A custom expert is
+   a managed agent, not a seeded catalog row; seeded catalog copies are not writable
+   resource overrides.
 3. Division and expert list payloads carry both display locales explicitly (`name`/`nameEn`, `description`/`descriptionEn`), so a client renders the reader's language without a round trip per locale. Team and persona long-form text resolves from the catalog's `locale` selector (`zh-CN` default, `en-US` supported) with a `zh-CN` fallback for a missing persona. Translation rows are ordered by locale and never overwrite the base row.
 4. The DSH expert market consumes these endpoints and keeps its bundled roster only as an offline fallback.
 
