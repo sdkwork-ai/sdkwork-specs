@@ -59,6 +59,13 @@ and 3.2.
   (RUST_CODE_SPEC.md section 13 baseline); every member inherits both with
   \`edition.workspace = true\` and \`[lints] workspace = true\`.
 
+### Internal HTTP Calls To SDKWork Surfaces
+
+- When a Rust HTTP client (generated open-api SDK or raw \`reqwest\`) must call an SDKWork surface, resolve through \`sdkwork_utils_rust::service_base_url\` registry-first in **both** \`standalone\` and \`cloud\`; never derive a static loopback from bind/listener state. A declared in-process port stays the first choice when the composition root provides one.
+- A \`standalone\` profile MUST NOT short-circuit an HTTP-only generated SDK to \`EmbeddedInProcess\`: the gateway registers every surface and SDK alias before dependency assemblies build clients, and a healthy registry target (this instance or another replica) is selected.
+- Multi-replica deployments advertise a reachable endpoint per replica (host published port, never host LAN IP with the container listener port), report success/failure, and use a spreading strategy (\`round_robin\` default for gateway bundles, \`weighted_random\` when weights matter) in the best priority tier. See \`APP_SDK_INTEGRATION_SPEC.md\` §5.2.3 and §5.4, \`DISCOVERY_SPEC.md\` §12.1.
+- Verify \`node ../sdkwork-specs/tools/check-http-registry-resolution.mjs --workspace ..\` and \`check-embedded-self-loop.mjs --workspace ..\`.
+
 Verification:
 
 \`\`\`bash
@@ -72,16 +79,17 @@ ${MARKER_END}`;
 // ---------------------------------------------------------------------------
 // Rust ownership detection
 // ---------------------------------------------------------------------------
-const SKIP_DIRS = new Set(['node_modules', 'target', '.git', 'external', 'dist', 'build', '.next', 'vendor', 'third_party', '.tmp']);
+const SKIP_DIRS = new Set(['node_modules', 'target', '.git', 'external', 'dist', 'build', '.next', 'vendor', 'third_party', '.tmp', '.workbuddy', '.sdkwork', 'snapshots', '_scratch']);
+const MAX_RUST_SCAN_DEPTH = 4;
 
 function hasAuthoredRust(repo) {
-  if (existsSync(join(repo, 'Cargo.toml'))) return true; // workspace root or single crate
-  if (existsSync(join(repo, 'src-tauri', 'Cargo.toml'))) return true;
-  const cratesDir = join(repo, 'crates');
-  if (!existsSync(cratesDir)) return false;
-  const stack = [cratesDir];
+  // Rust hosts are not only at `Cargo.toml`, `crates/`, or `src-tauri/`: tooling
+  // crates, agent connectors, and test harnesses also live under nested app
+  // roots. Scan bounded repo-relative directories so every authored Rust host
+  // receives this block while snapshots, caches, and vendored trees stay out.
+  const stack = [[repo, 0]];
   while (stack.length) {
-    const cur = stack.pop();
+    const [cur, depth] = stack.pop();
     let entries;
     try {
       entries = readdirSync(cur, { withFileTypes: true });
@@ -89,10 +97,9 @@ function hasAuthoredRust(repo) {
       continue;
     }
     for (const e of entries) {
-      if (e.isDirectory()) {
-        if (!SKIP_DIRS.has(e.name)) stack.push(join(cur, e.name));
-      } else if (e.name === 'Cargo.toml') {
-        return true;
+      if (e.isFile() && e.name === 'Cargo.toml') return true;
+      if (e.isDirectory() && depth < MAX_RUST_SCAN_DEPTH && !SKIP_DIRS.has(e.name)) {
+        stack.push([join(cur, e.name), depth + 1]);
       }
     }
   }

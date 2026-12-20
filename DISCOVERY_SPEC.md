@@ -288,6 +288,11 @@ Registry records:
   environment as fallback; the endpoint is auto-discovered. A new backend
   registers its service names and bound port; it must not require a per-service
   host/port table. IPv6 endpoints `MUST` be bracketed (`http://[fd00::1]:8080`).
+- A cluster registry endpoint `MUST` be reachable from every node that may resolve
+  the service. For a published host port it is the host-LAN IP plus the published
+  host port, never a host IP plus the container listener port. Each replica derives
+  its own private URL from its instance host port (`GATEWAY_PRIVATE_HTTP_URL`);
+  a static value naming one container `MUST NOT` be shared by sibling replicas.
 - `service_name` `MUST` be the canonical service name **and** every SDK alias
   that consumers use (for example `sdkwork-cloudrouter`, `cloudrouter`).
 - `instance_id` `MUST` be unique per process and port
@@ -318,13 +323,17 @@ Availability and QoS:
 - Every target `MUST` declare `status` (`serving`, `degraded`, `not_serving`),
   `priority`, and `weight`. Discovery excludes `not_serving` and expired rows.
 - `priority` is the QoS tier: every load-balancing strategy `MUST` restrict
-  traffic to the best admissible tier (lowest `priority`). Within that tier the
-  default strategy `MUST` prefer higher `weight`, then a stable instance id.
+  traffic to the best admissible tier (lowest `priority`). Within that tier,
+  a horizontally scaled service `MUST` use a spreading strategy: `round_robin`
+  (default for the gateway bundle), `random`, or `weighted_random` (weights
+  respected). `priority` selects one fixed leader (highest `weight`, then stable
+  instance id) and is only an explicit canary/blue-green choice, not the default
+  for equal replicas.
 - An operator `MAY` select the tier-internal strategy with
-  `SDKWORK_DISCOVERY_HTTP_REGISTRY_LOAD_BALANCER`:
-  `priority` (default: highest weight first), `round_robin`, `random`, or
-  `weighted_random` (`weight` is the relative probability). All strategies
-  `MUST` honor status, cooldown, and the priority tier.
+  `SDKWORK_DISCOVERY_HTTP_REGISTRY_LOAD_BALANCER`: `round_robin` (gateway bundle
+  default), `weighted_random` (relative `weight` probability), `random`, or
+  `priority` (fixed leader: highest weight first, then stable instance id). All
+  strategies `MUST` honor status, cooldown, and the priority tier.
 - A producer `MAY` configure its own registration `priority`/`weight` (the
   gateway uses `SDKWORK_API_CLOUD_GATEWAY_REGISTRY_PRIORITY` and
   `SDKWORK_API_CLOUD_GATEWAY_REGISTRY_WEIGHT`), so weighted strategies and
@@ -424,7 +433,9 @@ Every discovery contract or runtime behavior change `MUST` verify:
 - [ ] Proto lint and breaking-change checks pass.
 - [ ] Registry upsert, lease renewal, expiration filtering, and idempotent deregistration tests pass.
 - [ ] HTTP registry registration is idempotent per `(namespace, environment, service_name, instance_id)`, keeps a live lease across re-registration, and expires after a missed heartbeat.
-- [ ] HTTP resolver precedence (explicit override > in-process > registry > authored URL > split default), failure demotion, cooldown, and last-known-good degradation tests pass.
+- [ ] A standalone gateway whose consumer is an HTTP-only generated SDK registers its surfaces before client construction and resolves them through the registry, not EmbeddedInProcess.
+- [ ] Each replica advertises its own reachable endpoint (host published port, not container port) and equal-priority replicas distribute traffic under round_robin or weighted_random.
+- [ ] HTTP resolver precedence (explicit override > declared in-process port where one exists > healthy registry instance > authored URL > split default), failure demotion, cooldown, and last-known-good degradation tests pass.
 - [ ] The gateway registers every composed HTTP surface and SDK alias for each instance/port, and deregisters on graceful shutdown.
 - [ ] `node sdkwork-specs/tools/check-http-registry-resolution.mjs --workspace <root>` passes with an empty baseline: no backend HTTP SDK construction site bypasses the registry, and test-only stubs carry an explicit `registry:allow` marker.
 - [ ] Config draft validation, publish, effective resolution, and secret policy rejection tests pass.

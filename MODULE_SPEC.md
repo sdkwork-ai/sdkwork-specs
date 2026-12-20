@@ -139,10 +139,17 @@ Authority: this section. It applies to every Rust backend crate in a module repo
 
 ### 4.2.1 The rule
 
-Every SDKWork packaged deployment runs **one backend process against one PostgreSQL**: the gateway process embeds every module (`integrated` topology), and each module's data lives in the same database. Therefore, when a backend module needs another SDKWork module's data or behavior, it `MUST` reach it **in-process**:
+Every SDKWork packaged deployment runs **one backend process against one PostgreSQL**: the gateway process embeds every module (`integrated` topology), and each module's data lives in the same database. Therefore, when a backend module needs another SDKWork module's data or behavior and that module exposes a declared in-process port for the capability, it `MUST` reach it **in-process**:
 
 - depend on the sibling module's contract/service/repository crate in `Cargo.toml` and call its public port, trait, or query API directly; or
 - if the shared behavior is only expressed as an HTTP handler today, move that behavior down into the layer both modules can depend on (`<module>-contract`, `<module>-service`, `<module>-repository-sqlx`) and call it directly from both sides.
+
+The in-process rule above applies whenever that capability has a declared in-process port. It does
+not ban an approved HTTP-only contract: when the capability is exposed only through a generated
+HTTP SDK (for example CloudRouter open-api media APIs), the consumer `MUST` resolve it through the
+database-backed HTTP service registry per `APP_SDK_INTEGRATION_SPEC.md` §5.2.3 and §5.4 in both
+standalone and cloud profiles. Static or bind-derived loopback URLs remain forbidden. The registry
+path never replaces an available declared in-process port.
 
 ### 4.2.2 Forbidden
 

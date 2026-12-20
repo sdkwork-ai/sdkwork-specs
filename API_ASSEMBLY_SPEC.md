@@ -693,6 +693,11 @@ Standalone dependency composition rules:
 - The combined executable router, combined `HttpRouteManifest`, served OpenAPI, permission catalog, and readiness set are constructed as one selected-profile unit before the single Web Framework layer is applied.
 - A configured same-origin dependency whose assembly cannot initialize causes startup/readiness failure with `50301`; the gateway does not start a partial route surface that later returns 404.
 - A standalone client `MUST` use the application public-ingress origin for every selected same-origin dependency SDK. The standalone profile `MUST NOT` publish a platform API gateway URL, dependency sidecar URL, alternate loopback port, or `VITE_*` platform-gateway URL for that dependency.
+- The client rule above governs app/browser SDK consumers. An embedded Rust consumer of an
+  HTTP-only open-api SDK (no in-process port) follows `APP_SDK_INTEGRATION_SPEC.md` §5.2.3: it
+  resolves through the HTTP service registry via the same gateway listener and the published
+  private endpoint of each instance. It `MUST NOT` add a second listener, sidecar, or derived
+  loopback URL.
 - Selecting a dependency assembly means linking and initializing its Rust backend contribution inside the current application standalone gateway process. It `MUST NOT` start the dependency's standalone gateway binary or require a second HTTP listener.
 
 #### 6.1.1 Standalone Dependency Integration Completeness

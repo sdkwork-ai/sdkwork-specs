@@ -129,7 +129,7 @@ Rules:
   from registry selection is a startup or test failure, not a request-time
   `502`.
 
-### 2.3 Embedded Dependency Consumption Is In-Process
+### 2.3 Embedded Dependency Consumption: Declared In-Process Ports First
 
 A gateway process that embeds a dependency API assembly owns that dependency's
 capabilities in-process. Embedded selection is a direct backend integration,
@@ -137,12 +137,21 @@ not an HTTP forwarding relationship.
 
 Rules:
 
-- A module running inside a gateway process `MUST` consume the capabilities of
-  an assembly mounted in the same process through a declared in-process port
-  (service, provider, or host adapter port) wired by the composition root per
-  `COMPOSABLE_ARCHITECTURE_SPEC.md` section 3. The consumer `MUST NOT` reach
-  the embedded capability by issuing HTTP requests to the gateway's own
-  listener (loopback self-forwarding).
+- A module running inside a gateway process `MUST` consume the capabilities of an
+  assembly mounted in the same process through a declared in-process port (service, provider, or
+  host adapter port) wired by the composition root per `COMPOSABLE_ARCHITECTURE_SPEC.md` section 3
+  whenever the assembly exposes that port for the capability. The consumer `MUST NOT` replace an
+  available in-process port by issuing HTTP requests to the gateway listener (loopback
+  self-forwarding).
+- **HTTP-only open-api contracts are a registry path, not loopback self-forwarding.** When the
+  capability is consumed through a generated HTTP SDK and the composition root exposes no
+  in-process port for it (for example the Generations media provider adapter calling CloudRouter
+  open-api), the consumer `MUST` resolve the target through the database-backed HTTP service
+  registry in both `standalone` and `cloud` profiles, and the gateway `MUST` register its served
+  HTTP surfaces and SDK aliases before dependency assemblies build clients
+  (`APP_SDK_INTEGRATION_SPEC.md` §5.2.3 and §5.4). The published private endpoint of this instance
+  is a valid registry target; a bind-derived loopback URL is not. The target set is the replica
+  set selected by registry policy, not a private self-loop.
 - A gateway process `MUST NOT` require per-dependency base URL variables such
   as `SDKWORK_<APPLICATION_CODE>_<DEPENDENCY>_BACKEND_API_BASE_URL` for
   embedded consumption, and `MUST NOT` default them to the gateway's own
@@ -454,4 +463,4 @@ node ../sdkwork-specs/tools/check-api-runtime-parity.mjs --root .
 - [ ] Browser SDK URLs use the browser-visible origin; internal development API
       targets remain private to the dev-server process.
 - [ ] Cloud development starts no local API-plane process.
-- [ ] Embedded dependency capabilities are consumed in-process through declared ports; no embedded consumer loop-calls the gateway's own listener, and no per-dependency base URL is required or defaulted to the gateway origin for embedded selection (`APPLICATION_GATEWAY_SPEC.md` section 2.3).
+- [ ] Embedded dependency capabilities with a declared in-process port are consumed through that port; no embedded consumer loop-calls the gateway's own listener. HTTP-only generated SDK contracts with no in-process port follow `APP_SDK_INTEGRATION_SPEC.md` §5.2.3 (HTTP service registry, published private endpoints). No per-dependency base URL is required or defaulted to the gateway origin for embedded selection.

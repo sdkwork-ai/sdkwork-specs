@@ -942,6 +942,7 @@ Forbidden:
   genuine split deployment recorded with a written reason in
   `<repo>/specs/backend-module-call-boundary.allow.json`; such an adapter must default to
   in-process and fail at **startup** when its opt-in configuration is missing.
+  Approved HTTP-only contracts (generated open-api SDKs where the composition root exposes no in-process port) remain subject to `APP_SDK_INTEGRATION_SPEC.md` §5.2.3: they `MUST` resolve through the registry in both standalone and cloud profiles. This exception never authorizes a loopback shortcut around an existing in-process port.
 - App-local upload/provider logic that bypasses Drive Uploader.
 - Treating a route manifest, path constant, or OpenAPI document as proof that a dependency API is
   mounted in the current Rust runtime.
@@ -961,6 +962,29 @@ Forbidden:
 - Global `static mut` state, `lazy_static` maps used as process-wide mutable globals.
 - Logging secrets, tokens, PII, or full SQL payloads.
 
+### 17.1 Internal HTTP Calls (Registry First)
+
+- When a Rust backend must call an SDKWork-owned surface over HTTP (a generated open-api SDK or
+  a raw `reqwest` client), it `MUST` resolve the base URL through
+  `sdkwork_utils_rust::service_base_url` with the HTTP service registry as the preferred target
+  in **both** `standalone` and `cloud`. A declared in-process port remains the first choice when
+  the composition root exposes one (`MODULE_SPEC.md` §4.2).
+- A `standalone` profile `MUST NOT` short-circuit an HTTP-only generated SDK to
+  `EmbeddedInProcess`. The gateway registers every surface and SDK alias before dependency
+  assemblies build clients; a healthy registry instance (this instance or another replica) is
+  selected. Do not derive a static loopback origin from bind/listener state, and do not make a
+  per-dependency `*_BASE_URL` read the only source.
+- The shared resolver owns precedence, provenance, target demotion, and client cache keying.
+  Install the resolver before SDK clients are constructed, resolve per call or request, report
+  success/failure for the exact target, and never pin a registry target for process lifetime.
+- A multi-replica deployment `MUST` advertise a reachable endpoint per replica (host published
+  port, never host LAN IP with the container listener port), renew its lease with a heartbeat,
+  and deregister on graceful shutdown. Use a spreading tier strategy (`round_robin` default for
+  gateway bundles, `weighted_random` when weights are configured) inside the best `priority`
+  tier; plain `priority` is an explicit fixed-leader choice, not a scaled-service default.
+- Full authority: `APP_SDK_INTEGRATION_SPEC.md` §5.2.3 and §5.4, `DISCOVERY_SPEC.md` §12.1.
+  Verify with `node <sdkwork-specs>/tools/check-http-registry-resolution.mjs --workspace
+  <workspace-root>` and `check-embedded-self-loop.mjs --workspace <workspace-root>`.
 ## 18. Acceptance Checklist
 
 - [ ] `lib.rs` serves as a module assembly file with clear, focused responsibility (module declarations, re-exports, lightweight wiring).
@@ -979,6 +1003,8 @@ Forbidden:
       `// SAFETY:` comments and are listed in the crate README.
 - [ ] No `unwrap`/`expect`/`panic!`/`todo!`/`dbg!` in library code reachable from public API.
 - [ ] No lock held across `.await`; all external awaits have timeouts; retries are bounded and jittered.
+- [ ] Any Rust HTTP call to an SDKWork surface resolves through the registry in both standalone and cloud (declared in-process ports remain first choice), with no derived static loopback and no profile-only EmbeddedInProcess short-circuit.
+- [ ] Multi-replica deployments advertise a reachable per-instance endpoint and use a spreading tier strategy with success/failure reporting.
 - [ ] Public API is minimal, documented, `#[must_use]` where applicable, and semver-clean.
 - [ ] Workspace manifest declares `[workspace.package]` (`edition`, `rust-version`),
       `[workspace.lints]`, and every member inherits both.

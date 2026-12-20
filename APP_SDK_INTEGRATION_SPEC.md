@@ -412,10 +412,13 @@ their base URL by the same `standalone` versus `cloud` axis that governs browser
 
 Rules:
 
-- A Rust module that runs **inside** the process that serves the target surface `MUST` consume it
-  through a declared in-process port wired by the composition root, per
-  `APPLICATION_GATEWAY_SPEC.md` §2.3 and `API_ASSEMBLY_SPEC.md` §6.1. It `MUST NOT` construct an
-  HTTP client whose base URL resolves to that same process's listener.
+- A Rust module that runs **inside** the process that serves the target surface `MUST` consume a
+  capability through a declared in-process port wired by the composition root whenever that
+  assembly exposes such a port for the capability, per `APPLICATION_GATEWAY_SPEC.md` §2.3 and
+  `API_ASSEMBLY_SPEC.md` §6.1. It `MUST NOT` replace an available port with an HTTP client to the
+  same process listener. When the capability is only exposed through a generated HTTP SDK
+  (open-api) and no in-process port exists, §5.2.3 governs: the registry path is required and its
+  published private endpoint is a valid target.
 - **Forbidden loopback derivation.** A Rust module `MUST NOT` derive an outbound base URL by reading
   the current application's own ingress/bind variable — the
   `SDKWORK_<APP_CODE>_..._APPLICATION_(PUBLIC|OPEN|BACKEND)_HTTP_URL` /
@@ -444,10 +447,13 @@ Rules:
   topology value and then the split default. A target that fails a bounded number of consecutive
   calls is demoted for a cooldown so the next resolution prefers another healthy instance.
 - **Standalone versus cloud, stated for backend clients.**
-  - `standalone`: a same-origin-mounted dependency is consumed in-process and needs no base URL at
-    all. When such a module nonetheless requires an HTTP client for a *different*, externally
-    deployed service, that service is declared as an external upstream and its URL comes from
-    topology — never from this application's own ingress.
+  - `standalone`: when the composition root exposes a declared in-process port for a
+    same-origin-mounted capability, the consumer uses that port and needs no base URL. An
+    HTTP-only generated SDK for a surface with no declared port uses the HTTP registry
+    (§5.2.3): the gateway registers its own published private endpoint before clients are built
+    and the registry selects this or another healthy replica. A dependency deployed as a
+    separate process is declared as an external upstream; no URL is derived from this
+    application's own ingress.
   - `cloud`: a dependency that the cloud `platform.api-gateway` terminates is resolved from
     `platform.api-gateway` or an explicit per-dependency override; a dependency co-hosted on
     `application.public-ingress` is resolved from that surface. Deployed values are absolute
@@ -581,6 +587,55 @@ report zero unbaselined violations of both §5.2.1 and this section, and its det
 every constructor listed above rather than only generated-SDK entrypoints. A repository adding an
 in-scope call site `MUST` fail that check rather than pass by omission.
 
+#### 5.2.3 HTTP-Only Contracts Use The Registry In Every Profile
+
+An in-process port remains the first choice when the composition root exposes one
+(`APPLICATION_GATEWAY_SPEC.md` §2.3, `MODULE_SPEC.md` §4.2). This section governs the other case:
+a Rust caller that must use an HTTP SDK for an SDKWork-owned surface, for example a generated
+open-api SDK such as the CloudRouter media gateway SDK used by generations.
+
+- The HTTP service registry is the default and preferred transport authority in **both**
+  `standalone` and `cloud` profiles. A standalone gateway that composes a surface in-process
+  `MUST` register that surface and every SDK alias in the HTTP registry before dependency
+  assemblies construct clients.
+- A Rust HTTP client `MUST NOT` classify its target as `EmbeddedInProcess` solely from the
+  deployment profile and fail before consulting the installed registry. When no declared
+  in-process port exists, the HTTP path is required: the registry selects this process's
+  published private endpoint or another healthy replica. The `standalone` profile is not an
+  exception to this rule.
+- Resolution uses the shared `sdkwork_utils_rust::service_base_url` component in this order:
+  explicit per-surface override > healthy registry instance > authored topology or self-ingress
+  fallback > documented split default. No site may replace that order with a local `env::var`
+  read or a statically constructed `http://127.0.0.1:<port>` origin derived from bind/listener
+  state. An operator-authored self-ingress value is only the fallback tier; it `MUST NOT` be the
+  only source or bypass the registry while healthy instances exist.
+- Resolve the target per call or per request; when a long-lived adapter caches clients, key the
+  cache by the resolved base URL so target changes take effect without a process restart.
+  Install the resolver before SDK clients are constructed; never pin a registry target for the
+  process lifetime.
+- Report success or failure for the exact target used. Transport failure demotes the instance
+  for a bounded cooldown; a 4xx/5xx response proves the target answered and `MUST NOT` demote it.
+- The registry target set is the replica set. Every process that owns an HTTP surface `MUST`
+  register every instance and port under the canonical service name and every SDK alias; each
+  endpoint `MUST` be reachable from every node that may resolve the service. For a published
+  host port, advertise the host-LAN IP with the host published port (for example
+  `GATEWAY_PRIVATE_HTTP_URL`), never a host IP with the container listener port. Each replica
+  derives its own endpoint from its instance host port; a static value naming one container
+  `MUST NOT` be reused by sibling replicas. Leases renew at least three times per TTL and
+  deregister on graceful shutdown.
+- Multi-replica load balancing `MUST` spread traffic across equal-priority healthy replicas.
+  `round_robin` is the tier-internal default for the gateway bundle; `weighted_random` is used
+  when weights are configured. `priority` (highest weight, then stable instance id) is an explicit
+  fixed-leader choice for canary or blue-green tiers, not the default for a horizontally scaled
+  service. Every strategy retains best-priority-tier selection, status filtering, failure
+  demotion/cooldown, and last-known-good snapshots. Adding or removing a replica takes effect
+  from registry refresh without restarting consumers.
+- Verification: `check-http-registry-resolution.mjs --workspace` reports zero unbaselined
+  violations (including profile-derived `EmbeddedInProcess` shortcuts on HTTP SDK call sites), tests prove a standalone gateway resolves a registry target rather than
+  `EmbeddedInProcess`, and tests prove equal-priority replicas receive distributed traffic.
+  `check-embedded-self-loop.mjs` still rejects loopback *derivation*; an explicitly authored
+  operator fallback is not a derivation.
+
 ### 5.3 Appbase Backend IAM Runtime Rule
 
 Appbase app SDK integration and appbase backend IAM integration are separate runtime obligations.
@@ -616,13 +671,15 @@ implementation is `sdkwork-utils-rust::service_base_url` (resolution and reporti
 
 Rules:
 
-- **Startup registration.** A process that owns an HTTP surface `MUST` register every
-  instance/port before serving traffic. The gateway binds the listener, registers every composed
-  surface and SDK alias, and only then builds the router (`DISCOVERY_SPEC.md` §12.1). Registration
-  is fail-open, but the attempt and its outcome `MUST` be logged.
+- **Startup registration and resolver order.** A process that owns an HTTP surface `MUST` bind
+  the listener and register every composed surface and SDK alias before dependency assemblies
+  build their HTTP SDK clients (not merely before serving traffic). A standalone gateway that
+  embeds an HTTP-only SDK consumer is not an exception. Registration is fail-open, but the
+  attempt and its outcome `MUST` be logged and the resolver installed first. The gateway then
+  installs `HttpServiceRegistry` before router construction; per-call resolution follows §5.2.
 - **Per-call resolution.** A base URL resolved once at process startup `MUST NOT` be pinned for
   the process lifetime when the target can change. Resolution happens per call or per request:
-  explicit override > in-process surface > healthy registry instance > authored topology URL >
+  explicit override > declared in-process port where one exists > healthy registry instance > authored topology URL >
   split default. A long-lived adapter caches clients **by resolved base URL**, so a new target
   creates/reuses a client for that URL instead of rewriting the only client.
 - **Client pooling.** Cache SDK clients keyed by resolved base URL (and credentials where the
@@ -632,16 +689,21 @@ Rules:
 - **Result reporting.** After a call, report success/failure for the exact base URL used. Report
   transport failures; do not demote a target for a 4xx/5xx response that proves the target
   answered. Success resets the failure streak.
-- **Load balancing.** `priority` is the QoS tier: every strategy spreads traffic only inside the
-  best admissible tier. Tier-internal strategies are `priority` (default), `round_robin`,
-  `random`, and `weighted_random`, selected by
-  `SDKWORK_DISCOVERY_HTTP_REGISTRY_LOAD_BALANCER`. Producers may set registration
-  `priority`/`weight` for canary/blue-green tiers.
-- **LAN endpoints.** Cluster registry endpoints `MUST` be LAN-reachable; public edge domains
-  `MUST NOT` be registered. External consumers use an explicit per-service override. The endpoint
-  `MUST` be auto-discovered by convention (private URL > advertise IP > private-preferred
-  interface > host name); a new replica must not require a per-service host/port table. IPv6
-  endpoints are bracketed.
+- **Load balancing.** `priority` is the QoS tier: every strategy restricts traffic to the best
+  admissible tier. A horizontally scaled service `MUST` use a spreading tier strategy:
+  `round_robin` (default for the gateway bundle), `random`, or `weighted_random` (weights
+  respected). `priority` (highest weight, then stable instance id) is an explicit fixed-leader
+  choice for canary/blue-green tiers, not the default for equal replicas. The strategy is read
+  from `SDKWORK_DISCOVERY_HTTP_REGISTRY_LOAD_BALANCER`; producers set registration
+  `priority`/`weight` for tiers.
+- **LAN endpoints and per-replica advertisements.** Cluster registry endpoints `MUST` be
+  reachable from every node that may resolve the service; public edge domains `MUST NOT` be
+  registered. External consumers use an explicit per-service override. The endpoint `MUST` be
+  auto-discovered or explicitly authored (private URL > advertise IP > private-preferred
+  interface > host name). For a published host port, the endpoint is the host-LAN IP plus the
+  host published port, never the container listener port; each replica derives its own private
+  URL from its instance host port. A static value naming one container `MUST NOT` be reused by
+  sibling replicas. IPv6 endpoints are bracketed.
 - **Per-call headers.** If a generated client stores request headers (trace id, per-call auth) on
   the client object, that client `MUST NOT` be shared/pooled across calls; build it per call or use
   a generator surface that accepts per-request headers. Pooling is only safe for clients whose
@@ -691,7 +753,7 @@ Required checks for app SDK composition:
 | Component port closure | `check-component-port-bindings.mjs` proves new composable modules expose layer roles, valid provided/required ports, and executable runtime entrypoints for same-origin dependency surfaces. |
 | Frontend composition closure | `check-frontend-composition.mjs` proves feature packages consume SDK access through core/ports and host packages do not depend on business SDKs. |
 | Rust backend composition closure | `check-rust-backend-composition.mjs` proves route/service/repository/runtime Cargo dependency boundaries. |
-| Backend base-URL closure | `check-embedded-self-loop.mjs` proves no Rust backend module derives an outbound base URL from its own ingress/bind, and that a same-origin-mounted dependency is consumed in-process rather than over a loopback HTTP client. |
+| Backend base-URL closure | `check-embedded-self-loop.mjs` proves no Rust backend module derives an outbound base URL from its own ingress/bind. A same-origin-mounted dependency with a declared in-process port is consumed through that port; an HTTP-only generated SDK with no such port resolves through the HTTP service registry per §5.2.3. |
 | Backend base-URL resolution is centralized | `check-embedded-self-loop.mjs` rule E (`BASE-URL-RESOLUTION-DUPLICATED`) proves no repository re-implements the profile→mode classification, the override/authored/default precedence, or an inline listener-bind port parse outside `sdkwork-utils-rust::service_base_url`; the shared component's own file is exempt. `cargo test -p sdkwork-utils-rust --lib service_base_url` proves the classification, the precedence, blank-is-absent normalization, the provenance label, the `is_standalone_profile` default, and the in-process diagnostic. A repository `MUST NOT` carry a second implementation of any of them. |
 | Backend caller-identity closure | Tests prove a user-scoped backend SDK call propagates the caller's dual tokens or typed `WebRequestContext`/`AppContext`, that no internal call mints or caches credentials, and that an identity failure names the destination surface instead of reporting a generic upstream failure. |
 | Global TokenManager | Tests prove one `TokenManager` is bound to appbase app SDKs, application/dependency app SDKs, explicit `backend-admin` appbase backend/application backend/dependency backend SDKs, and approved composed wrappers through `setTokenManager`, constructor injection, or the language equivalent. |
@@ -829,9 +891,10 @@ Authority: `SDK_SPEC.md` package naming table, `SDK_WORKSPACE_GENERATION_SPEC.md
 - [ ] No Rust backend module derives an outbound base URL from this application's own
   ingress/bind variable (`..._APPLICATION_PUBLIC_INGRESS_BIND` or the
   `..._APPLICATION_(PUBLIC|OPEN|BACKEND)_HTTP_URL` family) into a loopback origin; a
-  same-origin-mounted dependency is consumed through a declared in-process port, and an outbound
-  absolute base URL only ever comes from an authored topology value or an explicit per-dependency
-  override.
+  same-origin-mounted dependency with a declared in-process port is consumed through that port,
+  an HTTP-only generated SDK with no such port resolves through the HTTP service registry, and an
+  outbound absolute base URL only ever comes from an authored topology value or an explicit
+  per-dependency override.
 - [ ] A user-scoped backend SDK call propagates the caller's authenticated identity and never
   substitutes a service credential, a borrowed token, or an anonymous internal bypass; an identity
   failure is distinguishable from a destination outage in the diagnostic.

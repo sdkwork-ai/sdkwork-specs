@@ -148,6 +148,7 @@ Every classified independent module `AGENTS.md` — repository root name matchin
 | Repair a defect, restore content lost to a revert, or resolve a branch or remote divergence | `ROLLBACK_RESTRICTION_SPEC.md`, `SOUL.md` §5.1 | `DESTRUCTIVE_OPERATION_SPEC.md` when the recovery deletes or restores files, `CODE_REVIEW_SPEC.md`, `GOVERNANCE_SPEC.md` §3 when a rollback exception is requested |
 | Operator-side shell/`bin/` script deletion behavior | `DESTRUCTIVE_OPERATION_SPEC.md`, `PORTABILITY_SPEC.md`, `MODULE_BIN_SPEC.md` |
 | Rust code | `RUST_CODE_SPEC.md`, plus `RUST_RPC_SPEC.md`, `RPC_FRAMEWORK_SPEC.md`, `DISCOVERY_SPEC.md`, and `RPC_RESILIENCE_SPEC.md` when RPC is touched |
+| Rust HTTP client to an SDKWork surface or internal open-api dependency | `RUST_CODE_SPEC.md`, `APP_SDK_INTEGRATION_SPEC.md` §5.2/§5.4, `DISCOVERY_SPEC.md` §12.1, `MODULE_SPEC.md` §4.2 when an in-process port exists |
 | Java/Spring code | `JAVA_CODE_SPEC.md`, `WEB_BACKEND_SPEC.md` when HTTP backend code is touched, `RPC_FRAMEWORK_SPEC.md` when gRPC is touched |
 | TypeScript/Node code | `TYPESCRIPT_CODE_SPEC.md` |
 | Dart/Flutter code | `DART_CODE_SPEC.md`, plus `FLUTTER_APP_MOBILE_ARCHITECTURE_SPEC.md` and `APP_FLUTTER_UI_SPEC.md` when Flutter packages or app roots are touched |

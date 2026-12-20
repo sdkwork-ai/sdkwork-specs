@@ -269,6 +269,30 @@ for (const file of files) {
   registryResolved.push({ name: relative(file), content });
 }
 
+// APP_SDK_INTEGRATION_SPEC.md section 5.2.3: an HTTP-only SDK consumer must
+// resolve through the registry in every profile. A file that derives
+// `ServiceMode::Embedded` from `is_standalone_profile(...)` and constructs an
+// HTTP SDK is the exact regression that emptied the standalone media provider
+// registry. A real in-process dispatcher does not need this profile shortcut
+// (it checks the installed port first), so this narrow pattern stays credible.
+const profileShortcutViolations = [];
+for (const file of files) {
+  let content;
+  try {
+    content = readFileSync(file, 'utf8');
+  } catch {
+    continue;
+  }
+  if (content.includes('registry:allow')) continue;
+  if (
+    CONSTRUCTOR.test(content) &&
+    /is_standalone_profile\s*\(/u.test(content) &&
+    content.includes('ServiceMode::Embedded')
+  ) {
+    profileShortcutViolations.push(relative(file));
+  }
+}
+
 const identityViolations = [];
 const identityBaselined = [];
 for (const { name, content } of registryResolved) {
@@ -405,6 +429,17 @@ if (baselined.length > 0) {
     `[warn] ${baselined.length} legacy HTTP SDK construction site(s) still bypass the registry; migrate them and remove the baseline entry:`,
   );
   for (const name of baselined) console.warn(`  - ${name}`);
+}
+
+if (profileShortcutViolations.length > 0) {
+  console.error(
+    `[error] ${profileShortcutViolations.length} HTTP SDK call site(s) derive EmbeddedInProcess from the standalone profile and bypass the HTTP service registry (APP_SDK_INTEGRATION_SPEC.md section 5.2.3):`,
+  );
+  for (const name of profileShortcutViolations) console.error(`  - ${name}`);
+  console.error(
+    'Use ServiceMode::Split for an HTTP-only SDK consumer and let the shared service_base_url resolver select a healthy registry target (with an explicit/authored fallback tier). Do not short-circuit on is_standalone_profile.',
+  );
+  process.exit(1);
 }
 
 if (violations.length > 0) {
