@@ -154,14 +154,21 @@ test('release-context verification does not require the tracked carrier to be re
   try {
     const result = checkOemBindingStandard({
       rootDir: root,
-      oem: 'beta',
+      domain: 'beta.example.com',
       all: true,
       releaseContext: true,
     });
+    assert.equal(result.selectedOem, 'beta');
     assert.equal(result.profiles.length, 0);
     assert.ok(
       !result.failures.some((entry) => (
         entry.scope === 'profile' && /records SDKWORK_OEM=alpha/u.test(entry.reason)
+      )),
+      JSON.stringify(result.failures),
+    );
+    assert.ok(
+      !result.failures.some((entry) => (
+        entry.scope === 'release' && /an OEM domain is required/u.test(entry.reason)
       )),
       JSON.stringify(result.failures),
     );

@@ -356,7 +356,10 @@ export function checkOemBindingStandard({
     // not rewritten merely to package another OEM. The domain-named surface
     // manifest is the release input that must match this selection.
     try {
-      verifyOemSurfaceConfigSetIntegrity({ rootDir: root, key: selected.key });
+      verifyOemSurfaceConfigSetIntegrity({
+        rootDir: root,
+        domain: selected.binding.brand.primaryDomain,
+      });
     } catch (error) {
       failures.push({
         scope: 'release',
