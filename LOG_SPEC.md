@@ -1,7 +1,7 @@
 # Logging And Error Output Standard
 
-- Version: 1.0
-- Scope: diagnostic log records, structured error records, stable error codes, technical stack traces, correlation, redaction, and the logger/error-serializer contract
+- Version: 1.1
+- Scope: diagnostic log records, structured error records, stable error codes, technical stack traces, correlation, redaction, schema versioning, error fingerprinting, diagnostic context packs for human and LLM-assisted triage, and the logger/error-serializer contract
 - Related: `OBSERVABILITY_SPEC.md`, `OPERATIONS_SPEC.md`, `API_SPEC.md`, `WEB_BACKEND_SPEC.md`, `SECURITY_SPEC.md`, `PRIVACY_SPEC.md`, `RUST_CODE_SPEC.md`, `TYPESCRIPT_CODE_SPEC.md`, `DART_CODE_SPEC.md`, `TEST_SPEC.md`
 
 This standard makes a production failure diagnosable from its log record alone: the record must identify
@@ -17,6 +17,11 @@ stack-trace output, and the logger/error-serializer contract. Where rules overla
 security/privacy rule wins; otherwise this document's log-specific rules govern.
 
 `MUST`, `MUST NOT`, `SHOULD`, `SHOULD NOT`, and `MAY` follow RFC 2119 / RFC 8174.
+
+This v1.1 revision adds schema versioning, structured error frames, deterministic error
+fingerprints, and a bounded, redacted diagnostic context pack for human and LLM-assisted triage.
+The context pack is derived from the canonical records; it never replaces them or relaxes their
+rules.
 
 ## 1. Scope And Non-Goals
 
@@ -53,7 +58,12 @@ Rules:
   JSON string field with escaped newlines; it `MUST NOT` be split into several log records.
 - `timestamp` `MUST` be RFC 3339 in UTC with a `Z` suffix and at least millisecond precision, for
   example `2026-12-22T06:47:24.984Z`. `observedTimestamp`, when a collector adds ingestion time, MUST
-  use the same format. Services `MUST` run with a synchronized clock.
+  use the same format. Services `MUST` run with a synchronized clock. A client or offline source
+  whose clock cannot be trusted `MUST` still emit its source `timestamp` and `MUST` have the
+  receiving collector add `observedTimestamp`; the source timestamp remains untrusted evidence.
+- JSON object member order is not semantically significant on the wire. For deterministic hashing or
+  context-pack generation, canonicalize with RFC 8785 JCS before hashing; ordinary NDJSON records
+  need not be JCS-ordered. JSON objects `MUST NOT` contain duplicate member names.
 - Every record `MUST` be bounded in size. A logger `SHOULD` cap one record at 64 KiB by default; when
   a cap applies, it `MUST` preserve the required envelope and `error.code`/`error.type` first, then
   keep the first and last stack frames, set `error.stackTruncated` to `true`, and never silently
@@ -64,20 +74,23 @@ Rules:
 
 ## 3. Required Record Fields
 
-Every structured record `MUST` contain the fields below. "When applicable" means required on that
-class of record and omitted otherwise; an unavailable optional field `MUST NOT` be invented.
+Every structured record `MUST` contain the required fields below; fields described as optional or
+conditional are included only when applicable. An unavailable optional field `MUST NOT` be
+invented.
 
 | Field | Type | Requirement and meaning |
 | --- | --- | --- |
 | `timestamp` | string | RFC 3339 UTC event time; see §2. |
+| `schemaVersion` | string | `SHOULD` be `sdkwork.log.v1` on individual records; the diagnostic context pack contract (§8) separately requires `sdkwork.log-context.v1`. |
+| `observedTimestamp` | string | Optional collector observation time in the format of §2; required when the source clock is untrusted or a collector rewrites ingestion timing. |
 | `level` | string | Exactly `ERROR`, `WARN`, `INFO`, `DEBUG`, or `TRACE`; see `OPERATIONS_SPEC.md` §2.1. |
 | `message` | string | Concise, single-line, human-readable summary. It is not a machine key. |
 | `service` | string | Stable logical service/surface name, for example `sdkwork-cloudrouter-backend-api`. |
 | `serviceVersion` | string | Built package/app version, plus commit/build id when available; never blank or a runtime timestamp. |
 | `environment` | string | Standard environment name from the deployment config: `development`, `test`, `staging`, `demo`, or `production`. |
-| `instance` | string | Stable process instance identity: pod/container id, hostname plus pid, or the run id for a short-lived tool. No user-controlled data. |
+| `instance` | string | Opaque stable instance id unique within the service, preferably a UUID per OTel `service.instance.id`; a pod/container/hostname-derived id is allowed only when treated as potentially confidential. No user-controlled data. |
 | `logger` | string | Component/logger/instrumentation-scope name such as a Rust module target or a JS package/logger name. |
-| `event` | string | Stable lowercase dot-separated event identifier, for example `http.request.failed`, `datacenter.overview.load_failed`, or `job.run.failed`. Required for `WARN` and `ERROR`; `SHOULD` for all records. No dynamic ids in the name. |
+| `event` | string | Stable lowercase dot-separated event identifier, for example `http.request.failed`, `datacenter.overview.load_failed`, or `job.run.failed`; maps to OTel `EventName`. Required for `WARN` and `ERROR`; `SHOULD` for all records. For an exception event of an instrumented operation, prefer an operation-qualified `.exception` suffix (for example `http.server.request.exception`). No dynamic ids in the name. |
 | `traceId` | string | SDKWork server-owned request/operation correlation id; see §5. Required for every `ERROR` and for request/task-scoped records. |
 | `otelTraceId` | string | W3C/OpenTelemetry trace-id, 32 lowercase hex characters, when an OTel trace is active. |
 | `otelSpanId` | string | W3C/OpenTelemetry span-id, 16 lowercase hex characters, when an OTel span is active. |
@@ -96,6 +109,11 @@ Additional context `SHOULD` use `attributes` with stable, bounded keys. An imple
 put high-cardinality values into `event`, metric labels, or record keys that were not designed for
 them. `traceId` and safe opaque ids are permitted in log records because logs, unlike metrics, are
 expected to carry correlation values.
+
+Custom SDKWork attribute keys `MUST` use the `sdkwork.` namespace. Use OpenTelemetry registry names
+for standard concepts instead of inventing lookalike keys; do not shadow a reserved top-level field
+inside `attributes`. Attribute values `MUST` be bounded JSON primitives, arrays, or maps with
+bounded depth and size; deep unclassified objects are not a dumping ground.
 
 `message`, `logger`, `event`, and `service` are ASCII-oriented stable identifiers where practical.
 Localized user-facing text belongs in the UI; log messages and stack traces `MUST NOT` be used as
@@ -116,6 +134,17 @@ Rules:
 | `DEBUG` | `DEBUG` | `5` | `7` (debug) |
 | `TRACE` | `TRACE` | `1` | `7` (debug; syslog has no trace level) |
 
+- An `ERROR` record with `error.fatal: true` maps to OTel `SeverityNumber: 21` (`FATAL`) and
+  `SeverityText: FATAL`, while SDKWork `level` remains `ERROR`; all other `ERROR` records map to
+  `17`. This preserves the five SDKWork levels in `OPERATIONS_SPEC.md` while following OTel's
+  fatal-severity semantics for process-terminating failures.
+- Severity reflects expected impact, not merely the presence of an exception. A handled, recovered
+  failure is `WARN`; an unhandled non-fatal exception is `ERROR`; a process-terminating failure is
+  `ERROR` with `error.fatal: true`.
+- Exception events `SHOULD` be emitted as log records carrying the exception fields. Do not rely
+  solely on span exception events: OTel has deprecated the span exception-event conventions in favor
+  of exception logs. Do not create artificial exceptions for ordinary expected 4xx/contract
+  rejections; OTel explicitly recommends against recording such artificial exceptions.
 - `ERROR` `MUST` be used for an operation that failed and needs investigation: an unhandled
   exception, a panic/abort, an unexpected 5xx response, a failed background job or scheduled run, a
   failed startup/readiness gate, an invariant violation, or a persistence/provider failure that the
@@ -132,8 +161,9 @@ Rules:
   log is a separate record and MUST NOT repeat the stack; it links to the error record through
   `traceId`.
 - A process-fatal panic/abort/unhandled rejection `MUST`, before the process disappears if the
-  runtime permits, emit an `ERROR` record with `error.escaped: true`. A crash handler that cannot
-  flush the record MUST be treated as a logging defect and covered by runtime-level capture.
+  runtime permits, emit an `ERROR` record with `error.fatal: true` and `error.escaped: true`. A crash
+  handler that cannot flush the record MUST be treated as a logging defect and covered by
+  runtime-level capture.
 - `DEBUG`/`TRACE` MUST be off by default in `production` unless a time-boxed change record enables
   them per `OPERATIONS_SPEC.md` §2.1. They MUST NOT carry secrets even when enabled.
 
@@ -176,7 +206,7 @@ Every `ERROR` record `MUST` contain an `error` object with at least the followin
 | Field | Type | Requirement and meaning |
 | --- | --- | --- |
 | `error.code` | string | Required. Stable machine-readable error code; see §6.1. Always a JSON string, never a number. |
-| `error.type` | string | Required. The actual error/exception class or fully qualified type, for example `QueryError` or `sqlx::Error`. Never substitute the code or a localized message. |
+| `error.type` | string | Required. The actual error/exception class or fully qualified type, for example `QueryError` or `sqlx::Error`. Prefer the dynamic type; if a wrapper type is not meaningful for classification, use the inner type and keep the wrapper in `causes`. Never substitute the code or a localized message. |
 | `error.message` | string | Required. Safe, concise, human-readable description of the failure. It MUST NOT contain secrets/PII, raw SQL/HTTP bodies, or an entire provider response. |
 | `error.stack` | string | Required for `ERROR` when a stack/backtrace is obtainable; see §6.2. Non-empty when captured. |
 | `error.stackState` | string | `unavailable` only when no stack can be obtained. An unavailable stack `MUST` be accompanied by `error.stackReason` naming the concrete runtime reason. This is a diagnostics gap, not a normal path. |
@@ -185,7 +215,11 @@ Every `ERROR` record `MUST` contain an `error` object with at least the followin
 | `error.causes` | array | Optional. Ordered from the outermost cause to the root cause. Each entry has `type`, `message`, and `code` when available; a root cause MUST be included when the runtime exposes one. Entries MUST NOT be cyclic. See §6.3. |
 | `error.causesTruncated` | boolean | `true` when the cause chain was bounded; required when entries were omitted. |
 | `error.retryable` | boolean | `SHOULD` be provided when the owning error catalog defines retryability. |
-| `error.escaped` | boolean | `true` for an uncaught/unhandled exception or panic that escaped the process/request/job boundary; otherwise omit or `false`. Maps to OTel `exception.escaped`. |
+| `error.escaped` | boolean | `true` for an uncaught/unhandled exception or panic that escaped the request/job/task boundary (even if a top-level handler caught it); otherwise omit or `false`. This is an SDKWork field and is not mapped to OTel's deprecated `exception.escaped`. |
+| `error.fatal` | boolean | `true` only for a process-terminating or process-unavailable failure (panic, abort, unrecoverable startup failure). If `true`, `error.escaped` MUST also be `true`. Maps to OTel FATAL severity per §4. |
+| `error.frames` | array | Optional structured frames matching `error.stack`; each entry has `inApp` plus available `function`, `file`, `line`, and `column`; see §6.4. |
+| `error.framesTruncated` | boolean | `true` when `error.frames` was bounded; required when entries were omitted. |
+| `error.fingerprint` | string | Optional deterministic grouping id matching `v1:[0-9a-f]{64}`; see §6.4. It never replaces `error.code`. |
 
 Rules for the `error` object:
 
@@ -204,6 +238,8 @@ Rules for the `error` object:
   `log.error(String(error))`, manual string concatenation, and `error_envelope=<Display>` dumps are
   not conformant error records. A logger `MUST` accept the error object and context and derive the
   `error` fields itself.
+- `error.frames`, `error.fingerprint`, and `error.fatal` are derived from the actual error, stack,
+  and process outcome. They `MUST NOT` be fabricated to cover a missing stack or error code.
 
 ### 6.1 `error.code`
 
@@ -298,7 +334,36 @@ Rules:
   that says only "operation failed", and do not duplicate all cause messages into the top-level
   `message`.
 
-### 6.4 Canonical Error Record Example
+### 6.4 Structured Frames And Error Fingerprint
+
+`error.frames` is an optional normalized view of the same stack as `error.stack`. It makes source
+lookup and context-pack generation deterministic without parsing a free-form stack string.
+
+Rules:
+
+- When `error.frames` is present, entries are ordered from the throw/failure site outward, matching
+  the runtime stack's application order. Each entry `MUST` have `inApp` (boolean) and `SHOULD` have
+  `function`, `file`, `line`, and `column` when the runtime supplies them. A missing value is `null`
+  or omitted, never guessed. `file` is workspace/app-relative. Additional fields are allowed only
+  with namespaced keys and safe values.
+- `inApp: true` marks a first-party application/service/repository frame, not a runtime, framework,
+  standard-library, or third-party frame. Keep the first in-app frame and the deepest frame even when
+  a configured limit trims the middle; set `error.framesTruncated: true` when frames are omitted.
+- `error.frames` MUST agree with `error.stack`: do not add, remove, or reorder frames in a way that
+  makes the two inconsistent. If `error.stack` is unavailable, `error.frames` is absent or empty and
+  `error.stackState`/`error.stackReason` follow §6.2.
+- `error.fingerprint` is an optional grouping/deduplication id. Log producers `SHOULD` emit it, and a
+  diagnostic context pack (§8) `MUST` include it when the error has a code/type or frames. Version 1
+  is `v1:` plus lowercase SHA-256 hex of the UTF-8 RFC 8785 canonical JSON of
+  `[error.code, error.type, operationId or null, firstInAppFrame ? [function or null, file or null, line or null] : null]`.
+  Use the first frame with `inApp: true` (or the first frame when none is marked in-app). Do not
+  include message text, trace/request ids, timestamps, tenant ids, or exception values. The
+  fingerprint `MUST NOT` contain secrets.
+- A fingerprint is for grouping, suppression windows, alert grouping, and LLM cache identity; it is
+  not an error code, not a wire response code, and `MUST NOT` replace `error.code`. Changing the
+  algorithm requires a new prefix (`v2:`) and a migration note.
+
+### 6.5 Canonical Error Record Example
 
 The example below is pretty-printed for readability; the wire record is one JSON object on one
 physical line. The source paths and frames are illustrative; production stacks must be real,
@@ -307,12 +372,13 @@ symbolicated/source-mapped frames. No secret, raw request body, or raw SQL is pr
 ```json
 {
   "timestamp": "2026-12-22T06:47:24.984Z",
+  "schemaVersion": "sdkwork.log.v1",
   "level": "ERROR",
   "message": "datacenter overview query failed",
   "service": "sdkwork-cloudrouter-backend-api",
   "serviceVersion": "0.4.20+735329851",
   "environment": "production",
-  "instance": "sdkwork-api-cloud-gateway-production-i1-gateway-1",
+  "instance": "7f3c8b7e-2e43-4e2a-9e5e-9c2a1d3f4b6a",
   "logger": "sdkwork_cloudrouter_admin_data_center::postgres",
   "event": "datacenter.overview.load_failed",
   "traceId": "a7a462ed-6c34-42d8-9cf7-165b7f40ebc4",
@@ -332,6 +398,24 @@ symbolicated/source-mapped frames. No secret, raw request body, or raw SQL is pr
     "stack": "sdkwork_cloudrouter_admin_data_center::RepositoryError: failed to load datacenter overview\n    at sdkwork_cloudrouter_admin_data_center::postgres::load_overview (crates/sdkwork-cloudrouter-admin-data-center-repository-sqlx/src/postgres.rs:123:9)\n    at sdkwork_cloudrouter_admin_data_center::service::load (crates/sdkwork-cloudrouter-admin-data-center-service/src/lib.rs:88:5)",
     "retryable": true,
     "escaped": false,
+    "fatal": false,
+    "frames": [
+      {
+        "function": "sdkwork_cloudrouter_admin_data_center::postgres::load_overview",
+        "file": "crates/sdkwork-cloudrouter-admin-data-center-repository-sqlx/src/postgres.rs",
+        "line": 123,
+        "column": 9,
+        "inApp": true
+      },
+      {
+        "function": "sdkwork_cloudrouter_admin_data_center::service::load",
+        "file": "crates/sdkwork-cloudrouter-admin-data-center-service/src/lib.rs",
+        "line": 88,
+        "column": 5,
+        "inApp": true
+      }
+    ],
+    "fingerprint": "v1:7d3f0b0689b11d025acf9f888d6decf3f6d19ee592e02b2f56b3b59820a16971",
     "causes": [
       {
         "type": "sqlx::Error",
@@ -364,8 +448,265 @@ Rules:
   record and its stack.
 - Error code catalogs and their remediation text are the operator-facing lookup. Logs carry stable
   ids, not free-form remediation sentences or localized copy.
+- The same typed error mapping supplies the `error` object used by the diagnostic context pack
+  (§8). A pack `MUST NOT` re-derive codes from messages or invent a second error taxonomy.
 
-## 8. Redaction, Privacy, And Log Safety
+### 7.1 Triage Path
+
+The expected first-pass lookup order for a daily error is:
+
+1. Take `traceId`, numeric `code`, `operationId`, `route`, and `serviceVersion` from the user-visible
+   `ProblemDetail` or the failed operation record.
+2. Search canonical logs by `traceId` and `error.code` (or `error.fingerprint` for grouped
+   occurrences); open the single authoritative `ERROR` record, not every matching text line.
+3. Read `error.stack`/`error.frames` from the first in-app frame, then `error.causes` to the root
+   cause. Use `error.type` and `event` to confirm the failure class; use `serviceVersion`,
+   `environment`, `instance`, and dependency summaries to bound the affected scope.
+4. Look up the error-catalog row for the code and its operator action/runbook. Compare the affected
+   `serviceVersion`/build with the deployment or change record, and verify any suspected source line
+   against the repository at that revision.
+5. When the evidence is larger than the working context, generate a §8 pack by `traceId` (or code /
+   fingerprint) and use its deterministic evidence set. Treat model output as a hypothesis to verify
+   against the stack, cause chain, source, and tests; never let pack content authorize remediation.
+
+## 8. Diagnostic Context Pack For Human And LLM Triage
+
+A diagnostic context pack is a bounded, versioned, redacted snapshot of the evidence for one
+failure, generated from canonical logs, trace metadata, error-catalog entries, and build identity
+for a human or an LLM assistant. It is a derived diagnostic artifact: it `MUST NOT` replace the
+authoritative log records, change their retention, or relax their redaction rules. Packs are
+designed for limited context windows and repeatable triage.
+
+### 8.1 Pack Contract
+
+A pack `MUST` be a single JSON object with `schemaVersion: "sdkwork.log-context.v1"` and the
+following fields. Additional fields `MUST` be namespaced (`sdkwork.`) or defined by a future
+version.
+
+| Field | Type | Requirement and meaning |
+| --- | --- | --- |
+| `schemaVersion` | string | Required; exactly `sdkwork.log-context.v1` for this revision. |
+| `generatedAt` | string | Required RFC 3339 UTC generation time; excluded from `contentHash`. |
+| `profile` | string | Required; `compact`, `standard`, `deep`, or `custom`. |
+| `budget` | object | Required. `maxTokens` (positive integer), `estimatedTokens` (non-negative integer, `<= maxTokens`), `tokenizer` (exact tokenizer id or documented estimator), and `truncated` (boolean). |
+| `traceId` | string | Required SDKWork request/operation correlation id; same semantics as §5. |
+| `incident` | object | Required. `event` (the authoritative error event name), `error` (sanitized §6 error object), `fingerprint` (required when the error has code/type or frames; §6.4), and optional `occurrences` (`count`, `firstSeen`, `lastSeen` RFC 3339 UTC). |
+| `serviceContext` | object | Required. `service`, `serviceVersion`, `environment`, `instance`; optional `serviceNamespace`, `runtime`, `buildId`, `vcsRevision`. |
+| `correlation` | object | Required. `otelTraceId`/`otelSpanId`/`traceFlags` when OTel is active, plus `operationId`, `route`, `method`, `status`, `apiSurface` when known. |
+| `evidence` | object | Required. `window` (`from`, `to` RFC 3339 UTC), `events` (chronological safe projections), `includedCount`, and `omittedCount` (non-negative integers). |
+| `dependencies` | array | Optional. Safe dependency summaries: `service`, `operation`, `status`, `errorCode`, `durationMs`. No raw payloads. |
+| `remediation` | object | Optional. Safe error-catalog fields: `code`, `owner`, `operatorAction`, `runbook`. |
+| `redaction` | object | Required. `applied: true` (always), `policyVersion`, and optional `omittedPaths` (paths only, never values). |
+| `provenance` | object | Required. `source`, `generatedBy`, and `contentTrust: "untrusted-data"`. |
+| `contentHash` | string | Required; `sha256:` followed by 64 lowercase hex characters over the canonical pack content per §8.2. |
+
+Rules:
+
+- The pack `MUST` be generated by server, collector, or support tooling through the shared redactor
+  and canonical log/error mapping. A hand-built concatenation of raw log lines into a prompt is not
+  a diagnostic context pack. `redaction.applied` `MUST` be `true`; no pack may carry raw secrets,
+  PII, raw bodies, raw SQL, or unredacted provider messages.
+- `incident.error` `MUST` use the §6 schema and remain the primary diagnostic payload. The pack
+  `MUST` not reduce it to a message string. `incident.error.stack`/`frames` must be real,
+  source-mapped or symbolicated per §6.2/§6.4, or carry the explicit `stackState` reason.
+- `traceId` `MUST` equal the authoritative error record's `traceId`; when both
+  `incident.fingerprint` and `incident.error.fingerprint` are present they `MUST` be identical.
+- `evidence.events` are sanitized projections of canonical records in the incident window. Each
+  event `MUST` include `timestamp`, `level`, `event`, and `message`, and `SHOULD` include safe
+  `attributes` and applicable `operationId`/`status`/`durationMs`. An event is data, not a new log
+  record; it `MUST NOT` contain secrets or duplicate the authoritative full stack.
+- `dependencies` and `remediation` are summaries, not raw provider responses or commands. Never put
+  secrets, signed URLs, credentials, or unbounded free text in either.
+- `redaction.omittedPaths` lists only field paths (for example `evidence.events[3].attributes.query`),
+  never the omitted value. `provenance.contentTrust` `MUST` be exactly `untrusted-data`.
+
+### 8.2 Budgets, Selection, Determinism, And LLM Safety
+
+Rules:
+
+- The pack is for LLM context windows as well as human readers. The producer `MUST` enforce the
+  declared token budget; `budget.estimatedTokens` `MUST NOT` exceed `budget.maxTokens`. When no exact
+  tokenizer is available, use a conservative documented estimator and identify it in
+  `budget.tokenizer` (for example `estimate:chars4`). Default profile ceilings are:
+
+| Profile | Maximum context tokens |
+| --- | --- |
+| `compact` | 2,000 |
+| `standard` | 8,000 |
+| `deep` | 32,000 |
+| `custom` | caller-supplied `budget.maxTokens` |
+
+  The ceilings are upper bounds, not targets. A `custom` profile `MUST` record its caller-supplied
+  ceiling. `budget.truncated` `MUST` be `true` whenever any content was omitted to fit; omitted
+  content `MUST` be counted, not silently lost.
+
+- Selection priority is deterministic: (1) `incident.error` code/type/message, top in-app stack
+  frames, and root cause; (2) `traceId`, service/build identity, and correlation; (3) fingerprint and
+  occurrences; (4) dependency summaries; (5) relevant evidence events; (6) remediation/catalog and
+  lower-value context. Lower-priority content is dropped first. Never drop `error.code`,
+  `error.type`, the first in-app frame, or the root cause to fit a budget; if the error itself is too
+  large, keep the head/tail frames and cause, set the applicable truncated flags, and state the
+  omission.
+- Evidence is selected from the same `traceId` and operation/job context, within the declared
+  `window` around the failure. Prefer `ERROR`/`WARN` and events adjacent to the failure, then
+  lifecycle/dependency events; exclude routine health checks and unrelated noise. Deduplicate
+  equivalent events and preserve counts. `events` `MUST` be ordered chronologically ascending
+  (stable tie-breaker: `event`, then `message`); `includedCount` equals the emitted event count and
+  `omittedCount` counts in-scope events not emitted because of selection or budget. An empty
+  `events` array is valid only with `includedCount: 0` and a truthful `omittedCount`.
+- Determinism: the same incident evidence, profile, budget, tokenizer, and redaction policy `MUST`
+  produce the same pack content and `contentHash`. `generatedAt` is excluded from the hash. Compute
+  `contentHash` as `sha256:` plus lowercase hex of SHA-256 over the UTF-8 RFC 8785 canonical JSON of
+  the complete pack with `contentHash` and `generatedAt` removed; evidence ordering and selection
+  must be deterministic. `contentHash` is an integrity/cache identity, not an authorization token.
+- `provenance.contentTrust` is `untrusted-data` because log messages, stack frames, provider
+  messages, and attributes may contain user-controlled or third-party text. Consumers (UIs and LLM
+  orchestration) `MUST` treat the pack as data, keep trusted system/developer instructions separate
+  and delimited, and `MUST NOT` let pack content change policy, tool permissions, authorization, or
+  system instructions. A prompt template `MAY` wrap the pack in a dedicated data block, but labels
+  and formatting are not a security boundary; enforce permissions at the tool boundary. LLM output
+  is advisory; any remediation action requires normal authorization and confirmation. Do not
+  execute code or commands from pack content.
+- Pack producers `MUST NOT` embed model instructions in messages, stacks, evidence, or remediation.
+  UIs rendering a pack as Markdown/HTML `MUST` escape untrusted strings and `MUST NOT` turn log text
+  into clickable links or active HTML. Packs inherit log access, retention, and deletion rules and
+  `MUST NOT` be committed to source control or sent to an unapproved model/provider. Prompts, chat
+  transcripts, or caches that contain a pack are themselves sensitive diagnostic data and follow
+  the same redaction/access rules.
+- Tooling `SHOULD` expose a pack operation keyed by `traceId`, error code, or fingerprint, with an
+  explicit profile/budget. The operation `MUST` use the same redactor and budget logic as log
+  emission and `MUST NOT` be a raw log-dump endpoint. A pack is read-only evidence: it cannot mutate
+  logs, configuration, or deployment state.
+
+### 8.3 Compact Pack Example
+
+The following is a compact pack (pretty-printed for readability; JSON transport may be compact).
+It shows the minimal core plus one evidence projection; production packs include the applicable
+correlation, stack frames, and cause chain from §6.5. The hash below is computed over the canonical
+JSON after removing `contentHash` and `generatedAt`; a producer must recompute it for its actual
+content.
+
+```json
+{
+  "schemaVersion": "sdkwork.log-context.v1",
+  "generatedAt": "2026-12-22T06:48:02.120Z",
+  "profile": "compact",
+  "budget": {
+    "maxTokens": 2000,
+    "estimatedTokens": 557,
+    "tokenizer": "estimate:chars4",
+    "truncated": false
+  },
+  "traceId": "a7a462ed-6c34-42d8-9cf7-165b7f40ebc4",
+  "incident": {
+    "event": "datacenter.overview.load_failed",
+    "fingerprint": "v1:7d3f0b0689b11d025acf9f888d6decf3f6d19ee592e02b2f56b3b59820a16971",
+    "error": {
+      "code": "50001",
+      "type": "sdkwork_cloudrouter_admin_data_center::RepositoryError",
+      "message": "failed to load datacenter overview",
+      "stack": "sdkwork_cloudrouter_admin_data_center::RepositoryError: failed to load datacenter overview\n    at sdkwork_cloudrouter_admin_data_center::postgres::load_overview (crates/sdkwork-cloudrouter-admin-data-center-repository-sqlx/src/postgres.rs:123:9)",
+      "frames": [
+        {
+          "function": "sdkwork_cloudrouter_admin_data_center::postgres::load_overview",
+          "file": "crates/sdkwork-cloudrouter-admin-data-center-repository-sqlx/src/postgres.rs",
+          "line": 123,
+          "column": 9,
+          "inApp": true
+        }
+      ],
+      "causes": [
+        {
+          "type": "sqlx::Error",
+          "code": "42P01",
+          "message": "database query failed"
+        }
+      ]
+    },
+    "occurrences": {
+      "count": 3,
+      "firstSeen": "2026-12-22T06:45:10.000Z",
+      "lastSeen": "2026-12-22T06:47:24.984Z"
+    }
+  },
+  "serviceContext": {
+    "service": "sdkwork-cloudrouter-backend-api",
+    "serviceVersion": "0.4.20+735329851",
+    "environment": "production",
+    "instance": "7f3c8b7e-2e43-4e2a-9e5e-9c2a1d3f4b6a"
+  },
+  "correlation": {
+    "otelTraceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+    "otelSpanId": "00f067aa0ba902b7",
+    "traceFlags": "01",
+    "operationId": "datacenter.overview.retrieve",
+    "route": "/backend/v3/api/datacenter/overview",
+    "method": "GET",
+    "status": 500,
+    "apiSurface": "backend-api"
+  },
+  "evidence": {
+    "window": {
+      "from": "2026-12-22T06:47:24.000Z",
+      "to": "2026-12-22T06:47:25.000Z"
+    },
+    "events": [
+      {
+        "timestamp": "2026-12-22T06:47:24.981Z",
+        "level": "WARN",
+        "event": "db.query.slow",
+        "message": "datacenter overview query exceeded the latency warning threshold",
+        "attributes": {
+          "db.system": "postgresql",
+          "db.operation.name": "SELECT"
+        }
+      }
+    ],
+    "includedCount": 1,
+    "omittedCount": 2
+  },
+  "redaction": {
+    "applied": true,
+    "policyVersion": "2026-12"
+  },
+  "provenance": {
+    "source": "log-store",
+    "generatedBy": "sdkwork-log-context/1.0",
+    "contentTrust": "untrusted-data"
+  },
+  "contentHash": "sha256:1d85e93c01693194024a5228546c0612028360889b6d77a03084458cd8a094d0"
+}
+```
+
+Here `omittedCount: 2` reflects selection of routine/irrelevant events, not budget truncation; if
+the budget itself removes content, set `budget.truncated: true` and count the omission.
+
+## 9. Schema Versioning And Compatibility
+
+Rules:
+
+- `LOG_SPEC.md` v1.1 defines log envelope `sdkwork.log.v1` and context pack
+  `sdkwork.log-context.v1`. Individual records `SHOULD` carry `schemaVersion: "sdkwork.log.v1"`; a
+  context pack `MUST` carry `schemaVersion: "sdkwork.log-context.v1"`. Consumers `MUST` ignore
+  unknown fields and `MUST NOT` reject a record solely for an unrecognized extension field.
+- Minor versions may add optional fields, optional attributes, and new enum values where the
+  consuming contract allows them. Removing or renaming a field, changing a required field's type or
+  meaning, or making an optional field required is a major change and `MUST` use a new schema
+  identifier (`sdkwork.log.v2` or `sdkwork.log-context.v2`).
+- Deprecating a field requires a replacement, a migration note, and at least one minor release of
+  read compatibility. Producers `MUST NOT` reuse an existing field name with a new meaning. Error
+  codes are immutable identifiers, not schema versions; changing the meaning of a code requires a
+  new code. Fingerprint algorithms use an explicit version prefix (`v1:`, `v2:`).
+- Custom top-level fields are forbidden in v1; extension data belongs in `attributes` under the
+  `sdkwork.` namespace or a registered OTel name. Consumers must ignore unknown attributes. New
+  required top-level fields are a major-version change.
+- OpenTelemetry exporters `MUST` pin and record the semantic-conventions version they target. If a
+  mapped OTel attribute is development/experimental, the exporter `MUST` retain the canonical
+  SDKWork field and map it as an extension/fallback; dashboards `MUST NOT` depend only on an
+  unstable OTel attribute. This revision was reviewed against OpenTelemetry Specification 1.64.0
+  and Semantic Conventions 1.46.0.
+
+## 10. Redaction, Privacy, And Log Safety
 
 Rules:
 
@@ -385,16 +726,29 @@ Rules:
 - Error messages from external providers/drivers are untrusted input. Sanitize them before placing
   them in `error.message`/`causes[].message`; use `error.type`/`code` for provider identity and a
   safe summary for operators. Never dump the entire provider body.
+- A failure in the logger, redactor, serializer, or shipper `MUST NOT` change the business outcome or
+  crash the request. The fallback `MUST` remain bounded and `MUST NOT` emit unredacted raw values;
+  the failure `MUST` be observable (metric/error) and `MUST NOT` silently drop security-critical
+  events.
+- Where logs leave the process or trust boundary, transport and collector access `MUST` be
+  authenticated/authorized and protected in transit and at rest, with integrity monitoring per
+  `SECURITY_SPEC.md` and `OPERATIONS_SPEC.md`. Logs `MUST NOT` be exposed through an unauthenticated
+  web endpoint. The NIST SP 800-92 lifecycle—generation, transmission, storage, analysis, and
+  disposal—applies to the log and context-pack pipeline.
+- Diagnostic context packs and any prompts, chat transcripts, or caches containing them are
+  sensitive logs in scope. They `MUST` be redacted before model use, inherit log access/retention,
+  and `MUST NOT` include raw log lines, secrets, or PII.
 - `tenantId`, `organizationId`, `userId`, and `sessionId` are opaque, server-resolved ids and follow
   `PRIVACY_SPEC.md`; they never include names, emails, phone numbers, or access tokens. Logs are not
   a security boundary: access, retention, export protection, and deletion follow `SECURITY_SPEC.md`
   and `OPERATIONS_SPEC.md` §2.3.
 - Error logs `MUST NOT` be silently sampled away. If volume requires rate limiting, keep the first
-  occurrence per code/type/operation fingerprint in the window, emit a summary record with
+  occurrence per `error.fingerprint` (or code/type/operation when no fingerprint exists) in the
+  window, emit a summary record with
   `attributes.suppressedCount` and `attributes.suppressionWindowMs`, and increment a metric. A
-  limiter MUST NOT drop a first-seen `ERROR` or a fatal escape without a counted summary.
+  limiter MUST NOT drop a first-seen `ERROR` or an `error.fatal` record without a counted summary.
 
-## 9. Access, Background, Client, And Tooling Logs
+## 11. Access, Background, Client, And Tooling Logs
 
 Rules:
 
@@ -416,23 +770,40 @@ Rules:
   correlation. It `MUST` expose a way for the host to supply the logger and must not stringify
   exceptions itself when a structured error is available.
 - The shared logger/serializer `MUST` accept a real error/throwable plus structured context, populate
-  `error.type`, `error.message`, `error.stack`, `error.causes`, and `error.code` from the typed error
-  mapping, redact at emission, and reject a missing code with a clear test failure. A call that only
-  passes a string is allowed for a non-exception business note, not for an `ERROR` record.
+  `error.type`, `error.message`, `error.stack`, `error.frames`, `error.causes`, `error.fingerprint`,
+  and `error.code` from the typed error mapping when deterministically derivable, set
+  `error.escaped`/`error.fatal` truthfully, redact at emission, and reject a missing code with a
+  clear test failure. A call that only passes a string is allowed for a non-exception business note,
+  not for an `ERROR` record.
+- Tooling `SHOULD` expose a read-only diagnostic-context-pack operation keyed by `traceId`, error
+  code, or fingerprint with an explicit profile/budget. It `MUST` use the same redactor and budget
+  logic as §8 and `MUST NOT` be a raw log-dump endpoint.
 
-## 10. Industry Alignment And Export Mapping
+## 12. Industry Alignment And Export Mapping
 
-This standard combines the following industry contracts without replacing SDKWork's existing
-external response fields:
+This standard combines and maps to the following industry contracts without replacing SDKWork's
+existing external response fields:
 
-- **OpenTelemetry Logs Data Model / Semantic Conventions** — structured timestamp, severity,
-  body, resource, instrumentation scope, exception fields, trace context, and semantic attributes.
+- **OpenTelemetry Logs Data Model 1.64.0 / Semantic Conventions 1.46.0** — structured timestamps,
+  severity, body, resource, instrumentation scope, event name, exception logs, trace context, and
+  semantic attributes. OTel recommends recording exceptions as log records and has deprecated span
+  exception events; this standard follows that direction. OTel `exception.escaped` is deprecated
+  and is not used here.
 - **W3C Trace Context** — `traceparent`/`tracestate` propagation across services and the
   32-hex trace-id / 16-hex span-id / 2-hex flags format.
 - **RFC 3339** — absolute UTC timestamps with offset.
 - **RFC 5424** — syslog severity classes for gateways that export to syslog.
+- **RFC 8785 (JSON Canonicalization Scheme)** — deterministic JSON for content hashes and context
+  pack identity.
 - **RFC 9457 Problem Details** — HTTP error responses; logs carry the same numeric code as a
   string while the response keeps the numeric `code`.
+- **OWASP Logging Cheat Sheet** — sanitize untrusted event data, prevent log injection, protect log
+  data, test logging, and avoid logging sensitive data/source code.
+- **OWASP LLM Prompt Injection Prevention Cheat Sheet** — log-derived context is untrusted data;
+  keep it separate from trusted instructions, enforce tool permissions, and treat model output as
+  untrusted.
+- **NIST SP 800-92** — log management lifecycle (generation, transmission, storage, analysis,
+  disposal), time synchronization, protection, and retention.
 - **JSON Lines / NDJSON** — one UTF-8 JSON object per line for collection and streaming.
 
 Exporter mapping (MUST apply when exporting to OTel; the SDKWork JSON shape remains canonical):
@@ -440,8 +811,11 @@ Exporter mapping (MUST apply when exporting to OTel; the SDKWork JSON shape rema
 | SDKWork field | OpenTelemetry mapping |
 | --- | --- |
 | `timestamp` | Log record timestamp |
+| `observedTimestamp` | Log record `ObservedTimestamp` |
+| `schemaVersion` | Custom attribute `sdkwork.log.schema_version` (OTel resource schema URL remains exporter-owned) |
 | `message` | Log record body (string) |
 | `level` | `SeverityText`; severity number per §4 |
+| `event` | `EventName` |
 | `service` | Resource `service.name` |
 | `serviceVersion` | Resource `service.version` |
 | `environment` | Resource `deployment.environment.name` |
@@ -453,7 +827,10 @@ Exporter mapping (MUST apply when exporting to OTel; the SDKWork JSON shape rema
 | `error.type` | `exception.type` |
 | `error.message` | `exception.message` |
 | `error.stack` | `exception.stacktrace` |
-| `error.escaped` | `exception.escaped` |
+| `error.frames` | Custom attribute `sdkwork.error.frames` (structured attribute; may be omitted on targets without structured attributes) |
+| `error.fingerprint` | Custom attribute `sdkwork.error.fingerprint` |
+| `error.escaped` | Custom attribute `sdkwork.error.escaped` (not the deprecated OTel `exception.escaped`) |
+| `error.fatal` | OTel severity `FATAL` (21) per §4; not an `exception.escaped` attribute |
 | `error.code` | Custom attribute `sdkwork.error.code` |
 | `route` / `method` / `status` | `http.route` / `http.request.method` / `http.response.status_code` where the HTTP semantic-convention version supports them |
 | `rpc.*` attributes in `attributes` | OTel RPC semantic-convention attributes |
@@ -461,9 +838,22 @@ Exporter mapping (MUST apply when exporting to OTel; the SDKWork JSON shape rema
 
 The exporter `MUST` not overwrite the W3C `trace_id` with the SDKWork response `traceId`. Legacy
 `requestId` is not a new log field per `OBSERVABILITY_SPEC.md` §2. OTel `SeverityNumber` values are
-the mapping in §4, not a second SDKWork level.
+the mapping in §4, not a second SDKWork level. Exception records `SHOULD` be emitted as log records
+with exception attributes rather than solely as span events; do not create artificial exceptions
+for expected 4xx/contract rejections. Custom attributes use the `sdkwork.` namespace.
 
-## 11. Migration And Review Evidence
+External references reviewed for this revision:
+
+- [OpenTelemetry Logs Data Model](https://opentelemetry.io/docs/specs/otel/logs/data-model/)
+- [OpenTelemetry Semantic Conventions for exceptions in logs](https://opentelemetry.io/docs/specs/semconv/exceptions/exceptions-logs/)
+- [OpenTelemetry Recording errors](https://opentelemetry.io/docs/specs/semconv/general/recording-errors/)
+- [W3C Trace Context](https://www.w3.org/TR/trace-context/)
+- [RFC 3339](https://www.rfc-editor.org/rfc/rfc3339), [RFC 5424](https://www.rfc-editor.org/rfc/rfc5424), [RFC 8785](https://www.rfc-editor.org/rfc/rfc8785), [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457)
+- [OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html)
+- [OWASP LLM Prompt Injection Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/LLM_Prompt_Injection_Prevention_Cheat_Sheet.html)
+- [NIST SP 800-92](https://csrc.nist.gov/pubs/sp/800/92/final)
+
+## 13. Migration And Review Evidence
 
 Rules:
 
@@ -474,51 +864,83 @@ Rules:
 - Existing plain-text `error_envelope=<Display>` or `log.error(String(error))` diagnostics SHOULD be
   replaced first in gateways, embedded dependencies, and high-volume services because they block
   trace and source lookup. A module migration MUST keep error codes and response behavior unchanged.
+- v1.0 mapped `error.escaped` to OTel `exception.escaped`; v1.1 removes that mapping because OTel
+  deprecated the attribute. `error.escaped` remains an SDKWork field for an unhandled boundary
+  escape; add `error.fatal: true` (and `error.escaped: true`) for process-terminating failures.
+  Early adopters that emitted only `error.escaped` for process-fatal events MUST add `error.fatal`.
 - Review evidence for a logging change MUST include:
   - a captured JSONL error record for a forced failure, containing a stable `error.code`, a non-empty
     `error.stack` with a real source frame, `error.type`, `error.message`, the correlated `traceId`,
-    and the cause chain when one exists;
+    `error.frames`/`error.fingerprint` where derivable, and the cause chain when one exists;
   - the same record showing redaction of a secret-shaped value;
   - the error-catalog row (or API registry entry) for every new/changed code;
   - tests proving a handled 4xx does not become an `ERROR`, a 5xx does, and one failure emits one
     authoritative `ERROR` record;
-  - for browser/native products, evidence that the release has a matching source-map/symbol artifact.
+  - for browser/native products, evidence that the release has a matching source-map/symbol artifact;
+  - a diagnostic context pack generated from a forced failure, showing `schemaVersion`, budget,
+    authoritative error, chronological evidence, `redaction.applied: true`,
+    `provenance.contentTrust: "untrusted-data"`, and a `contentHash` that recomputes with the
+    documented JCS/SHA-256 rule; repeated generation from the same inputs must produce the same hash;
+  - tests for budget truncation counts, core-field retention, deterministic evidence ordering, and
+    unknown-field tolerance;
+  - a prompt-injection-shaped string in a message/evidence field that remains data: consumer tests
+    must show it cannot override system instructions, tool permissions, or authorization.
 - The quality gate MUST run logger/error-serializer tests whenever a logger, error mapper, error
-  code, exception class, or stack-capture path changes. A missing stack or missing code in a test
-  fixture is a failure, not a warning.
+  code, exception class, stack-capture path, context-pack builder, or redactor changes. A missing
+  stack or missing code in a test fixture is a failure, not a warning.
 - This spec is normative for logging and error output. Its affected implementation rules are linked
   from `OBSERVABILITY_SPEC.md` §2, `OPERATIONS_SPEC.md` §2.2, `API_SPEC.md` §15.3,
   `RUST_CODE_SPEC.md` §15, `TYPESCRIPT_CODE_SPEC.md` §5, `DART_CODE_SPEC.md` §5, and
   `SECURITY_SPEC.md` §6.
 
-## 12. Acceptance Checklist
+## 14. Acceptance Checklist
 
-- [ ] Machine logs are JSONL: one UTF-8 JSON object per line, no ANSI, no raw newlines in values.
+- [ ] Machine logs are JSONL: one UTF-8 JSON object per line, no ANSI, no raw newlines, no duplicate
+      member names; duplicate/unknown fields and field-order differences do not break consumers.
 - [ ] Every record has `timestamp` (RFC 3339 UTC/Z), `level`, `message`, `service`,
       `serviceVersion`, `environment`, `instance`, and `logger`; `WARN`/`ERROR` have a stable
-      `event`.
+      `event`; the envelope carries `schemaVersion: "sdkwork.log.v1"` per §9, and clock-untrusted
+      sources carry `observedTimestamp`.
 - [ ] Every `ERROR` has a non-empty `traceId`; request/task records carry the originating context
       across async/worker/queue boundaries; the HTTP `traceId` equals the response `traceId`.
 - [ ] When OTel is active, `otelTraceId`/`otelSpanId`/`traceFlags` are present and use W3C formats;
-      SDKWork `traceId` is not exported as `trace_id`.
+      SDKWork `traceId` is not exported as `trace_id`. OTel `event` maps to `EventName`; exceptions
+      are emitted as log records, not only as deprecated span exception events.
 - [ ] Every `ERROR` contains `error.code`, `error.type`, `error.message`, and a real `error.stack`
-      (or an explicit `stackState: unavailable` plus reason); the stack has real source frames and is
-      source-mapped/symbolicated where artifacts exist.
+      (or an explicit `stackState: unavailable` plus reason); the stack and `error.frames` have real
+      source frames and are source-mapped/symbolicated where artifacts exist.
 - [ ] Error `code` is the decimal string of `ProblemDetail.code` for HTTP boundary failures, or a
       registered stable symbolic code; driver/provider codes live only in the cause chain.
 - [ ] Cause chains are ordered outer-to-root, include the root cause, are cycle-safe, and carry
-      redacted messages.
+      redacted messages. `error.frames` matches `error.stack`; in-app/truncation flags are accurate.
+- [ ] `error.fingerprint` (when present) uses the `v1:` algorithm, excludes secrets/messages/ids,
+      and is stable across instances; it is never used as an error code or wire response code.
 - [ ] Error codes have registered catalog rows with owner, retryability, and operator remediation;
       new codes and mapping tests land with the change.
 - [ ] A failed request/job emits one authoritative `ERROR` record; inner layers do not duplicate
       stacks; access/completion records link through `traceId` and do not repeat the stack.
 - [ ] Expected 4xx/validation/auth/rate-limit failures are `WARN`/`INFO`, not `ERROR`; unexpected
-      5xx and unstoppable failures are `ERROR`; fatal escapes carry `error.escaped: true`.
+      5xx and unrecoverable failures are `ERROR`; process-fatal failures carry `error.fatal: true`
+      and `error.escaped: true` and map to OTel severity 21 (`FATAL`). `error.escaped` is not mapped
+      to the deprecated OTel `exception.escaped`; no artificial exception events are created for
+      ordinary 4xx responses.
 - [ ] Stacks, messages, causes, paths, and attributes contain no secrets, tokens, cookies, PII, raw
       bodies, raw SQL/bind values, or source excerpts; stack traces are never in HTTP responses.
 - [ ] Loggers accept structured errors/throwables and redact at emission; libraries use the host
-      logger and never configure a private sink or bypass the serializer.
+      logger and never configure a private sink or bypass the serializer. Logger/redactor/shipper
+      failures do not change the business outcome, crash the request, or emit unredacted fallback
+      data.
 - [ ] Error logs are not silently sampled; any rate limiter keeps first occurrences, emits a counted
       summary, and increments a metric.
-- [ ] Captured error-log tests cover forced-error code/type/message/stack/cause, trace correlation,
-      redaction, source maps/native symbols, and the no-duplicate/no-masking rules.
+- [ ] Diagnostic context packs are `sdkwork.log-context.v1`, generated through the shared redactor
+      and canonical error mapping, with the §8.1 required fields, `redaction.applied: true`,
+      `provenance.contentTrust: "untrusted-data"`, and a truthful `budget`/truncation count.
+      `budget.estimatedTokens <= budget.maxTokens`; evidence is chronological and deterministic;
+      `contentHash` recomputes with RFC 8785 + SHA-256 after removing `contentHash`/`generatedAt`.
+- [ ] LLM/context-pack consumers isolate trusted instructions from the pack, treat all log content
+      as untrusted data, and never allow pack content to change tool permissions, authorization, or
+      policy. Pack content is not executed; remediation requires normal authorization/confirmation;
+      packs/prompts/caches are redacted, access-controlled, and not committed to source control.
+- [ ] Captured error-log tests cover forced-error code/type/message/stack/frames/cause/fingerprint,
+      trace correlation, redaction, source maps/native symbols, budget truncation, deterministic
+      context-pack hashing, prompt-injection isolation, and the no-duplicate/no-masking rules.

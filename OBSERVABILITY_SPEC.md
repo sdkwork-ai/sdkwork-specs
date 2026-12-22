@@ -28,7 +28,8 @@ Rules:
   stack traces, cause chains, logger contract, and runtime stack-capture rules are authoritative in
   `LOG_SPEC.md`. The observability-level field and redaction requirements in this section remain
   mandatory for all services; `LOG_SPEC.md` defines how an error log is complete enough for source
-  and code-level triage.
+  and code-level triage. The human/LLM diagnostic context pack contract, token budgets, provenance,
+  and untrusted-content rules are in `LOG_SPEC.md` §8.
 - Log fields `SHOULD` include timestamp, level, service, environment, traceId, operationId, route, API surface, interceptor stage, auth mode, status, duration, and safe tenant context.
 - HTTP access logs and structured application logs `MUST` use `traceId` from `SdkWorkApiResponse` or `ProblemDetail`. Legacy wire field `requestId` `MUST NOT` be emitted in new logging fields.
 - RPC logs `SHOULD` include proto package, service, method, operationId, gRPC status code, deadline, duration, and safe tenant context.
@@ -257,6 +258,7 @@ Rules:
 - [ ] Error responses include traceId.
 - [ ] Logs are structured JSONL and redacted; `ERROR` records carry `error.code`, `error.type`, `error.message`, and a real `error.stack` per `LOG_SPEC.md`.
 - [ ] HTTP error logs carry the same numeric `ProblemDetail.code` as a decimal string in `error.code` and the response `traceId`; stack traces never appear in responses.
+- [ ] Human/LLM diagnostic context packs follow `LOG_SPEC.md` §8: versioned, bounded, redacted, deterministic, with provenance/contentTrust and untrusted content isolated from instructions and tool permissions.
 - [ ] Metrics cover route/status/latency/errors.
 - [ ] Metrics use canonical names, explicit units, stable types, and bounded labels.
 - [ ] Metric labels avoid secrets, PII, raw ids, raw paths, trace ids, and unbounded values.

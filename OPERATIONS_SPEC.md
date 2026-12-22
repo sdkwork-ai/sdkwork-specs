@@ -125,6 +125,9 @@ transport rules:
   `error.type`, `error.message`, and a real `error.stack` (or the explicit
   `stackState: unavailable` reason) per `LOG_SPEC.md`. A human-only error line
   or an `error_envelope=<Display>` dump is not a conformant error record.
+- Diagnostic context packs for human/LLM triage `MUST` follow `LOG_SPEC.md` §8: read-only,
+  versioned, redacted, bounded by the declared token budget, and generated through the same
+  redactor and error mapping. They are derived evidence, not a raw log dump.
 - Container workloads `MUST` emit to `stdout`/`stderr` only. Writing service
   logs into the container filesystem is forbidden: those bytes die with the
   container and are invisible to `docker compose logs`.
@@ -419,6 +422,7 @@ check that cannot apply must state why, not fail.
 - [ ] All nine lifecycle stages are reachable from `bin/` without reading module scripts.
 - [ ] The bundle ships `release.sh` implementing §1.2 (health gate, auto-rollback, ledger, lock, digest identity) — or the module's standalone delivery is not a container install and the item reports `N/A` with that posture.
 - [ ] `ERROR` logs are JSONL and contain a stable `error.code`, `error.type`, `error.message`, and a real `error.stack` per `LOG_SPEC.md`; the request `traceId` matches the API response and stack traces are never exposed to clients.
+- [ ] Log tooling can produce a redacted, budgeted diagnostic context pack keyed by `traceId`, error code, or fingerprint per `LOG_SPEC.md` §8 without exposing raw logs.
 - [ ] Every compose file that starts a service declares `logging:` with rotation (vendored third-party stacks under `external/` are out of scope).
 - [ ] `bin/config.sh` supports `list|show|get|set|diff|validate|edit`, redacts secrets, and backs up before mutating.
 - [ ] `bin/doctor.sh` implements the §4.2 check set, is read-only, and exits non-zero on `FAIL`.
