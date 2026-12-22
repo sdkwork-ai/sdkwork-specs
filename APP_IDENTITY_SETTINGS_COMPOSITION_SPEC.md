@@ -1,9 +1,10 @@
 # App Identity And Settings Composition Standard
 
-- Version: 1.0
+- Version: 1.1
 - Scope: how every SDKWork application root composes the two platform-owned user-facing systems — IAM identity (login, registration, session, logout) and the appbase settings center — as reusable blocks across PC/React, H5/Capacitor React, mini program, Flutter, HarmonyOS, uni-app x, and future client roots
 - Related: `IAM_LOGIN_INTEGRATION_SPEC.md`, `IAM_CREDENTIAL_ENTRY_SPEC.md`, `IAM_SPEC.md`, `APP_SDK_INTEGRATION_SPEC.md`, `APP_COMPOSITION_SPEC.md`, `APP_PERMISSION_COMPOSITION_SPEC.md`, `APP_CLIENT_ARCHITECTURE_ALIGNMENT_SPEC.md`, `APP_PC_REACT_UI_SPEC.md`, `APP_MOBILE_REACT_UI_SPEC.md`, `APP_MINI_PROGRAM_UI_SPEC.md`, `APP_FLUTTER_UI_SPEC.md`, `APP_HARMONY_NATIVE_UI_SPEC.md`, `ICON_SPEC.md`, `I18N_SPEC.md`, `THEME_DARKMODE_SPEC.md`, `COMPONENT_SPEC.md`, `FRONTEND_SPEC.md`, `SECURITY_SPEC.md`, `TEST_SPEC.md`
 - Changelog v1.0: initial standard; separates platform-owned identity and settings engines from application composition, fixes the per-architecture platform package matrix, defines the block contract (`specs/app-capabilities.spec.json` + catalog definitions + slots), and adds the verification gate.
+- Changelog v1.1: requires platform identity packages to consume the runtime account-scope policy, compose personal/enterprise channel modules through the host composer rather than one conditional monolith, and permits an application-local auth surface only as a declared `platform-gap` built on platform primitives/generated SDK and shared policy resolver.
 
 Application roots do not own identity or the settings center. `sdkwork-iam` owns login, registration, verification codes, OAuth, QR login, password reset, session refresh, logout, and login-context selection; `sdkwork-appbase` owns the settings catalog, settings values, validation, storage, and the settings-center renderers for each architecture. An application composes those engines and contributes only what is application-specific: route identity, shell placement, catalog entries for its own settings, slot content, and business actions.
 
@@ -50,6 +51,9 @@ Rules:
 - Logout `MUST` call the platform session owner so tokens, context, and caches are cleared together; a UI-only "sign out" that leaves tokens alive is a security failure.
 - The application `MUST` wire the AuthGate/route guard to the platform session state and declare which routes are public (`IAM_LOGIN_INTEGRATION_SPEC.md` section 4). The gate renders the platform login surface (or a redirect to it) instead of describing credentials to the user.
 - Brand-only slots are allowed: logo, product name, terms copy, third-party provider list toggles. Anything that changes credential semantics, verification, or consent recording is a platform change, not a slot.
+- The mounted identity package MUST consume the resolved `accountScopePolicy` from `iam.runtime.retrieve` and select its personal/enterprise channel components from the shared `@sdkwork/iam-contracts` mode resolver (`IAM_LOGIN_INTEGRATION_SPEC.md` §5.0.1–§5.0.2). A host MUST NOT hard-code `BOTH`, preselect enterprise, or self-heal an invalid both-disabled policy into personal login. The login/registration/recovery/verification journey matrix in §5.0.3 is part of identity compliance.
+- A monolithic platform auth page is migration debt; new channel-specific behavior belongs in a channel module or the shared kernel, not in another account-type conditional. The host composer may render an explicit channel choice only when the resolved policy is `BOTH`.
+- When an allowed channel or journey has no platform component yet, the client root records a `platform-gap` (section 6) with owner and expiry and builds its interim flow only from the platform's shared primitives, shared policy resolver, shared auth controller, and generated IAM/messaging SDK ports. An application-local credential form with its own transport, token store, refresh loop, or copied policy resolver is forbidden even during the gap.
 
 ## 3. Settings Center Composition Contract
 

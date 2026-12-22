@@ -1,8 +1,9 @@
 # IAM Login Integration Standard
 
-- Version: 1.3
-- Scope: fast IAM login/session integration, `sdkwork-iam` auth modules, generated IAM app SDK wiring, route guards, logout behavior, Rust AppContext validation, Tauri/standalone/cloud runtime boundaries
-- Related: `IAM_SPEC.md`, `IAM_SSO_SPEC.md`, `API_SPEC.md`, `APP_SDK_INTEGRATION_SPEC.md`, `SDK_SPEC.md`, `FRONTEND_SPEC.md`, `APP_PC_REACT_UI_SPEC.md`, `APP_PAD_ARCHITECTURE_SPEC.md`, `DESKTOP_APP_ARCHITECTURE_SPEC.md`, `SECURITY_SPEC.md`, `DEPLOYMENT_SPEC.md`, `TEST_SPEC.md`
+- Version: 1.4
+- Scope: fast IAM login/session integration, `sdkwork-iam` auth modules, generated IAM app SDK wiring, route guards, logout behavior, Rust AppContext validation, Tauri/standalone/cloud runtime boundaries, authoritative account-scope policy, decoupled personal/enterprise auth components, and complete login/registration/recovery/verification journeys across PC/H5/Flutter/mini-program and other client roots
+- Related: `IAM_SPEC.md`, `IAM_SSO_SPEC.md`, `IAM_CREDENTIAL_ENTRY_SPEC.md`, `APP_IDENTITY_SETTINGS_COMPOSITION_SPEC.md`, `API_SPEC.md`, `APP_SDK_INTEGRATION_SPEC.md`, `SDK_SPEC.md`, `FRONTEND_SPEC.md`, `APP_PC_REACT_UI_SPEC.md`, `APP_PAD_ARCHITECTURE_SPEC.md`, `APP_H5_ARCHITECTURE_SPEC.md`, `APP_MOBILE_REACT_UI_SPEC.md`, `APP_FLUTTER_UI_SPEC.md`, `APP_MINI_PROGRAM_UI_SPEC.md`, `DESKTOP_APP_ARCHITECTURE_SPEC.md`, `SECURITY_SPEC.md`, `DEPLOYMENT_SPEC.md`, `TEST_SPEC.md`
+- Changelog v1.4: defines the authoritative account-scope policy source for every auth surface, fail-closed resolution for an invalid or unavailable policy, decoupled channel-component architecture (shared kernel + personal/enterprise channel modules + host composer), the complete journey matrix for login/registration/recovery/verification, and cross-architecture parity obligations for PC, H5, Flutter, mini program, pad, HarmonyOS, and uni-app x.
 
 This standard defines how SDKWork applications integrate IAM login and session validation without reimplementing auth flows in consuming applications.
 
@@ -320,6 +321,212 @@ Deployment obligations:
   never returns `organizationId: "0"` session data, and a `0`-organization enterprise
   login returns the error with no tokens.
 
+### 5.0.1 Surface Policy Resolution And Fail-Closed Rendering
+
+The account-scope policy is a server fact, not a frontend preference. A surface renders
+channels from the policy resolved for its own runtime application anchor; it never invents a
+locally enabled channel to compensate for a server response it does not like.
+
+Canonical policy shape (all fields are booleans):
+
+```json
+{
+  "accountScopePolicy": {
+    "personalLoginEnabled": true,
+    "enterpriseLoginEnabled": false,
+    "personalRegistrationEnabled": true,
+    "enterpriseRegistrationEnabled": false
+  }
+}
+```
+
+Resolution rules:
+
+- `GET /app/v3/api/system/iam/runtime` (`iam.runtime.retrieve`) is the runtime authority for
+  `accountScopePolicy`. The response carries the policy for the tenant and runtime application
+  anchor in the bootstrap credential. A surface MUST read this value through the generated IAM
+  app SDK; it MUST NOT hard-code `BOTH`, derive channels from an organization membership, or
+  trust a URL/query/local-storage switch.
+- A host MAY supply the same shape as static fallback configuration for an architecture whose
+  generated runtime metadata resource is unavailable (older host, offline test double, or first
+  paint). When runtime metadata is available the fetched server policy MUST win. Static
+  configuration MUST NOT widen a channel the server policy disables; if the host intent and the
+  server policy differ, the surface renders the server-allowed channels and reports the
+  configuration drift to operators. It MUST NOT silently call a disabled channel or present a
+  login that the server will reject as its primary path.
+- The derived login mode is one of `PERSONAL_ONLY` (personal login only),
+  `ENTERPRISE_ONLY` (enterprise login only), `BOTH`, or `UNAVAILABLE` (no login channel is
+  enabled or the policy is missing/invalid). `UNAVAILABLE` MUST render an honest unavailable
+  state with operator remediation; it MUST NOT self-heal by enabling personal login, fall back to
+  `BOTH`, or display a credential form.
+- A missing individual field in a legacy metadata object follows the historical
+  all-channels-open default, except that an explicitly present `false` is honored. A policy
+  object that explicitly disables both login channels is invalid and MUST resolve to
+  `UNAVAILABLE`, never to `PERSONAL_ONLY`.
+- A registration channel is effective only when both its registration switch and the matching
+  login channel are enabled. A policy that enables enterprise registration while enterprise
+  login is disabled MUST NOT render or submit enterprise registration; the server remains the
+  enforcement point and rejects the inconsistent save/request.
+- Recovery (`forgot password`) is an identity-proof journey, not a login channel. It remains
+  available when at least one login channel is enabled and `recoveryMethods` includes the
+  contact channel; after recovery the surface returns to the resolved login mode and MUST NOT
+  offer a disabled account type.
+- Policy resolution is a pure, shared function in `@sdkwork/iam-contracts`. Client surfaces MUST
+  use the shared resolver and MUST NOT re-implement the `PERSONAL_ONLY`/`ENTERPRISE_ONLY`/`BOTH`
+  decision, sentinel organization `"0"` handling, or registration/login alignment locally.
+- If the runtime metadata read fails and no server-resolved policy has been observed for the
+  current tenant/application context, the surface MUST NOT fabricate an enabled channel. It
+  renders an unavailable/retry state or, for a documented offline host only, the explicit
+  static fallback declared in its component contract. A transient read failure MUST NOT grant a
+  channel that the last known server policy disabled.
+
+### 5.0.2 Decoupled Auth Channel Component Architecture
+
+Login UI is composed, not one conditional monolith. The platform owns a shared auth kernel,
+independent account-channel modules, and a host composer. High cohesion means a channel module
+contains everything specific to its account type (personal registration, organization name,
+enterprise invitation/certification guidance, enterprise context selection copy, its own
+validation) while depending only on shared primitives and typed service ports. Low coupling
+means personal and enterprise modules never import or call each other; the host selects the
+allowed module from the resolved policy and passes the shared session/controller ports.
+
+Layering (names may be adapted per architecture without changing the boundaries):
+
+```text
+shared kernel (architecture-neutral)
+  @sdkwork/iam-contracts        policy/mode resolver, account-type wire vocabulary, route constants
+  @sdkwork/iam-service          login/registration/recovery/verification orchestration over SDK ports
+  architecture auth runtime     session recovery, credential-entry, TokenManager binding
+        |
+        +-- personal channel module      login, personal registration, personal recovery/verification UI
+        +-- enterprise channel module    enterprise login, enterprise registration/invite/certification UI, organization choice
+        |
+host composer (current public auth package, e.g. @sdkwork/auth-pc-react, @sdkwork/iam-h5-auth, Flutter/Harmony/uni-app auth, mini-program auth)
+  Consumes resolved accountScopePolicy, mounts the allowed channel module(s), and owns only routing,
+  locale/theme/brand slots, and fallback/unavailable states.
+```
+
+Rules:
+
+- Shared kernel modules MUST NOT import any channel UI module or architecture-specific UI package.
+- A channel module MUST NOT import, instantiate, or route to the sibling channel module. It may
+  request the host to render a shared selection/continuation surface through a declared slot or
+  callback.
+- The host composer MUST select channel modules from the shared resolved policy. In `BOTH` mode
+  it renders an explicit account-type choice; it MUST NOT preselect an enterprise channel for a
+  user, auto-enter the first organization, or downgrade an enterprise attempt to personal.
+- Shared primitives (account/password/verification-code fields, OTP countdown, password
+  strength/confirmation, accessibility, safe error mapping, localized copy keys) belong to a
+  channel-neutral package. Channel modules must not fork these primitives.
+- A channel module owns channel-specific field validation (for example enterprise organization
+  name, invitation token, or certification copy) and maps disabled-channel / membership-required
+  errors to its own localized messaging. It MUST NOT collapse a disabled-channel or
+  membership-required error into "invalid credentials", retry as the other channel, or show the
+  other channel's registration as recovery.
+- Any existing monolithic platform login page is migration debt: new shared features (new
+  grant, policy field, verification rule, accessibility fix) MUST land in the shared kernel or
+  channel module, not by adding another account-type conditional to the monolith. Moving a flow
+  out of a monolith into a channel module MUST preserve the public package exports and add
+  tests for both policies.
+- Architecture host package names remain the existing matrix (`@sdkwork/auth-pc-react`,
+  `@sdkwork/iam-h5-auth`, `sdkwork_iam_flutter_mobile_auth`, `@sdkwork/iam-mp-auth`, etc.).
+  Dedicated channel packages, when split out, use the architecture-neutral capability stem with
+  the channel segment before the architecture segment, for example
+  `@sdkwork/auth-personal-pc-react` / `@sdkwork/auth-enterprise-pc-react`,
+  `@sdkwork/iam-h5-auth-personal` / `@sdkwork/iam-h5-auth-enterprise`,
+  `sdkwork_iam_flutter_mobile_auth_personal` / `sdkwork_iam_flutter_mobile_auth_enterprise`,
+  and `@sdkwork/iam-mp-auth-personal` / `@sdkwork/iam-mp-auth-enterprise`. A split package MUST
+  ship its own `specs/component.spec.json`, export only through its package entrypoint, and
+  declare its dependency on the shared kernel rather than on the host composer.
+- If a client architecture lacks a platform channel component for an allowed flow, the host
+  composer MAY assemble that flow from the platform's shared primitives and generated IAM SDK
+  through the shared auth controller. That interim surface is a declared `platform-gap` under
+  `APP_IDENTITY_SETTINGS_COMPOSITION_SPEC.md` §6 with owner and expiry; it MUST NOT create an
+  app-local transport, token store, refresh loop, or a second copy of the policy resolver. When
+  the platform channel module ships, the host switches to it and deletes the interim surface.
+- `accountScopePolicy` is runtime auth metadata, not a settings-center catalog entry and not a
+  user-editable preference. End-user UI MUST NOT offer a toggle that changes whether a tenant's
+  application allows personal or enterprise login. Operators configure the policy through the
+  IAM application login-policy administration surface; users only choose among allowed channels.
+- Branding may supply logo/title/terms/provider-list slots. It MUST NOT change account-type
+  policy, verification requirements, credential semantics, or membership checks.
+
+### 5.0.3 Complete Journeys Across Login, Registration, Recovery, And Verification
+
+Every allowed account type MUST have a complete, addressable journey. A channel is not
+"supported" if only its password login exists while registration, verification, recovery, or
+session continuation is missing or hidden behind the other channel's flow.
+
+| Journey | PERSONAL_ONLY | ENTERPRISE_ONLY | BOTH |
+| --- | --- | --- | --- |
+| Password / email-code / phone-code login | personal only; no enterprise fields | enterprise only; personal request rejected | explicit personal/enterprise choice; server resolves outcome |
+| Registration | personal registration only, gated by `personalRegistrationEnabled` | enterprise registration only when `enterpriseRegistrationEnabled`; no personal registration form | channel choice follows the separate registration switches |
+| Contact verification | send/verify for enabled personal registration/login/recovery methods | same for enterprise methods; proof belongs to the identity, not a disabled channel | same; each enabled method uses the shared messaging client |
+| Forgot password / reset | available per `recoveryMethods`; returns to personal login | available per `recoveryMethods`; returns to enterprise login | available per `recoveryMethods`; after reset the user chooses an allowed login channel |
+| OAuth / QR / mini-program / session-bridge grant | explicit enterprise declaration rejected (`iam_enterprise_login_disabled`); implicit resolves personal | implicit resolves enterprise; zero eligible orgs returns `iam_enterprise_membership_required` with no tokens | explicit enterprise may return selection; implicit resolves personal; personal never shows an org picker |
+| Login-context continuation | no enterprise challenge; personal session direct | organization options only; personal continuation rejected | organization options plus personal option; server re-checks mode at continuation |
+| Post-login context switch | enterprise switch rejected | personal switch rejected; organization switch only | allowed to any permitted context; tokens rotate atomically |
+| Session recovery / refresh | preserves issued scope | preserves issued scope | preserves issued scope; never changes channel |
+| SSO login entry | orthogonal; SSO callback continues through the same mode outcomes | same | same |
+| Invitation / certification / join-organization | may be offered as post-login conversion only when product policy allows; never exposes enterprise login | offered for the enterprise identity where product provides it | offered after authenticated login; host routes it explicitly |
+
+Rules:
+
+- A channel's entry points (login, register, forgot-password links, OAuth/QR buttons, mode
+  switches) MUST be hidden or disabled when the shared policy disables that channel for the
+  relevant action. A hidden entry MUST also be rejected by the service and backend when called
+  directly; hiding UI is never the enforcement.
+- Registration and recovery forms MUST preserve literal password values, reject mismatched
+  confirmation before dispatch, require the verification code only when the server policy says
+  verification is required, and show resend cooldowns without bypassing the messaging SDK.
+- Verification-code delivery and verification MUST use the generated messaging app SDK surface
+  injected by the host (`messaging.verificationCodes.*`). A UI must not call raw HTTP, and a
+  disabled verification channel must not show an active send button.
+- A recovery journey MUST NOT reveal whether an account exists. It should show the same
+  accepted/neutral response for unknown and known accounts and map rate limits distinctly.
+- Every auth surface MUST render loading, empty/disabled, validation, error-with-retry, and
+  success states for each enabled journey. `UNAVAILABLE` renders no credential form. An empty
+  organization list is not successful enterprise login; it is `iam_enterprise_membership_required`.
+- Error mapping is shared and localized. At minimum, `iam_personal_login_disabled`,
+  `iam_enterprise_login_disabled`, `iam_enterprise_membership_required`,
+  `iam_account_type_invalid`, organization-selection/context errors, rate limits, verification
+  expiry/failure, and password-reset failures have distinct stable mappings. Copy for a disabled
+  channel names the allowed alternative; copy for membership-required names certification and
+  administrator remediation as applicable to the product.
+- Success paths for login, registration, OAuth/QR completion, session-bridge, and continuation
+  commit the returned dual-token session and context through the single auth runtime; they do
+  not synthesize a session or commit a continuation credential as a business session.
+- Tests MUST cover all three modes × explicit personal / explicit enterprise / implicit
+  requests, and frontend tests MUST prove the policy resolver decisions and visible entries for
+  each mode. At least one non-password grant per supported channel must be covered by the
+  owning backend suite; each client architecture must cover its primary grant and policy
+  rendering.
+
+### 5.0.4 Cross-Architecture Parity Obligation
+
+Policy resolution, journey availability, and error semantics are architecture-neutral. Only
+the renderer and platform storage differ.
+
+| Client root | Host composer / runtime | Required parity when this standard applies |
+| --- | --- | --- |
+| PC / pad React | `@sdkwork/auth-pc-react` + `@sdkwork/auth-runtime-pc-react` | fetch/consume `accountScopePolicy`, personal/enterprise selection, registration/recovery links, unavailable state, secure storage adapter for pad/desktop |
+| H5 / Capacitor React | `@sdkwork/iam-h5-auth` + `@sdkwork/iam-runtime` | same policy and journeys in the mobile layout; explicit account type on password/code/OAuth/QR/mini-program grants where the grant carries it |
+| Mini program | `@sdkwork/iam-mp-auth` (or declared host adapter) | same policy and journeys; mini-program code exchange carries the explicit account type when policy allows both |
+| Flutter mobile | `sdkwork_iam_flutter_mobile_auth` + host shell | same policy; secure refresh token storage; explicit account type on login/code/register/OAuth completion |
+| HarmonyOS mobile | `sdkwork-iam-harmony-mobile-auth` | same policy and journey matrix |
+| uni-app x | `sdkwork-iam-uniappx-auth` | same policy and journey matrix |
+| Desktop / native host wrappers | host renderer + platform IAM runtime | host controls storage/deep-link only; uses the same policy and mode resolution |
+
+Rules:
+
+- A client root MUST NOT claim compliance from a static test-only policy. It MUST show the
+  runtime policy source in its component contract and test that a server policy change flips
+  the visible channels without a rebuild.
+- Adding a new login/registration/recovery grant requires updating the shared kernel, every
+  architecture host that claims compliance, their component contracts, and the per-mode tests
+  in the same change. A partial rollout records the architecture as `platform-gap` with owner
+  and expiry.
+
 ### 5.1 Login Context Selection Protocol
 
 The standard login endpoint may complete immediately or return a continuation state when the verified user belongs to one or more organizations in the resolved tenant.
@@ -533,6 +740,9 @@ Required checks for IAM login integration:
 | Session recovery | Tests prove concurrent SDK and realtime `401` responses share one refresh operation, safe reads replay at most once, mutations do not replay without an approved idempotency/precondition contract, refresh failure clears once, and deterministic non-auth `4xx` responses stop retry/reconnect. |
 | Login protocol | Tests prove login requests do not send or trust inbound auth/context headers, appbase returns tenant/organization/login-scope context in both tokens, and multi-organization login returns a continuation challenge instead of a normal session. |
 | Login modes | Backend integration tests cover all three modes × explicit-personal / explicit-enterprise / implicit requests × zero/one/many eligible organizations and assert the `IAM_SPEC.md` section 5.1 outcome table (including: enterprise-only never issues a `TENANT` session and returns no tokens on the membership-required rejection; personal-only never issues an `ORGANIZATION` session or a challenge), plus at least one non-password grant (code, OAuth, QR, or mini-program) per mode. Frontend tests prove each surface sends its mode's wire declaration on every grant it uses and maps `iam_enterprise_membership_required` to the localized no-organization prompt. |
+| Surface policy | Tests prove the shared policy resolver derives `PERSONAL_ONLY` / `ENTERPRISE_ONLY` / `BOTH` / `UNAVAILABLE` from server runtime metadata, an explicitly both-disabled policy renders no credential form (no self-heal), registration is effective only behind an enabled matching login channel, and server metadata wins over a static host declaration on PC, H5, Flutter, and mini-program (or a declared platform-gap). |
+| Auth component composition | Static scan plus component tests prove personal and enterprise channel modules do not import each other, host composers mount only policy-allowed channels, `BOTH` requires an explicit choice, shared primitives are not forked, and loading/disabled/validation/error-with-retry/success states exist for each enabled journey. |
+| Complete journeys | Per-surface tests prove login, registration, verification-code send/verify gating, forgot-password/reset, continuation, and context switch follow the `PERSONAL_ONLY` / `ENTERPRISE_ONLY` / `BOTH` journey matrix; recovery returns to the resolved login mode and never offers a disabled channel. |
 | Organization selection | Tests prove organization-selection continuation credentials cannot authenticate product APIs, client code does not auto-select the first organization, and final token issuance validates membership before committing session state. |
 | API boundary | Contract scan proves product IM/backend/Rust services do not expose appbase-owned `/app/v3/api/auth/*` routes. |
 | Current user boundary | Static scan shows current-user profile/self-service calls use `appbaseApp.iam.users.current.*` and do not inject legacy `user.*` clients. |
@@ -568,6 +778,9 @@ rg -n "/app/v3/api/auth|/api/.*/auth|user-center/session" services crates
 - [ ] SSO entry shares authentication only: only a consumed SSO login transaction plus the normal login-context continuation can create a target IAM session while SSO is effective. The target does not commit the central authority's session or tokens, and enabling SSO does not bypass the account-scope outcome matrix above.
 - [ ] The application's login mode (`PERSONAL_ONLY` / `ENTERPRISE_ONLY` / `BOTH`) is written as a saved per-application policy row for every served tenant, the frontend gate and wire declaration agree with it, and a pre-release probe reproduces the `IAM_SPEC.md` section 5.1 outcome table (enterprise-only: no `organizationId: "0"` session is ever issued; zero-organization enterprise login returns `iam_enterprise_membership_required` with no tokens and shows the localized no-organization prompt with certification/admin remediation).
 - [ ] Registration channels align with login channels for dedicated-mode applications, or an explicit register-then-convert flow is recorded in the policy row `extensions`.
+- [ ] Each auth surface consumes `accountScopePolicy` from `iam.runtime.retrieve` through the generated app SDK and the shared mode resolver; an explicitly both-disabled policy renders `UNAVAILABLE` with no credential form and no self-heal, and registration/recovery entries follow the effective login channel.
+- [ ] Personal and enterprise channel modules are decoupled from each other, depend on the shared kernel/primitives, and are selected by a host composer only from the resolved policy; `BOTH` renders an explicit account-type choice. Any interim app-local surface is a recorded `platform-gap` built on platform primitives and generated SDK ports.
+- [ ] Login, registration, contact verification, forgot-password/reset, OAuth/QR/mini-program/session-bridge, continuation, and context-switch journeys are complete for every enabled channel and follow §5.0.3; recovery is shown without revealing account existence and returns to the resolved login mode.
 - [ ] Runtime env, tracked `.env.example`, bootstrap overlays, and public runtime config do not inject fixed tenant, organization, user, owner, or session scope through `SDKWORK_IAM_BOOTSTRAP_*`, runtime `SDKWORK_APP_ID`, `VITE_SDKWORK_APP_ID`, or equivalent bootstrap variables.
 - [ ] Both tokens and persisted AppContext agree on tenant, organization, login scope, user, session, app, environment, and deployment mode; deployment profile and runtime target agree when they are signed.
 - [ ] Reusable auth packages use `commitSession(session, options?)`, never `persistSession`, and controller logout clears local authenticated state in a `finally` path.
