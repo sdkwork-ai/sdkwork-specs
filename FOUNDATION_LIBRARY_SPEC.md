@@ -122,8 +122,8 @@ Rules:
   SDKWork platform-wide foundation library, the reference language set is Rust, TypeScript,
   Python, Go, Java, C#, and PHP; a library MAY add Kotlin, Swift, Dart, or another language when a
   real consumer and a runnable toolchain gate exist. A language omitted from a release `MUST` be
-  explicitly listed as not-supported in the contract release notes; it `MUST NOT` be silently
-  implied.
+  explicitly listed as not-supported in the contract release notes when it was previously declared;
+  it `MUST NOT` be silently implied or silently removed.
 - Adding a language is an additive minor release once all contract fixtures pass. Removing a
   declared language is a breaking change and `MUST` follow the major-version/deprecation rules in
   §9.
@@ -231,7 +231,7 @@ Rules:
 | Java | Maven `pom.xml`; group `com.sdkwork`; Java 21 baseline; JUnit 5 tests; no application framework dependency. |
 | Kotlin | Gradle build with a wrapper or an approved reproducible runner; JVM target consistent with Java baseline; JUnit/Kotlin test framework. |
 | C# | SDK-style `.csproj`; `net8.0` baseline; NuGet package identity `Sdkwork.<LibraryPascal>`; test project with xUnit or an approved runner. |
-| PHP | `composer.json`; PSR-4 namespace `Sdkwork\<LibraryPascal>\`; PHP 8.2+; tests via PHPUnit or an approved runner. |
+| PHP | `composer.json`; PSR-4 namespace `Sdkwork\<LibraryPascal>\`; PHP 8.2+; tests via PHPUnit or a documented standalone PHP test runner. |
 | Swift / Dart | Package manifest for the native registry; tests with the native test runner; only when a consumer and toolchain gate exist. |
 
 - A package `MUST NOT` ship an application `bin/` deployment family, Dockerfile, deployment
