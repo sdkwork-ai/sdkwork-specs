@@ -152,6 +152,9 @@ Rules:
 
 - Logs `MUST` include correlation IDs and tenant context where safe.
 - Logs `MUST NOT` contain secrets, passwords, raw tokens, verification codes, or full private payloads.
+- Error log records `MUST` follow `LOG_SPEC.md`: redact messages, causes, paths, and attributes at
+  emission; treat technical stack traces as internal diagnostic data that `MUST NOT` be returned to
+  clients or users.
 - Audit logs `MUST` be append-oriented and tamper-resistant for L3 domains.
 
 ## 6.1 Repository Workspace Safety
@@ -222,7 +225,7 @@ Rules:
 - [ ] Sensitive fields are write-only or omitted.
 - [ ] Rate limits exist for auth-sensitive paths.
 - [ ] CORS, cross-site request protection, request size, method guard, SQL injection guard, secure response headers, audit, and logging are configured through framework interceptors.
-- [ ] Logs redact sensitive data.
+- [ ] Logs redact sensitive data; error logs follow `LOG_SPEC.md` and never expose technical stack traces to clients.
 - [ ] Release artifacts keep full TLS chain validation; any self-signed development trust is
       host-scoped, non-release only, installed from `main()`, and logged with host/subject/issuer.
 - [ ] Source-controlled `.sdkwork/` contains no secrets, runtime data, generated SDK transport output, or user-private files.

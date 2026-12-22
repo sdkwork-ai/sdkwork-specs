@@ -2,7 +2,7 @@
 
 - Version: 2.0
 - Scope: TypeScript, JavaScript, Node tooling, package exports, service facades, generated TypeScript SDK composition, and TypeScript tests
-- Related: `CODE_STYLE_SPEC.md`, `NAMING_SPEC.md`, `APPLICATION_LAYERED_ARCHITECTURE_SPEC.md`, `SDK_SPEC.md`, `SDK_WORKSPACE_GENERATION_SPEC.md`, `FRONTEND_SPEC.md`, `FRONTEND_CODE_SPEC.md`, `I18N_SPEC.md`, `TEST_SPEC.md`, `DEPENDENCY_MANAGEMENT_SPEC.md`, `OBSERVABILITY_SPEC.md`
+- Related: `CODE_STYLE_SPEC.md`, `NAMING_SPEC.md`, `APPLICATION_LAYERED_ARCHITECTURE_SPEC.md`, `SDK_SPEC.md`, `SDK_WORKSPACE_GENERATION_SPEC.md`, `FRONTEND_SPEC.md`, `FRONTEND_CODE_SPEC.md`, `I18N_SPEC.md`, `TEST_SPEC.md`, `DEPENDENCY_MANAGEMENT_SPEC.md`, `OBSERVABILITY_SPEC.md`, `LOG_SPEC.md`
 
 This standard applies only when TypeScript, JavaScript, Node scripts, package manifests, or TypeScript SDK facades are touched. TypeScript service, adapter, and runtime/bootstrap boundaries follow `APPLICATION_LAYERED_ARCHITECTURE_SPEC.md`.
 
@@ -198,8 +198,11 @@ Rules:
 - `try/catch` `MUST` catch the narrowest scope; do not wrap an entire request handler in one
   `catch` and re-type everything.
 - Async failures `MUST` be awaited inside `try`; an unhandled promise rejection is a bug.
-- Logging errors `MUST` include the error chain and stable code; never log secrets, tokens, or
-  PII (see `OBSERVABILITY_SPEC.md`).
+- Logging errors `MUST` follow `LOG_SPEC.md`: use the shared logger/serializer with a stable
+  `error.code`, actual `error.type`, safe `error.message`, preserved `error.stack` (source-mapped
+  for production bundles when maps exist), and the `Error.cause` chain. `log.error(String(error))`
+  is not conformant. Never log secrets, tokens, or PII (see `OBSERVABILITY_SPEC.md` and
+  `LOG_SPEC.md`).
 
 ## 6. Async And Concurrency
 
@@ -452,6 +455,8 @@ Rules:
 - [ ] TypeScript UI/service/runtime boundaries follow `APPLICATION_LAYERED_ARCHITECTURE_SPEC.md` when the package is part of an application.
 - [ ] Discriminated unions model closed variant sets; no `as` bypasses without a guard or comment.
 - [ ] Errors are typed and mapped at boundaries; no swallowed rejections or empty catches.
+- [ ] `ERROR` logs follow `LOG_SPEC.md`: stable `error.code`, type/message, preserved `error.stack`
+      (source-mapped in production bundles when maps exist), and the `Error.cause` chain.
 - [ ] Public API is documented (JSDoc), `@deprecated` where applicable, and semver-clean.
 - [ ] Generated TypeScript output was not hand-edited.
 - [ ] Typecheck/test/lint commands are documented and pass.

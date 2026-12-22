@@ -2,7 +2,7 @@
 
 - Version: 1.0
 - Scope: logs, metrics, traces, audit correlation, diagnostics, HTTP/RPC runtime observability
-- Related: `SECURITY_SPEC.md`, `CONFIG_SPEC.md`, `WEB_BACKEND_SPEC.md`, `RPC_SPEC.md`, `RPC_SDK_WORKSPACE_SPEC.md`, `SDK_SPEC.md`, `DRIVE_SPEC.md`, `EVENT_SPEC.md`, `TEST_SPEC.md`
+- Related: `LOG_SPEC.md`, `SECURITY_SPEC.md`, `CONFIG_SPEC.md`, `WEB_BACKEND_SPEC.md`, `RPC_SPEC.md`, `RPC_SDK_WORKSPACE_SPEC.md`, `SDK_SPEC.md`, `DRIVE_SPEC.md`, `EVENT_SPEC.md`, `TEST_SPEC.md`
 
 Production behavior must be observable without leaking sensitive data.
 
@@ -24,6 +24,11 @@ Rules:
 Rules:
 
 - Logs `MUST` be structured in production services.
+- The canonical JSONL record, required fields, structured `error` object, error-code rules, technical
+  stack traces, cause chains, logger contract, and runtime stack-capture rules are authoritative in
+  `LOG_SPEC.md`. The observability-level field and redaction requirements in this section remain
+  mandatory for all services; `LOG_SPEC.md` defines how an error log is complete enough for source
+  and code-level triage.
 - Log fields `SHOULD` include timestamp, level, service, environment, traceId, operationId, route, API surface, interceptor stage, auth mode, status, duration, and safe tenant context.
 - HTTP access logs and structured application logs `MUST` use `traceId` from `SdkWorkApiResponse` or `ProblemDetail`. Legacy wire field `requestId` `MUST NOT` be emitted in new logging fields.
 - RPC logs `SHOULD` include proto package, service, method, operationId, gRPC status code, deadline, duration, and safe tenant context.
@@ -250,7 +255,8 @@ Rules:
 ## 6. Acceptance Checklist
 
 - [ ] Error responses include traceId.
-- [ ] Logs are structured and redacted.
+- [ ] Logs are structured JSONL and redacted; `ERROR` records carry `error.code`, `error.type`, `error.message`, and a real `error.stack` per `LOG_SPEC.md`.
+- [ ] HTTP error logs carry the same numeric `ProblemDetail.code` as a decimal string in `error.code` and the response `traceId`; stack traces never appear in responses.
 - [ ] Metrics cover route/status/latency/errors.
 - [ ] Metrics use canonical names, explicit units, stable types, and bounded labels.
 - [ ] Metric labels avoid secrets, PII, raw ids, raw paths, trace ids, and unbounded values.

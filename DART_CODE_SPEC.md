@@ -2,7 +2,7 @@
 
 - Version: 1.0
 - Scope: Dart packages, Flutter mobile packages, generated Dart app SDK facades, Dart services, Dart tests, and pubspec/manifest tooling
-- Related: `CODE_STYLE_SPEC.md`, `NAMING_SPEC.md`, `FLUTTER_APP_MOBILE_ARCHITECTURE_SPEC.md`, `APP_FLUTTER_UI_SPEC.md`, `APPLICATION_LAYERED_ARCHITECTURE_SPEC.md`, `FRONTEND_SPEC.md`, `FRONTEND_CODE_SPEC.md`, `I18N_SPEC.md`, `TEST_SPEC.md`, `DEPENDENCY_MANAGEMENT_SPEC.md`, `OBSERVABILITY_SPEC.md`
+- Related: `CODE_STYLE_SPEC.md`, `NAMING_SPEC.md`, `FLUTTER_APP_MOBILE_ARCHITECTURE_SPEC.md`, `APP_FLUTTER_UI_SPEC.md`, `APPLICATION_LAYERED_ARCHITECTURE_SPEC.md`, `FRONTEND_SPEC.md`, `FRONTEND_CODE_SPEC.md`, `I18N_SPEC.md`, `TEST_SPEC.md`, `DEPENDENCY_MANAGEMENT_SPEC.md`, `OBSERVABILITY_SPEC.md`, `LOG_SPEC.md`
 
 This standard applies only when Dart source, `pubspec.yaml`, Flutter package code, generated Dart SDK facades, or Dart tests are touched. Flutter application-root architecture follows `FLUTTER_APP_MOBILE_ARCHITECTURE_SPEC.md`; Flutter UI package rules follow `APP_FLUTTER_UI_SPEC.md`. This standard owns the Dart language-level discipline (types, null safety, errors, async, widgets, tooling) that those specs assume.
 
@@ -91,8 +91,9 @@ Rules:
 - Async errors: `Future`/`Stream` errors `MUST` be handled (`try/await`, `.catchError`, or
   `onError`); an unhandled async error is a bug.
 - Do not use exceptions for control flow; validate input and return typed failures.
-- Logging exceptions `MUST` include the type, message, and stack where relevant; never log
-  secrets, tokens, or PII.
+- Logging exceptions `MUST` follow `LOG_SPEC.md`: include the stable `error.code`, actual type,
+  safe message, captured stack (`StackTrace`) and cause where available; `ERROR` records require
+  the technical stack. Never log secrets, tokens, or PII.
 
 ## 6. Async And Concurrency
 
@@ -301,6 +302,8 @@ Rules:
       applied.
 - [ ] `lib/<package>.dart` barrel exports only public API; no `src/` leaks.
 - [ ] Errors are typed; no bare exceptions, swallowed catches, or unhandled futures.
+- [ ] Logged exceptions follow `LOG_SPEC.md`: stable `error.code`, actual type, safe message,
+      captured stack and cause where available; no secrets, tokens, or PII.
 - [ ] `build()` is pure; `const` constructors used where possible; stable list keys.
 - [ ] Controllers/subscriptions disposed; no UI-thread blocking work.
 - [ ] Public API is documented and semver-clean; `@Deprecated` where applicable.

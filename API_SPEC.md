@@ -2093,6 +2093,8 @@ SDKWork uses **numeric `int32` result codes** on the wire. This follows the indu
 
 String tokens such as `ok`, `validation_error`, or snake_case error names `MUST NOT` appear in `SdkWorkApiResponse.code` or `ProblemDetail.code`.
 
+For a failure returned as `ProblemDetail`, structured diagnostic logs `MUST` carry the same numeric code as the decimal string `error.code` and the response `traceId` per `LOG_SPEC.md`; stack traces are diagnostic-only and `MUST NOT` appear in the response.
+
 #### 15.3.1 Code Ranges
 
 | Range | Meaning | Wire location |
@@ -2830,6 +2832,7 @@ Rules:
 An API is standard only when this checklist passes:
 
 - [ ] OpenAPI version is `3.1.2` or a documented `3.1.x` toolchain fallback.
+- [ ] Failures returned as `ProblemDetail` emit structured diagnostic logs carrying the same numeric code as the decimal string `error.code` and the response `traceId` per `LOG_SPEC.md`; stack traces never appear in response bodies.
 - [ ] API contract sources, examples, changelogs, and validation fixtures are placed under the standard `apis/` directory when the repository/application authors API contracts.
 - [ ] HTTP API contracts authored under `apis/` use the surface/domain shape such as `apis/app-api/<domain>/openapi.yaml`, with `routes/`, `schemas/`, `examples/`, `changelogs/`, and `tests/` used only for contract and materialization inputs.
 - [ ] `apis/` does not contain generated SDK transport output, SDK family directories, generated SDK control-plane `.sdkwork/` files, or runnable controller/handler/service/repository implementation code.

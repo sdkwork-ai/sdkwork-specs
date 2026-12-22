@@ -2,7 +2,7 @@
 
 - Version: 2.0
 - Scope: Rust crates, workspaces, route crates, Tauri/native Rust, Rust services, Rust SDK facades, and Rust tests
-- Related: `CODE_STYLE_SPEC.md`, `NAMING_SPEC.md`, `APPLICATION_LAYERED_ARCHITECTURE_SPEC.md`, `APPLICATION_GATEWAY_SPEC.md`, `API_SPEC.md`, `WEB_FRAMEWORK_SPEC.md`, `WEB_BACKEND_SPEC.md`, `APP_SDK_INTEGRATION_SPEC.md`, `COMPONENT_SPEC.md`, `I18N_SPEC.md`, `RUST_RPC_SPEC.md`, `SDK_WORKSPACE_GENERATION_SPEC.md`, `TEST_SPEC.md`, `DEPENDENCY_MANAGEMENT_SPEC.md`, `OBSERVABILITY_SPEC.md`, `SECURITY_SPEC.md`, `SUPPLY_CHAIN_SECURITY_SPEC.md`
+- Related: `CODE_STYLE_SPEC.md`, `NAMING_SPEC.md`, `APPLICATION_LAYERED_ARCHITECTURE_SPEC.md`, `APPLICATION_GATEWAY_SPEC.md`, `API_SPEC.md`, `WEB_FRAMEWORK_SPEC.md`, `WEB_BACKEND_SPEC.md`, `APP_SDK_INTEGRATION_SPEC.md`, `COMPONENT_SPEC.md`, `I18N_SPEC.md`, `RUST_RPC_SPEC.md`, `SDK_WORKSPACE_GENERATION_SPEC.md`, `TEST_SPEC.md`, `DEPENDENCY_MANAGEMENT_SPEC.md`, `OBSERVABILITY_SPEC.md`, `LOG_SPEC.md`, `SECURITY_SPEC.md`, `SUPPLY_CHAIN_SECURITY_SPEC.md`
 
 This standard applies only when Rust source, Cargo manifests, Rust route crates, Tauri Rust code, or Rust RPC code is touched. Rust crate responsibilities implement the L0-L6 profile from `APPLICATION_LAYERED_ARCHITECTURE_SPEC.md`; cross-stack Rust composition and layer roles follow `COMPOSABLE_ARCHITECTURE_SPEC.md`.
 
@@ -877,8 +877,16 @@ Rules:
 - Every public entrypoint (handler, service method, job, command) `MUST` have a `tracing::span`
   or structured event carrying request/trace/tenant/user context propagated from
   `WebRequestContext` (see `OBSERVABILITY_SPEC.md`).
-- Errors logged at the boundary `MUST` include the error chain and the context that identifies
-  the failing operation; never log a bare "operation failed".
+- Errors logged at the boundary `MUST` be structured `LOG_SPEC.md` records: the stable error code
+  (`error.code`), type, safe message, captured backtrace (`error.stack`), ordered cause chain, and
+  the context identifying the failing operation. Never log a bare "operation failed" or only a
+  stringified error envelope. At an HTTP boundary, `error.code` is the decimal string of the
+  response's `ProblemDetail.code`.
+- Capture a real stack/backtrace for an `ERROR` from the error boundary (for example
+  `std::backtrace::Backtrace::capture()` or a documented `tracing_error::SpanTrace`); never
+  reconstruct it from the message, and never return it in a client-facing error response.
+- Use the shared logger/error serializer for `error` objects; do not format `error` fields by hand
+  or configure a private sink that bypasses the host's redaction and correlation.
 - `MUST NOT` log full SQL, connection strings, or provider request bodies unless explicitly
   enabled by a debug configuration that is off in production.
 
@@ -999,6 +1007,9 @@ Forbidden:
       declare them in component specs.
 - [ ] Errors are typed or mapped at the boundary; error enums implement `std::error::Error` with a
       `source` chain; no `String` catch-all variants.
+- [ ] `ERROR` logs follow `LOG_SPEC.md`: a stable `error.code`, type and safe message, a captured
+      real backtrace, an ordered cause chain, and request/job correlation; no hand-formatted error
+      envelopes.
 - [ ] No `unsafe` in crates that declare `unsafe_code = "forbid"`; reviewed `unsafe` sites carry
       `// SAFETY:` comments and are listed in the crate README.
 - [ ] No `unwrap`/`expect`/`panic!`/`todo!`/`dbg!` in library code reachable from public API.

@@ -2,7 +2,7 @@
 
 - Version: 1.1
 - Scope: the operational half of a module's software lifecycle — the stages that run **after** a release artifact exists. It standardizes the bundle release channel, logging, configuration inspection and mutation, diagnostics, backup/restore, and the retirement path for every deployable SDKWork module.
-- Related: `MODULE_BIN_SPEC.md` (bin/ entrypoints and shared-library layering), `DOCKER_SPEC.md` (image/bundle layout, environment matrix, configuration drift), `DEPLOYMENT_SPEC.md` (§6 container install, rollout strategy), `RELEASE_SPEC.md` (release, rollout, rollback), `OBSERVABILITY_SPEC.md` (log fields, metrics, traces, redaction), `CONFIG_SPEC.md` (configuration sources and precedence), `HEALTH_CHECK_SPEC.md` (probe contracts), `MIGRATION_SPEC.md` (forward-only migrations), `DATABASE_SPEC.md` (backup/restore data rules), `RUNTIME_DIRECTORY_SPEC.md` (on-disk log and state paths), `APPLICATION_DEPLOY_LAYOUT_SPEC.md` (`/opt/deploy/<module>/…`)
+- Related: `MODULE_BIN_SPEC.md` (bin/ entrypoints and shared-library layering), `DOCKER_SPEC.md` (image/bundle layout, environment matrix, configuration drift), `DEPLOYMENT_SPEC.md` (§6 container install, rollout strategy), `RELEASE_SPEC.md` (release, rollout, rollback), `OBSERVABILITY_SPEC.md` (correlation, metrics, traces, redaction), `LOG_SPEC.md` (canonical JSONL records, error codes, stack traces, logger contract), `CONFIG_SPEC.md` (configuration sources and precedence), `HEALTH_CHECK_SPEC.md` (probe contracts), `MIGRATION_SPEC.md` (forward-only migrations), `DATABASE_SPEC.md` (backup/restore data rules), `RUNTIME_DIRECTORY_SPEC.md` (on-disk log and state paths), `APPLICATION_DEPLOY_LAYOUT_SPEC.md` (`/opt/deploy/<module>/…`)
 - Normative keywords: `MUST`, `MUST NOT`, `SHOULD` follow `AGENTS_SPEC.md`.
 
 ## 1. Lifecycle Stage Model
@@ -113,11 +113,18 @@ Default minimum level by environment:
 
 ### 2.2 Structure And Fields
 
-Structured logging is authoritative in `OBSERVABILITY_SPEC.md` §2. Operations
-adds the transport rules:
+The canonical record, error-code and technical stack-trace requirements are
+authoritative in `LOG_SPEC.md`; `OBSERVABILITY_SPEC.md` §2 retains the
+observability-level field and redaction requirements. Operations adds the
+transport rules:
 
 - Every log line `MUST` carry `timestamp` (RFC 3339, UTC), `level`, `message`,
-  `service`, `environment`, and `instance`.
+  `service`, `environment`, and `instance`, plus the base fields required by
+  `LOG_SPEC.md` §3 (`serviceVersion`, `logger`).
+- Every `ERROR` record `MUST` be a JSONL object with a stable `error.code`,
+  `error.type`, `error.message`, and a real `error.stack` (or the explicit
+  `stackState: unavailable` reason) per `LOG_SPEC.md`. A human-only error line
+  or an `error_envelope=<Display>` dump is not a conformant error record.
 - Container workloads `MUST` emit to `stdout`/`stderr` only. Writing service
   logs into the container filesystem is forbidden: those bytes die with the
   container and are invisible to `docker compose logs`.
@@ -411,6 +418,7 @@ check that cannot apply must state why, not fail.
 
 - [ ] All nine lifecycle stages are reachable from `bin/` without reading module scripts.
 - [ ] The bundle ships `release.sh` implementing §1.2 (health gate, auto-rollback, ledger, lock, digest identity) — or the module's standalone delivery is not a container install and the item reports `N/A` with that posture.
+- [ ] `ERROR` logs are JSONL and contain a stable `error.code`, `error.type`, `error.message`, and a real `error.stack` per `LOG_SPEC.md`; the request `traceId` matches the API response and stack traces are never exposed to clients.
 - [ ] Every compose file that starts a service declares `logging:` with rotation (vendored third-party stacks under `external/` are out of scope).
 - [ ] `bin/config.sh` supports `list|show|get|set|diff|validate|edit`, redacts secrets, and backs up before mutating.
 - [ ] `bin/doctor.sh` implements the §4.2 check set, is read-only, and exits non-zero on `FAIL`.
