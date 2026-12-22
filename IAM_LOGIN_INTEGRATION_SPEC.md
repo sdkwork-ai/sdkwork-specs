@@ -415,6 +415,13 @@ Rules:
 - The host composer MUST select channel modules from the shared resolved policy. In `BOTH` mode
   it renders an explicit account-type choice; it MUST NOT preselect an enterprise channel for a
   user, auto-enter the first organization, or downgrade an enterprise attempt to personal.
+- A host package MAY first expose fixed-channel entrypoints (for example a personal or enterprise
+  login/register entrypoint) while its internal screen is still being split. Such an entrypoint
+  MUST pin its channel, forward that `accountType` on every login, registration, and
+  verification grant, and intersect the pinned channel with the server-resolved policy. A pinned
+  channel the server disables MUST render the unavailable state; the entrypoint MUST NOT inject
+  a static policy that widens or forces the channel. These entrypoints are migration steps and
+  MUST converge on dedicated channel modules with the same policy-intersection behavior.
 - Shared primitives (account/password/verification-code fields, OTP countdown, password
   strength/confirmation, accessibility, safe error mapping, localized copy keys) belong to a
   channel-neutral package. Channel modules must not fork these primitives.
