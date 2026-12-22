@@ -474,6 +474,37 @@ Examples:
 | TypeScript npm import | `@sdkwork/utils`, `@sdkwork/utils/string`, `@sdkwork/utils/optional` |
 | Rust crate | `sdkwork-utils-rust` |
 
+### 4.3 Foundation Library Repositories
+
+Rules:
+
+- A reusable, non-application foundation library repository uses `sdkwork-<library>`, where
+  `<library>` is a concrete capability token (`logs`, `utils`, and similar) and never a generic
+  catch-all such as `common`, `core`, `manager`, `backend`, or `runtime`. `sdkwork-utils` retains
+  its existing name and §4.2 rules; new foundation libraries follow this subsection.
+- Language packages use `packages/sdkwork-<library>-<language>/`. TypeScript / Node package names
+  use `@sdkwork/<library>` (for example `@sdkwork/logs`) without a language suffix. Rust, Python,
+  Go, Java, Kotlin, C#, PHP, Swift, and Dart use the artifact names in
+  `FOUNDATION_LIBRARY_SPEC.md` §3.
+- The repository contract is `specs/<library>.contract.json`; conformance fixtures and coverage
+  thresholds live under `specs/conformance/`. The repository `README.md` declares
+  `repository-kind: shared-package-family` and links the contract.
+- The repository is not an application root, an HTTP-generated SDK family, or a deployment
+  bundle. Do not add `agent.app.config.json`, `apps/`, `apis/`, `sdks/`, deployment `bin/`
+  entrypoints, or language suffixes to the TypeScript npm name.
+- The project-module rules are normative in `FOUNDATION_LIBRARY_SPEC.md`. The capability owner
+  (for example `LOG_SPEC.md`) remains authoritative for behavior.
+
+Examples:
+
+| Axis | Canonical name |
+| --- | --- |
+| Repository | `sdkwork-logs` |
+| TypeScript directory | `packages/sdkwork-logs-typescript` |
+| TypeScript npm import | `@sdkwork/logs`, `@sdkwork/logs/error` |
+| Rust crate | `sdkwork-logs-rust` |
+| Contract | `specs/logs.contract.json` |
+
 ## 4.1 Package Artifact Naming
 
 Rules:
