@@ -8,7 +8,8 @@ This standard defines the project-module layer for SDKWork foundation libraries:
 packages that implement one cross-cutting capability in several programming languages. Application
 standards already govern runnable apps; this standard governs the library repository that apps and
 other foundation modules consume. `sdkwork-utils` is the existing reference for the pattern;
-`sdkwork-logs` is the first library implemented under this standard.
+`sdkwork-log` is the first library implemented under this standard, embedded at
+`sdkwork-log/foundation/`.
 
 `MUST`, `MUST NOT`, `SHOULD`, `SHOULD NOT`, and `MAY` follow RFC 2119 / RFC 8174.
 
@@ -19,15 +20,26 @@ Rules:
 - A foundation library is a **dedicated reusable package family with no runnable application
   surface**. It implements a capability-neutral or cross-cutting capability for consumers in more
   than one language or runtime family.
-- The repository root `MUST` declare `repository-kind: shared-package-family` in `README.md` and
-  `MUST` be organized as a repository-root `packages/` family per `SDKWORK_WORKSPACE_SPEC.md`
-  §1.1.2.
-- A new foundation library `MUST NOT` contain `agent.app.config.json`, application roots under
-  `apps/`, API authorities under `apis/`, generated SDK trees under `sdks/`, deployable runtime
-  configuration under `etc/`, application deployment bundles, or a module `bin/` deployment
-  entrypoint family. Existing foundation repositories are migrated forward under the applicable
-  governance record. A library may carry a CI-only `agent.workflow.json` and publish scripts in
-  each package's native toolchain.
+- A foundation library has one of two hostings:
+  - **Standalone foundation library repository**: the repository root declares
+    `repository-kind: shared-package-family` in `README.md` and is organized as a repository-root
+    `packages/` family per `SDKWORK_WORKSPACE_SPEC.md` §1.1.2. `sdkwork-utils` is the existing
+    example.
+  - **Embedded foundation library family**: a `<host>/foundation/` root inside an existing
+    SDKWork foundation-module or application repository. The host keeps its own `repository-kind`,
+    L1 baseline, git history, license, `.sdkwork/`, CI, and release surfaces; the embedded root
+    owns the family's `README.md`, `CHANGELOG.md`, `specs/`, `packages/`, `scripts/`, and `docs/`.
+    `sdkwork-log/foundation/` is the first embedded example. An embedded root `MUST NOT` be a
+    nested git repository and `MUST NOT` add a second `agent.app.config.json` or application root.
+- A standalone foundation library repository `MUST NOT` contain `agent.app.config.json`,
+  application roots under `apps/`, API authorities under `apis/`, generated SDK trees under
+  `sdks/`, deployable runtime configuration under `etc/`, application deployment bundles, or a
+  module `bin/` deployment entrypoint family. Existing foundation repositories are migrated forward
+  under the applicable governance record. A library may carry a CI-only `agent.workflow.json` and
+  publish scripts in each package's native toolchain.
+- An embedded family's host `README.md` and `AGENTS.md` `MUST` index the embedded root, its contract,
+  and its verification command. The host's repository-root `packages/` remains governed by its own
+  repository kind; an embedded family's packages live only under `foundation/packages/`.
 - A foundation library `MUST NOT` depend on an application-specific feature module, application
   route/controller, application store, database schema, or generated app SDK. Application modules
   depend on foundation libraries, never the reverse.
@@ -42,14 +54,16 @@ Rules:
 
 Rules:
 
-- The repository name `MUST` follow `sdkwork-<library>`, where `<library>` is a concrete capability
-  token from `NAMING_SPEC.md`; `common`, `core`, `manager`, `backend`, and generic `runtime` are
-  forbidden as the capability token. The approved repository name is immutable for consumers.
-- The root `README.md` `MUST` contain the repository-kind declaration, a one-paragraph purpose, the
+- A standalone repository name `MUST` follow `sdkwork-<library>`, where `<library>` is a concrete
+  capability token from `NAMING_SPEC.md`; `common`, `core`, `manager`, `backend`, and generic
+  `runtime` are forbidden as the capability token. An embedded family lives at `<host>/foundation/`
+  and uses the host's capability token as `<library>`. The approved name is immutable for consumers.
+- The standalone repository root `README.md` (or the embedded `foundation/README.md`) `MUST` contain
+  the `repository-kind` or `embedded-foundation-library` declaration, a one-paragraph purpose, the
   current version, the authoritative contract path, the fixture path, the agent entry, a package
   matrix, the module/operation summary, the repository layout, verification instructions, license,
   and documentation canon.
-- A foundation library repository `MUST` contain the L1 baseline files from
+- A standalone foundation library repository `MUST` contain the L1 baseline files from
   `REPOSITORY_BASELINE_SPEC.md` and the following foundation-library files:
 
 ```text
@@ -94,6 +108,12 @@ Rules:
 - Root `Cargo.toml`, `package.json`, `pnpm-workspace.yaml`, and equivalent build coordination files
   `MAY` exist to build or test the package family. They are not application manifests and `MUST NOT`
   declare `apps/`, `apis/`, `sdks/`, or an application release target.
+- An embedded family uses `foundation/` as its family root and places the same `README.md`,
+  `CHANGELOG.md`, `specs/`, `packages/`, `scripts/`, `docs/`, and build coordination files there.
+  It does not need a second `.git`, `.sdkwork/`, AGENTS/shim set, `LICENSE`, `.github/`, or
+  `agent.workflow.json`; the host repository owns those baseline, license, and CI surfaces. A
+  nested `.gitignore` MAY exist for build-output scoping. Its contract paths are relative to
+  `foundation/`, and package paths are `foundation/packages/sdkwork-<library>-<language>/`.
 - `specs/<library>.contract.json` and `specs/conformance/fixtures.json` are the cross-language
   authority. Package READMEs and examples are consumers of that authority and `MUST NOT` diverge
   from it.
@@ -127,6 +147,9 @@ Rules:
 - Adding a language is an additive minor release once all contract fixtures pass. Removing a
   declared language is a breaking change and `MUST` follow the major-version/deprecation rules in
   §9.
+- In an embedded family, prepend `foundation/` to every package path, contract path, and build
+  coordination path in this section; the public artifact identities and language tokens are
+  unchanged.
 - Canonical language tokens, package directories, and public artifact identities are:
 
 | Token | Package directory | Public artifact / import |
@@ -302,12 +325,17 @@ Rules:
 
 ## 10. Acceptance Checklist
 
-- [ ] Repository root declares `repository-kind: shared-package-family` and has no application
-      surface, app manifest, API authority, generated SDK tree, or deployment bundle.
+- [ ] Standalone: the repository root declares `repository-kind: shared-package-family` and has no
+      application surface, app manifest, API authority, generated SDK tree, or deployment bundle.
+      Embedded: the host keeps its own repository kind and baseline; `foundation/` contains the
+      library README, CHANGELOG, specs, packages, scripts, and docs, is not a nested git repository,
+      and does not add a second application root; the host README/AGENTS indexes it.
 - [ ] L1 baseline files, foundation-library layout, docs canon, LICENSE, CHANGELOG, contract,
       aliases, fixtures, coverage thresholds, scripts, and CI workflow exist.
 - [ ] `supportedLanguages` exactly matches the package directories; every declared language has a
       real package, README, build manifest, source, tests, and lockstep version.
+- [ ] Embedded packages live under `foundation/packages/`; the host's root `packages/` was not
+      created or widened for the family.
 - [ ] Every contract operation has at least one fixture; every declared language executes every
       fixture; coverage thresholds are met (new library: 100%).
 - [ ] Public behavior is deterministic, side-effect free, host-neutral, and free of hidden global

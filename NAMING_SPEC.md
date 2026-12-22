@@ -479,7 +479,7 @@ Examples:
 Rules:
 
 - A reusable, non-application foundation library repository uses `sdkwork-<library>`, where
-  `<library>` is a concrete capability token (`logs`, `utils`, and similar) and never a generic
+  `<library>` is a concrete capability token (`log`, `utils`, and similar) and never a generic
   catch-all such as `common`, `core`, `manager`, `backend`, or `runtime`. `sdkwork-utils` retains
   its existing name and §4.2 rules; new foundation libraries follow this subsection.
 - Language packages use `packages/sdkwork-<library>-<language>/`. TypeScript / Node package names
@@ -487,8 +487,13 @@ Rules:
   Go, Java, Kotlin, C#, PHP, Swift, and Dart use the artifact names in
   `FOUNDATION_LIBRARY_SPEC.md` §3.
 - The repository contract is `specs/<library>.contract.json`; conformance fixtures and coverage
-  thresholds live under `specs/conformance/`. The repository `README.md` declares
+  thresholds live under `specs/conformance/`. A standalone repository `README.md` declares
   `repository-kind: shared-package-family` and links the contract.
+- An embedded foundation library family lives under `<host>/foundation/` (for example
+  `sdkwork-log/foundation/`) and uses `foundation/packages/sdkwork-<library>-<language>/`, with
+  `foundation/specs/<library>.contract.json`; the host keeps its own repository kind and baseline.
+  Embedded packages use the same artifact names and TypeScript `@sdkwork/<library>` identity as
+  standalone families.
 - The repository is not an application root, an HTTP-generated SDK family, or a deployment
   bundle. Do not add `agent.app.config.json`, `apps/`, `apis/`, `sdks/`, deployment `bin/`
   entrypoints, or language suffixes to the TypeScript npm name.
@@ -499,11 +504,11 @@ Examples:
 
 | Axis | Canonical name |
 | --- | --- |
-| Repository | `sdkwork-logs` |
-| TypeScript directory | `packages/sdkwork-logs-typescript` |
-| TypeScript npm import | `@sdkwork/logs`, `@sdkwork/logs/error` |
-| Rust crate | `sdkwork-logs-rust` |
-| Contract | `specs/logs.contract.json` |
+| Repository | `sdkwork-log` |
+| TypeScript directory | `packages/sdkwork-log-typescript` |
+| TypeScript npm import | `@sdkwork/log`, `@sdkwork/log/error` |
+| Rust crate | `sdkwork-log-rust` |
+| Contract | `specs/log.contract.json` |
 
 ## 4.1 Package Artifact Naming
 
