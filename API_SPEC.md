@@ -480,6 +480,8 @@ Vendor compatibility APIs:
 
 L0 legacy vendor-compatibility surfaces `MUST` register in the governance exception register with owner, upstream protocol reference, and removal or convergence plan per `GOVERNANCE_SPEC.md`.
 
+Vendor-compatibility base URL replacement, official-root path promotion, and legacy `/<vendor>/...` path preservation are governed by `OPEN_API_BASE_URL_COMPATIBILITY_SPEC.md`. Both effective paths of an operation MUST be present in the runtime route manifest; a path that exists only as OpenAPI metadata MUST NOT be relied on for integration.
+
 All other open-api operations `MUST` follow section 4.5.1.
 
 ## 5. URL And Path Standard
