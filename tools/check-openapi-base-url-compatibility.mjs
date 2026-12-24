@@ -226,11 +226,66 @@ function main() {
           if (!HTTP_METHODS.has(method) || !operation || typeof operation !== "object") continue;
           const officialPath = operation["x-sdkwork-official-path"];
           const legacyPath = operation["x-sdkwork-legacy-contract-path"];
-          if (officialPath === undefined && legacyPath === undefined) continue;
+          const officialCandidate = operation["x-sdkwork-official-path-candidate"];
+          const namespace =
+            operation["x-sdkwork-vendor-namespace"] ??
+            pathItem["x-sdkwork-vendor-namespace"];
+          const vendorNative = namespace !== undefined || officialCandidate !== undefined;
+          if (officialPath === undefined && legacyPath === undefined && !vendorNative) continue;
           repoChecked += 1;
           checkedOperations += 1;
           const operationId = operation.operationId ?? "(missing operationId)";
           const label = `${repo} ${relativeDoc} ${method.toUpperCase()} ${routePath} [${operationId}]`;
+
+          if (namespace !== undefined) {
+            if (typeof namespace !== "string" || !namespace.trim()) {
+              violations.push(`${label}: x-sdkwork-vendor-namespace must be a non-empty string`);
+            }
+            if (officialPath === undefined && officialCandidate === undefined) {
+              violations.push(
+                `${label}: vendor-native operation must declare x-sdkwork-official-path or x-sdkwork-official-path-candidate`,
+              );
+            }
+          }
+          if (officialCandidate !== undefined) {
+            if (typeof officialCandidate !== "string" || !officialCandidate.startsWith("/")) {
+              violations.push(`${label}: x-sdkwork-official-path-candidate must be an absolute path`);
+            }
+            if (namespace === undefined) {
+              violations.push(
+                `${label}: x-sdkwork-official-path-candidate requires x-sdkwork-vendor-namespace`,
+              );
+            }
+            // A shared official root (for example /v1/files shared by OpenAI
+            // and Anthropic) is resolved by the runtime's model/header/sticky
+            // alias mapping. It is not a distinct manifest route; the
+            // canonical namespaced path must stay registered with the same
+            // operation identity.
+            const canonicalRoute = routeMap.get(routeKey(method, routePath));
+            if (!canonicalRoute) {
+              violations.push(
+                `${label}: canonical vendor-native path ${routePath} is missing from the open-api route manifest`,
+              );
+            } else if (canonicalRoute.operationId !== operationId) {
+              violations.push(
+                `${label}: route manifest operationId (${canonicalRoute.operationId}) differs from the OpenAPI operationId (${operationId})`,
+              );
+            }
+            if (gatewayPrefixes) {
+              const openPrefixes = gatewayPrefixes.filter((entry) =>
+                entry.serviceId === "" ||
+                entry.serviceId?.includes("cloudrouter"),
+              );
+              for (const effectivePath of [routePath, officialCandidate]) {
+                if (typeof effectivePath !== "string") continue;
+                if (!openPrefixes.some((entry) => pathCoveredByPrefix(effectivePath, entry.prefix))) {
+                  violations.push(
+                    `${label}: gateway open-api surface prefixes do not cover the runtime official/legacy path ${effectivePath}`,
+                  );
+                }
+              }
+            }
+          }
 
           if (legacyPath !== undefined) {
             if (typeof officialPath !== "string" || !officialPath) {

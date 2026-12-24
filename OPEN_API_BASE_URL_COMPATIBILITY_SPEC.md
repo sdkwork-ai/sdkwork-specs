@@ -55,6 +55,19 @@ manifest MUST stay callable.
   OpenAPI path. For every operation that declares either extension,
   `x-sdkwork-official-path`, `x-sdkwork-legacy-contract-path`, and the
   published official path MUST agree.
+- An operation already published at its official root path (for example
+  `/v1/chat/completions`) needs no alias metadata.
+- When two vendors share one official method+path (for example `/v1/files`
+  for OpenAI and Anthropic, `/v1/videos/generations`,
+  `/v1/tasks/{task_id}`, `/v1/image_generation`, `/api/v3/...`) the
+  operation MUST keep its namespaced path as the OpenAPI path and declare
+  both `x-sdkwork-vendor-namespace` and
+  `x-sdkwork-official-path-candidate`. The runtime MUST resolve the
+  candidate through the repository's documented model/header/sticky alias
+  mapping (for example the `anthropic-version` header for `/v1/files`).
+- Every operation that declares `x-sdkwork-vendor-namespace` MUST declare
+  either `x-sdkwork-official-path` (promoted official root) or
+  `x-sdkwork-official-path-candidate` (shared official root).
 - `x-sdkwork-wire-protocol: external` and `x-sdkwork-external-protocol-id`
   remain required per `API_SPEC.md` section 4.5.2. Both paths share the same
   protocol id and the same request/response wire contract.
@@ -82,6 +95,12 @@ a legacy contract path:
   regeneration that silently drops these routes is a release blocker.
 - No two routes may claim the same `METHOD path` pair. A legacy path whose
   canonical route already exists MUST NOT be emitted twice.
+
+For a shared official-root operation (section 2.1 candidate form), the
+candidate path is a runtime alias resolved before dispatch, not a separate
+manifest entry: its canonical namespaced path MUST stay in the manifest and a
+repository-owned regression test MUST prove that every published operation
+classifies through both its namespaced and its official-root form.
 
 ### 2.3 Host Replacement And Base URL Shape
 
@@ -165,6 +184,10 @@ operation, and offending path when any of these is violated:
 - a legacy path is not registered in the route manifest JSON of the owning
   open-api surface, or a legacy route's method/operationId/auth/wire protocol
   differs from the canonical route;
+- an operation declares `x-sdkwork-vendor-namespace` without either
+  `x-sdkwork-official-path` or `x-sdkwork-official-path-candidate`, or
+  declares an official-path candidate without the namespace or without its
+  canonical namespaced manifest route;
 - a legacy path collides with another canonical or legacy path;
 - the route manifest JSON says the legacy path is registered but the generated
   Rust route manifest for the same surface has no matching entry (or the
