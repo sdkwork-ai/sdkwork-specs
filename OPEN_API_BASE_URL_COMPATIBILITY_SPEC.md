@@ -171,10 +171,12 @@ operation, and offending path when any of these is violated:
   reverse);
 - the service declares an open-api surface prefix set that covers the
   canonical path but no prefix of a declared legacy path (gateway surface
-  would reject it before dispatch);
-- a vendor-compatibility operation has an official root path but no
-  legacy/vendor base-path compatibility path where the upstream vendor
-  publishes one (for example a base URL with a path prefix).
+  would reject it before dispatch).
+
+Reviewers additionally reject a new vendor operation that publishes an
+official root path without the vendor base-path compatibility path its
+documented upstream base URL requires (for example a base URL with a path
+prefix). Add both paths and their annotations before the first release.
 
 Run the gate for every open-api surface touched by a contract change, and for
 the whole workspace during release preflight. The owning repository MUST keep
