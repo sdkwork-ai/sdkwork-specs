@@ -110,7 +110,7 @@ Rules:
 
 ## 5. Endpoint Surfaces And Independent Applications
 
-One deploy application is one endpoint. Each shipped surface (H5, PC, mini program, Flutter, native iOS, native Android, native HarmonyOS, API service, desktop) `MUST` register as its own deploy application with the correct `app_kind`, because each surface has its own token audience, package formats, store identity, and release cadence.
+One deploy application is one endpoint. Each shipped surface (H5, PC, mini program, Flutter, native iOS, native Android, native HarmonyOS, pad tablet, API service, Docker container service, desktop) `MUST` register as its own deploy application with the correct `app_kind`, because each surface has its own token audience, package formats, store identity, and release cadence.
 
 | Surface | `deploy_app.app_kind` | Allowed platform target(s) | Typical package formats |
 | --- | --- | --- | --- |
@@ -122,7 +122,9 @@ One deploy application is one endpoint. Each shipped surface (H5, PC, mini progr
 | Native iOS | `IOS_APP` | `IOS` | `IPA`, `XCARCHIVE`, `ZIP` |
 | Native Android | `ANDROID_APP` | `ANDROID` | `APK`, `AAB`, `ZIP` |
 | Native HarmonyOS | `HARMONYOS_APP` | `HARMONYOS` | `HAP`, `APP`, `ZIP` |
-| API service | `API_SERVICE` | `API` | `OCI_IMAGE`, `PROCESS_BUNDLE`, `TAR_GZ`, `JAR`, `WAR` |
+| Pad tablet app | `PAD_APP` | `IOS`, `ANDROID` (iPadOS / Android tablet targets) | `IPA`, `XCARCHIVE`, `APK`, `AAB`, `ZIP` |
+| API service | `API_SERVICE` | `API` | `PROCESS_BUNDLE`, `TAR_GZ`, `JAR`, `WAR` |
+| Docker container service | `DOCKER_APP` | `API` | `OCI_IMAGE` |
 | Desktop app | `DESKTOP_APP` | `WINDOWS`, `MACOS`, `LINUX` | `MSI`, `NSIS`, `MSIX`, `EXE`, `DMG`, `PKG`, `DEB`, `RPM`, `APPIMAGE` |
 
 The platform/package matrix is enforced by `sdkwork-deploy-core::validate_app_kind_platform` and `validate_package_format_for_platform`; this table is the factory view, not a second matrix.
@@ -134,7 +136,7 @@ Rules:
 - **MUST** permit one guarded correction for a draft: `apps.update` accepts `appKind` only while the application is `DRAFT` with no platform targets and no releases, refuses the legacy `SPA_WEB` value, records `app.kind_correct` in the audit log, and re-provisions the IAM installation so its `applicationType` follows the new endpoint. The correction is a maintenance path for data registered under a mis-detected surface, not a rename. — *Check:* the command returns `409` once a platform target or release exists; a corrected draft's IAM installation reports the new type.
 - **MUST** keep a Flutter codebase as one `FLUTTER_APP` deploy application with multiple platform targets, not as separate `IOS_APP`/`ANDROID_APP` applications. — *Violation:* registering the same Flutter build as an `IOS_APP` to get an iOS token; the store identity and release flow now disagree with the build.
 - **MUST** keep WeChat and Douyin mini programs as separate applications, because their platform app ids, review channels, and size ceilings are independent. — *Violation:* one `WECHAT_MINIPROGRAM` application with a `DOUYIN` target; the matrix rejects it.
-- **MUST** map a new registration to the endpoint it actually serves: an interactive H5 surface uses `H5_WEB`, an interactive PC surface uses `PC_WEB`, and a content-only static site `MAY` use `STATIC_WEB` under `APP_STATIC_WEB_ARCHITECTURE_SPEC.md`; `SPA_WEB` remains only for pre-existing rows. — *Check:* a new `SPA_WEB` registration is rejected in review and migrated to `PC_WEB` or `H5_WEB`; a static site cites the static-web root standard.
+- **MUST** map a new registration to the endpoint it actually serves: an interactive H5 surface uses `H5_WEB`, an interactive PC surface uses `PC_WEB`, a tablet-first pad root uses `PAD_APP`, a container-only Docker/OCI service root uses `DOCKER_APP`, and a content-only static site `MAY` use `STATIC_WEB` under `APP_STATIC_WEB_ARCHITECTURE_SPEC.md`; `SPA_WEB` remains only for pre-existing rows. — *Check:* a new `SPA_WEB` registration is rejected in review and migrated to `PC_WEB` or `H5_WEB`; a tablet-first root is not collapsed into `DESKTOP_APP` or `PC_WEB`, a container-only service is not collapsed into `API_SERVICE`, and a static site cites the static-web root standard.
 - **MUST** derive `app_kind` from the application root's manifest surface facts — `app.appType`, `runtime.family`, `runtime.framework`, `runtime.clientArchitectures`, `publish.platforms`, and the built `runtimeTarget` values (`APP_MANIFEST_SPEC.md` §6.1) — not from `app.appType` alone, not from a type mapped from it, and never from an unstated default. `app.appType` cannot distinguish an H5 root from a PC root, and it can be absent or stale (a native mini program root carries `NONE`), so a mapping from it cannot name the surface. — *Violation:* a Flutter root registered as `API_SERVICE` because the type mapping had no Flutter member; a mini program root whose `app.appType` is `NONE` silently becoming `API_SERVICE`.
 - **MUST** fail closed when the facts do not name exactly one surface, naming the missing or conflicting fact instead of registering a guessed kind. A root that ships several endpoint surfaces `MUST` be split, or the operator `MUST` resolve the choice explicitly; an explicit resolution is recorded as its own source in the registration report. — *Violation:* defaulting an unresolvable root to `API_SERVICE`, so the admin ledger shows an API service for a mini program.
 - **MUST** treat `API_SERVICE` as a positive classification (a server/API deployment), never as the fallback for an unclassified client surface. — *Check:* removing the runtime facts from a client root fails the registration; it does not create an `API_SERVICE` row.
@@ -600,20 +602,25 @@ Precedence, highest first:
 | `runtime.family = mini-program` or a `*-mini-program` framework, with `MP_WEIXIN` / `MP_DOUYIN` | `WECHAT_MINIPROGRAM` / `DOUYIN_MINIPROGRAM` |
 | `uni-app` / `uni-app-x` with one App platform | that platform's native kind; more than one App platform fails closed |
 | `runtime.framework = static-html` | `STATIC_WEB` |
-| desktop host framework (`electron`, `tauri`) | `DESKTOP_APP` |
+| desktop host framework (`electron`, `tauri`) with only `tablet-ipados` / `tablet-android` runtime targets and no non-tablet platform | `PAD_APP` (tablet-first pad root per `APP_PAD_ARCHITECTURE_SPEC.md`) |
+| desktop host framework (`electron`, `tauri`) with non-tablet targets | `DESKTOP_APP` |
 | H5 evidence (H5/Capacitor framework, `H5` platform, `h5`/`capacitor-*` runtime target) | `H5_WEB` |
-| `runtime.family = web` | `PC_WEB` (a web root with only server/container targets is `API_SERVICE`) |
+| `runtime.family = web` | `PC_WEB` (a web root with only server targets is `API_SERVICE`, or `DOCKER_APP` when every runtime target is `container`) |
 | `runtime.family = desktop` with a browser target | `PC_WEB`; otherwise `DESKTOP_APP` |
-| `runtime.family = server` / `cli` / `library` / `plugin` | `API_SERVICE` |
+| `runtime.family = server` / `cli` / `library` / `plugin` with every `runtimeTarget` equal to `container` | `DOCKER_APP` (container-only Docker/OCI service root) |
+| `runtime.family = server` / `cli` / `library` / `plugin` (non-container delivery) | `API_SERVICE` |
 
 `runtime.framework` is decisive; `runtime.clientArchitectures` corroborates it and
 is consulted only when no framework is declared, because a multi-surface
 repository lists every architecture it ships. The IAM `applicationType` is then
 derived from the kind (`H5_WEB`→`h5`, `PC_WEB`/`STATIC_WEB`→`pc`,
-`DESKTOP_APP`→`desktop`, `FLUTTER_APP`→`flutter`, `API_SERVICE`→`api`,
+`DESKTOP_APP`/`PAD_APP`→`desktop`, `FLUTTER_APP`→`flutter`,
+`API_SERVICE`/`DOCKER_APP`→`api`,
 `WECHAT_MINIPROGRAM`/`DOUYIN_MINIPROGRAM`→`miniprogram`, `IOS_APP`→`ios`,
 `ANDROID_APP`→`android`, `HARMONYOS_APP`→`harmonyos`), so the IAM leg cannot
-inherit a collapsed or stale product type from `app.appType`.
+inherit a collapsed or stale product type from `app.appType`. `PAD_APP` and
+`DOCKER_APP` refine only the Deploy endpoint kind; they keep IAM's aligned
+`desktop` and `api` types instead of inventing IAM vocabulary.
 
 Correction, in the order the registrar applies it:
 

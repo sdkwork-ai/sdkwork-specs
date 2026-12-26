@@ -37,8 +37,8 @@ test('the deploy kind and manifest app type vocabularies are closed', () => {
   assert.deepEqual(
     [...DEPLOY_APP_KINDS].sort(),
     [
-      'ANDROID_APP', 'API_SERVICE', 'DESKTOP_APP', 'DOUYIN_MINIPROGRAM', 'FLUTTER_APP',
-      'H5_WEB', 'HARMONYOS_APP', 'IOS_APP', 'PC_WEB', 'SPA_WEB', 'STATIC_WEB',
+      'ANDROID_APP', 'API_SERVICE', 'DESKTOP_APP', 'DOCKER_APP', 'DOUYIN_MINIPROGRAM', 'FLUTTER_APP',
+      'H5_WEB', 'HARMONYOS_APP', 'IOS_APP', 'PAD_APP', 'PC_WEB', 'SPA_WEB', 'STATIC_WEB',
       'WECHAT_MINIPROGRAM',
     ],
   );
@@ -118,6 +118,19 @@ test('the surface resolver reads the runtime facts, not app.appType', () => {
       applicationType: 'desktop',
     },
     {
+      name: 'pad tablet-first root',
+      input: {
+        appType: 'APP_REACT',
+        runtimeFamily: 'desktop',
+        runtimeFramework: 'react-tauri',
+        clientArchitectures: ['tauri'],
+        publishPlatforms: ['APP_IOS', 'APP_ANDROID'],
+        runtimeTargets: ['tablet-ipados', 'tablet-android'],
+      },
+      kind: 'PAD_APP',
+      applicationType: 'desktop',
+    },
+    {
       name: 'static site',
       input: { appType: 'APP_HTML', runtimeFamily: 'web', runtimeFramework: 'static-html', publishPlatforms: ['WEB'] },
       kind: 'STATIC_WEB',
@@ -127,6 +140,18 @@ test('the surface resolver reads the runtime facts, not app.appType', () => {
       name: 'api server',
       input: { appType: 'SDK', runtimeFamily: 'server', runtimeFramework: 'rust-axum' },
       kind: 'API_SERVICE',
+      applicationType: 'api',
+    },
+    {
+      name: 'docker container service',
+      input: {
+        appType: 'SDK',
+        runtimeFamily: 'server',
+        runtimeFramework: 'rust-axum',
+        publishPlatforms: ['API'],
+        runtimeTargets: ['container'],
+      },
+      kind: 'DOCKER_APP',
       applicationType: 'api',
     },
     {
@@ -201,6 +226,32 @@ test('a root that lists several architectures is classified by its framework', (
   });
   assert.equal(resolved.deployAppKind, 'PC_WEB');
   assert.match(resolved.notes.join(' '), /publish\.platforms also declares/u);
+});
+
+test('pad and docker roots resolve to their own deploy kinds', () => {
+  const pad = resolveDeployAppSurface({
+    appType: 'APP_REACT',
+    runtimeFamily: 'desktop',
+    runtimeFramework: 'react-tauri',
+    clientArchitectures: ['tauri'],
+    publishPlatforms: ['APP_IOS', 'APP_ANDROID'],
+    runtimeTargets: ['tablet-ipados', 'tablet-android'],
+  });
+  assert.equal(pad.deployAppKind, 'PAD_APP');
+  assert.equal(pad.applicationType, 'desktop');
+
+  const docker = resolveDeployAppSurface({
+    appType: 'SDK',
+    runtimeFamily: 'server',
+    runtimeFramework: 'rust-axum',
+    publishPlatforms: ['API'],
+    runtimeTargets: ['container'],
+  });
+  assert.equal(docker.deployAppKind, 'DOCKER_APP');
+  assert.equal(docker.applicationType, 'api');
+
+  assert.equal(describeSurfaceNameMismatch('apps/sdkwork-shop-pad', 'PAD_APP'), '');
+  assert.equal(describeSurfaceNameMismatch('apps/sdkwork-shop-docker', 'DOCKER_APP'), '');
 });
 
 test('an H5-only delivery is H5, while WEB plus H5 stays the browser surface', () => {
@@ -382,7 +433,9 @@ test('a deploy kind maps onto a public token runtime target only when unambiguou
   assert.equal(defaultRuntimeTargetForDeployKind('DOUYIN_MINIPROGRAM'), 'mini-program');
   assert.equal(defaultRuntimeTargetForDeployKind('HARMONYOS_APP'), 'harmony-native');
   assert.equal(defaultRuntimeTargetForDeployKind('DESKTOP_APP'), 'desktop');
+  assert.equal(defaultRuntimeTargetForDeployKind('PAD_APP'), 'tablet-ipados');
   assert.equal(defaultRuntimeTargetForDeployKind('API_SERVICE'), 'server');
+  assert.equal(defaultRuntimeTargetForDeployKind('DOCKER_APP'), 'container');
   // A Flutter store build and a native iOS/Android root must name their target.
   assert.equal(defaultRuntimeTargetForDeployKind('FLUTTER_APP'), '');
   assert.equal(defaultRuntimeTargetForDeployKind('IOS_APP'), '');

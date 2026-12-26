@@ -238,8 +238,10 @@ values) per `APPLICATION_FACTORY_DEPLOYMENT_SPEC.md` §14.6:
 | H5 or Capacitor surface | `H5_WEB` |
 | PC browser surface | `PC_WEB` |
 | Desktop host (`electron`, `tauri`) | `DESKTOP_APP` |
+| Pad tablet-first host (`tauri`, only `tablet-ipados`/`tablet-android` runtime targets) | `PAD_APP` |
 | Static site (`static-html`) | `STATIC_WEB` |
 | Server / CLI / library root | `API_SERVICE` |
+| Container-only server root (`runtimeTargets = ["container"]`) | `DOCKER_APP` |
 
 Three guardrails keep a wrong type out of the ledger:
 

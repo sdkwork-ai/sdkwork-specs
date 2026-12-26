@@ -253,7 +253,9 @@ export const DEPLOY_APP_KINDS = Object.freeze([
   'IOS_APP',
   'ANDROID_APP',
   'HARMONYOS_APP',
+  'PAD_APP',
   'API_SERVICE',
+  'DOCKER_APP',
   'DESKTOP_APP',
   'STATIC_WEB',
   'SPA_WEB',
@@ -301,8 +303,10 @@ const IAM_APPLICATION_TYPE_BY_DEPLOY_KIND = Object.freeze({
   PC_WEB: 'pc',
   STATIC_WEB: 'pc',
   DESKTOP_APP: 'desktop',
+  PAD_APP: 'desktop',
   FLUTTER_APP: 'flutter',
   API_SERVICE: 'api',
+  DOCKER_APP: 'api',
   WECHAT_MINIPROGRAM: 'miniprogram',
   DOUYIN_MINIPROGRAM: 'miniprogram',
   IOS_APP: 'ios',
@@ -369,6 +373,7 @@ const DEPLOY_KIND_ARCHITECTURES = Object.freeze({
   PC_WEB: ['web', 'desktop'],
   STATIC_WEB: ['web'],
   DESKTOP_APP: ['desktop'],
+  PAD_APP: ['mobile'],
   FLUTTER_APP: ['mobile', 'web', 'desktop'],
   WECHAT_MINIPROGRAM: ['mini-program'],
   DOUYIN_MINIPROGRAM: ['mini-program'],
@@ -376,6 +381,7 @@ const DEPLOY_KIND_ARCHITECTURES = Object.freeze({
   ANDROID_APP: ['mobile'],
   HARMONYOS_APP: ['mobile'],
   API_SERVICE: ['api'],
+  DOCKER_APP: ['api'],
 });
 
 /** Native application kinds of one App-target platform. */
@@ -425,6 +431,9 @@ const H5_RUNTIME_TARGETS = new Set(['h5', 'capacitor-ios', 'capacitor-android'])
 
 /** `runtimeTarget` values that mean a server-side artifact only. */
 const SERVER_RUNTIME_TARGETS = new Set(['server', 'container']);
+
+/** `runtimeTarget` values of the tablet-first pad surface. */
+const TABLET_RUNTIME_TARGETS = new Set(['tablet-ipados', 'tablet-android']);
 
 function asUpperList(value) {
   if (!Array.isArray(value)) {
@@ -523,6 +532,12 @@ export function resolveDeployAppSurface(input = {}) {
   const browserTargeted = [...runtimeTargets].some((target) => BROWSER_RUNTIME_TARGETS.has(target));
   const serverTargetedOnly = runtimeTargets.size > 0
     && [...runtimeTargets].every((target) => SERVER_RUNTIME_TARGETS.has(target));
+  const containerDeliveryOnly = runtimeTargets.size > 0
+    && [...runtimeTargets].every((target) => target === 'container');
+  const tabletTargetedOnly = runtimeTargets.size > 0
+    && [...runtimeTargets].every((target) => TABLET_RUNTIME_TARGETS.has(target));
+  const tabletPlatformsOnly = platforms.size > 0
+    && [...platforms].every((platform) => platform === 'APP_IOS' || platform === 'APP_ANDROID');
 
   const nativeMarkers = [
     isFlutter && 'flutter',
@@ -610,6 +625,16 @@ export function resolveDeployAppSurface(input = {}) {
     } else if (isStaticWeb) {
       deployAppKind = 'STATIC_WEB';
       source = 'runtime.framework=static-html';
+    } else if (
+      isDesktopHost
+      && tabletTargetedOnly
+      && (platforms.size === 0 || tabletPlatformsOnly)
+    ) {
+      // A pad root is a tablet-first desktop host: its manifest facts name only
+      // the tablet runtime targets (and at most the two tablet platforms), so it
+      // is a distinct PAD_APP endpoint rather than a desktop or PC web app.
+      deployAppKind = 'PAD_APP';
+      source = 'runtime.framework=desktop host + tablet-ipados|tablet-android targets';
     } else if (isDesktopHost) {
       deployAppKind = 'DESKTOP_APP';
       source = 'runtime.framework=desktop host';
@@ -631,17 +656,19 @@ export function resolveDeployAppSurface(input = {}) {
       deployAppKind = BROWSER_FRAMEWORKS.has(framework) || framework === ''
         ? 'PC_WEB'
         : serverTargetedOnly
-          ? 'API_SERVICE'
+          ? (containerDeliveryOnly ? 'DOCKER_APP' : 'API_SERVICE')
           : 'PC_WEB';
-      source = deployAppKind === 'API_SERVICE'
+      source = deployAppKind === 'API_SERVICE' || deployAppKind === 'DOCKER_APP'
         ? 'runtime.family=web with server-only runtime targets'
         : 'runtime.family=web';
     } else if (family === 'desktop') {
       deployAppKind = hasPlatform('WEB') || browserTargeted ? 'PC_WEB' : 'DESKTOP_APP';
       source = deployAppKind === 'PC_WEB' ? 'runtime.family=desktop + WEB' : 'runtime.family=desktop';
     } else if (SERVER_RUNTIME_FAMILIES.has(family)) {
-      deployAppKind = 'API_SERVICE';
-      source = `runtime.family=${family}`;
+      deployAppKind = containerDeliveryOnly ? 'DOCKER_APP' : 'API_SERVICE';
+      source = deployAppKind === 'DOCKER_APP'
+        ? `runtime.family=${family} + container runtime targets`
+        : `runtime.family=${family}`;
     } else if (family === 'mobile') {
       deployAppKind = 'H5_WEB';
       source = 'runtime.family=mobile without a native framework';
@@ -1231,8 +1258,12 @@ export function defaultRuntimeTargetForDeployKind(deployAppKind) {
       return 'harmony-native';
     case 'DESKTOP_APP':
       return 'desktop';
+    case 'PAD_APP':
+      return 'tablet-ipados';
     case 'API_SERVICE':
       return 'server';
+    case 'DOCKER_APP':
+      return 'container';
     default:
       return '';
   }
@@ -1256,6 +1287,9 @@ const DIRECTORY_SURFACE_KINDS = Object.freeze([
   { token: 'pc', kinds: ['PC_WEB', 'DESKTOP_APP'] },
   { token: 'web', kinds: ['PC_WEB', 'H5_WEB', 'STATIC_WEB'] },
   { token: 'desktop', kinds: ['DESKTOP_APP'] },
+  { token: 'pad', kinds: ['PAD_APP'] },
+  { token: 'docker', kinds: ['DOCKER_APP'] },
+  { token: 'container', kinds: ['DOCKER_APP'] },
   { token: 'ios', kinds: ['IOS_APP', 'FLUTTER_APP'] },
   { token: 'android', kinds: ['ANDROID_APP', 'FLUTTER_APP'] },
 ]);
