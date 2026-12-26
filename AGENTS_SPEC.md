@@ -165,6 +165,7 @@ Every classified independent module `AGENTS.md` — repository root name matchin
 | RPC contracts / gRPC services | `RPC_SPEC.md`, `RPC_SDK_WORKSPACE_SPEC.md`, `RPC_FRAMEWORK_SPEC.md`, `DISCOVERY_SPEC.md`, `RPC_RESILIENCE_SPEC.md`, `SECURITY_SPEC.md`, `OBSERVABILITY_SPEC.md`, `TEST_SPEC.md` |
 | Service discovery / dynamic RPC resolution | `DISCOVERY_SPEC.md`, `RPC_FRAMEWORK_SPEC.md`, `APP_RUNTIME_TOPOLOGY_SPEC.md`, `ENVIRONMENT_SPEC.md`, `DEPLOYMENT_SPEC.md`, `TEST_SPEC.md` |
 | App identity/release | `APP_MANIFEST_SPEC.md`, `CONFIG_SPEC.md`, `DEPLOYMENT_SPEC.md` |
+| Production release or deployment | `FAST_RELEASE_DEPLOYMENT_SPEC.md`, `RELEASE_SPEC.md`, `DEPLOYMENT_SPEC.md`, `OEM_DEPLOYMENT_SPEC.md`, `DOCKER_SPEC.md`, `MODULE_BIN_SPEC.md`, `MIGRATION_SPEC.md`, `DATABASE_SPEC.md`, `TEST_SPEC.md`; run `tools/check-fast-release-readiness.mjs` before packaging |
 | Source config, environment profiles, or deployable-root `etc/` | `SOURCE_CONFIG_SPEC.md`, `CONFIG_SPEC.md`, `ENVIRONMENT_SPEC.md`, `DEPLOYMENT_SPEC.md`, `TEST_SPEC.md` |
 | Security/auth | `IAM_SPEC.md`, `SUBJECT_ID_SPEC.md` when principal ids or SQL subject mapping is involved, `IAM_LOGIN_INTEGRATION_SPEC.md`, `SECURITY_SPEC.md`, `PRIVACY_SPEC.md` |
 

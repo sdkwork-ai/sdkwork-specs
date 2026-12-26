@@ -14,6 +14,7 @@
     "migrate:env-file-naming": "node tools/migrate-env-file-naming.mjs --workspace",
     "test:env-file-naming": "node --test tools/check-env-file-naming.test.mjs",
     "test:online-dev": "node --test tools/check-online-dev-standard.test.mjs",
+  "test:fast-release": "node --test tools/check-fast-release-readiness.test.mjs",
     "test:app-registration": "node --test tools/app-registration/tests/*.test.mjs",
     "check:auth-session-retention": "node tools/check-auth-session-retention.mjs --workspace ..",
     "test:postgres-tools": "node tools/postgres/postgres-tools.contract.test.mjs",

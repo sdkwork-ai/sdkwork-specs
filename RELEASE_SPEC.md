@@ -2,7 +2,7 @@
 
 - Version: 1.0
 - Scope: release trains, versioning, release candidates, artifacts, signing, SBOM, provenance, changelog, staged rollout, rollback, release evidence
-- Related: `APP_MANIFEST_SPEC.md`, `APPLICATION_FACTORY_DEPLOYMENT_SPEC.md`, `GITHUB_WORKFLOW_SPEC.md`, `DEPLOYMENT_SPEC.md`, `CONFIG_SPEC.md`, `ENVIRONMENT_SPEC.md`, `QUALITY_GATE_SPEC.md`, `COMPOSABLE_ARCHITECTURE_SPEC.md`, `APP_COMPOSITION_SPEC.md`, `APP_PERMISSION_COMPOSITION_SPEC.md`, `MIGRATION_SPEC.md`, `SUPPLY_CHAIN_SECURITY_SPEC.md`, `DOCUMENTATION_SPEC.md`, `SECURITY_SPEC.md`, `PRIVACY_SPEC.md`, `OBSERVABILITY_SPEC.md`, `TEST_SPEC.md`, `GOVERNANCE_SPEC.md`
+- Related: `FAST_RELEASE_DEPLOYMENT_SPEC.md`, `APP_MANIFEST_SPEC.md`, `APPLICATION_FACTORY_DEPLOYMENT_SPEC.md`, `GITHUB_WORKFLOW_SPEC.md`, `DEPLOYMENT_SPEC.md`, `CONFIG_SPEC.md`, `ENVIRONMENT_SPEC.md`, `QUALITY_GATE_SPEC.md`, `COMPOSABLE_ARCHITECTURE_SPEC.md`, `APP_COMPOSITION_SPEC.md`, `APP_PERMISSION_COMPOSITION_SPEC.md`, `MIGRATION_SPEC.md`, `SUPPLY_CHAIN_SECURITY_SPEC.md`, `DOCUMENTATION_SPEC.md`, `SECURITY_SPEC.md`, `PRIVACY_SPEC.md`, `OBSERVABILITY_SPEC.md`, `TEST_SPEC.md`, `GOVERNANCE_SPEC.md`
 
 This standard defines how SDKWork applications, services, SDKs, and reusable packages become releasable artifacts.
 
@@ -15,6 +15,7 @@ Rules:
 - Runtime and deployment behavior follows `DEPLOYMENT_SPEC.md`, `CONFIG_SPEC.md`, and `ENVIRONMENT_SPEC.md`. Application-factory publication, installation, hosting, upgrade, and retirement follow `APPLICATION_FACTORY_DEPLOYMENT_SPEC.md`; this standard remains the release evidence, rollout, and rollback authority.
 - Supply-chain evidence follows `SUPPLY_CHAIN_SECURITY_SPEC.md`.
 - A release is not valid without release gate evidence from `QUALITY_GATE_SPEC.md`.
+- Production release execution follows the one-shot phases, fast pre-build gate, failure budget, and local/remote verification in `FAST_RELEASE_DEPLOYMENT_SPEC.md`.
 
 ## 2. Release Types
 
@@ -209,3 +210,6 @@ Rules:
 - [ ] For OEM releases, one explicit-domain command completes preflight,
       immutable artifact creation/reuse, readback verification, deployment,
       and health verification; repeat execution is a verified no-op.
+- [ ] Production release execution satisfies the fast readiness, single-build,
+      local parity, installer-only backup, and remote acceptance checklist in
+      `FAST_RELEASE_DEPLOYMENT_SPEC.md`.

@@ -86,6 +86,14 @@ Rules:
   `publish-app.mjs`, `build-browser-client.mjs`, and `simulate-release-build.mjs`; the reusable
   package workflow runs the equivalent release-token preflight with anchor enforcement and OEM
   domain input (`PACKAGING_SPEC.md` §4.0).
+- `check-fast-release-readiness.mjs --root <app-root> [--oem-domain <domain>]
+  [--production-ledger <file>]` is the read-only pre-build gate for
+  `FAST_RELEASE_DEPLOYMENT_SPEC.md`. It checks release-version consistency, clean
+  `main`/`origin/main` state for the application and declared dependencies,
+  historical migration immutability, current migration bytes against an exported
+  production ledger, and the canonical `/home/<OEM>/cargo-target` path. Use
+  `--allow-dirty` and `--allow-unpushed` only for diagnosis; production packaging
+  proceeds only on a clean pass.
 - `check-oem-binding-standard.mjs` validates the `etc/oem` catalog and every
   binding as a set (unique keys, anchors, lifecycle API origins, surface domains,
   database profile references, non-secret references), then proves the resolved
