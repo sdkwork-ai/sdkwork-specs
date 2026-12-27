@@ -622,6 +622,65 @@ Rules:
 - Migration tests `MUST` prove expand, resumable bounded backfill with row-count/checksum/scope/parse validation, same-transaction dual-write, read cutover, and reviewed contract drop; after cutover no production SQL reads the legacy payload column, and readiness fails closed when required detail tables/scalars are absent.
 - Performance evidence tests or review artifacts `MUST` include representative PostgreSQL `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` for default list/detail/summary/statistics paths plus heap/TOAST/index size and vacuum-freshness observations before and after separation. Assertions verify bounded rows scanned, no payload detoast/parse in list/stat plans, acceptable shared-buffer reads, and no unexplained spill; exact plan-node trees are not pinned.
 
+### Commercial Database Operations Tests
+
+Commercial-readiness database tests make `DATABASE_SPEC.md` sections 17, 19.1, 19.2, 20.6, 22.1,
+23.1, 24.1, 33.6, 35.1 and DB138–DB170 executable.
+
+Rules:
+
+- Security tests `MUST` prove production encryption-at-rest/transport/backup configuration, key
+  rotation/versioning and restore-key availability, secret non-plaintext storage, keyed lookup
+  behavior, sensitive/regulated masking/tokenization/access controls, redaction of errors/slow
+  queries/plans/metric labels, least-privilege time-bound audited privileged/break-glass access,
+  and rejection of raw production PII in non-production/drill/analytics copies.
+- SQL-construction tests `MUST` prove all values use bind parameters, dynamic identifiers/fragments
+  resolve only from closed allow-lists, raw/ORM escape hatches reject quote/comment/stacked/LIKE/
+  JSON-path/`ORDER BY` injection shapes, and no query builds SQL from request or external input.
+- Production-access tests `MUST` verify approved network sources and `scram-sha-256`/certificate
+  authentication (no `trust`/cleartext/MD5/broad superuser rules), `SECURITY DEFINER` owners with
+  pinned `search_path` and revoked privileged `PUBLIC` execute plus negative escalation tests,
+  durable write settings (`fsync=on`, logged authoritative tables, declared
+  `synchronous_commit`/RPO), no authoritative `UNLOGGED`/temporary tables, enabled data checksums,
+  restore-drill checksum verification, and fail-closed checksum-failure handling.
+- Transaction/resource tests `MUST` prove bounded `statement_timeout`, `lock_timeout`, and
+  `idle_in_transaction_session_timeout` per workload; bounded transaction/batch limits; no locks
+  held across remote calls; deterministic lock ordering; no cross-module two-phase commit; and
+  idempotent retry/recovery for deadlock, serialization failure, timeout, stuck transaction, and
+  pool-exhaustion paths.
+- Query/resource tests `MUST` prove user-facing queries use bounded indexed access, no unbounded
+  scan/deep OFFSET/unbounded count/N+1, explicit result/export/cursor maxima, workload-specific
+  `work_mem`/temp/parallel/pool policies, normalized redacted slow-query fingerprints, and
+  spill/alerts for batch jobs.
+- Production migration tests `MUST` prove singleton elected migrator/checksum immutability,
+  backward-compatible application rollout order, readiness fail-closed on pending migration/drift,
+  online index/constraint strategy (`CONCURRENTLY`/`NOT VALID`/validation), destructive DDL
+  approval and restore point, bounded/idempotent separate data repairs, production-like rehearsal
+  counts/checksums/invariants/orphans, and post-migration drift/health/reconciliation.
+- Capacity/lifecycle tests `MUST` prove 12-month capacity forecasts and alert thresholds, partition
+  criteria/maintenance/unique-key semantics/default-partition alert where applicable,
+  archive-before-delete legal-hold/checksum/idempotent-closeout behavior, tenant offboarding
+  export/delete scope and backup expiry evidence, and noisy-neighbor quotas/timeouts/pool budgets.
+- Reconciliation tests `MUST` cover source-vs-derived counts/checksums, orphan/duplicate/freshness
+  checks, outbox/inbox retry/dedupe/dead-letter/replay, bounded audited dry-run repair, and
+  reversal/adjustment-only financial corrections.
+- HA/DR tests or documented operational evidence `MUST` cover declared HA topology, backup scope
+  (schema/roles/extensions/sequences/seeds/data), encrypted/checksummed backup/restore with
+  measured RPO/RTO, isolated restore drill with tenant/scope/role/key verification, read-replica
+  lag/read-after-write/primary-read enforcement and schema parity, failover fencing/split-brain
+  prevention/post-failover reconciliation, residency of primary/replica/backup/WAL/key regions,
+  and destructive restore approval.
+- Production observability tests `MUST` assert required DB health/pool/slow/lock/replication/WAL/
+  backup/capacity/bloat/autovacuum/wraparound/migration/drift metrics and pageable alert wiring,
+  redaction labels, and executable runbook coverage for backup/restore/PITR, failover, migration
+  failure, exhaustion, lock storm, wraparound, replication/WAL loss, bloat, offboarding/legal
+  hold, key compromise, and break-glass.
+- Release/commercial gates `MUST` require an evidence bundle for real PostgreSQL tests, P0/P1
+  `EXPLAIN (ANALYZE, BUFFERS)`, backup/restore RPO/RTO drill, HA/failover evidence or approved
+  risk exception, load/capacity/alert review, encryption/key review, retention/offboarding
+  verification, periodic review owner/cadence, and zero error-level production drift. Missing or
+  stale evidence blocks L2/L3/commercial readiness claims.
+
 ### Organization Isolation Tests
 
 Organization-isolation tests make `DATABASE_SPEC.md` section 16 and `SECURITY_SPEC.md` section 2 executable.

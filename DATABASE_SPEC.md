@@ -1,7 +1,7 @@
 # SDKWork Database Contract Standard
 
 - Version: 3.5
-- Scope: PostgreSQL-first authoritative server persistence, SQLite client-local persistence, relational database contracts, schema registry inputs, table naming, logical data types, large payload/snapshot separation for high-volume list and statistics tables, tenant and subject isolation, multi-tenant organization data ownership and CRUD scope, sellable/product/goods ownership, tenant-shared assets, encryption/key protection, capacity/partitioning/retention/offboarding, reconciliation, HA/replication/failover, backup/PITR/restore, indexes, transactions, schema evolution, online production DDL, repository access, lifecycle orchestration, high availability, operational observability, and database readiness for commercially deliverable SDKWork-owned systems
+- Scope: PostgreSQL-first authoritative server persistence, SQLite client-local persistence, relational database contracts, schema registry inputs, table naming, logical data types, large payload/snapshot separation for high-volume list and statistics tables, tenant and subject isolation, multi-tenant organization data ownership and CRUD scope, sellable/product/goods ownership, tenant-shared assets, encryption/key protection, query construction and routine security, durable storage and change durability, data-integrity checks, capacity/partitioning/retention/offboarding, reconciliation, HA/replication/failover, backup/PITR/restore, indexes, transactions, schema evolution, online production DDL, repository access, lifecycle orchestration, high availability, operational observability, and database readiness for commercially deliverable SDKWork-owned systems
 - Related: `API_SPEC.md`, `PAGINATION_SPEC.md`, `SUBJECT_ID_SPEC.md`, `DATABASE_FRAMEWORK_SPEC.md`, `DATABASE_SPEC_PROCESS_SHARED_POOL.md`, `SCHEMA_REGISTRY_SPEC.md`, `PAYMENT_SCOPE_SPEC.md`, `APPLICATION_FACTORY_DEPLOYMENT_SPEC.md`, `MIGRATION_SPEC.md`, `SECURITY_SPEC.md`, `PRIVACY_SPEC.md`, `WEB_BACKEND_SPEC.md`, `RUST_CODE_SPEC.md`, `TEST_SPEC.md`
 - Canonical location: `DATABASE_SPEC.md` in the `sdkwork-specs` standards root
 
@@ -1142,6 +1142,37 @@ and `SECURITY_SPEC.md`:
   tests proving the protected data cannot be read through detail views, search projections,
   exports, SQL errors, or non-production copies.
 
+### 19.2 Query Construction, Routine, Authentication, And Durability Hardening
+
+Rules:
+
+- Every SQL statement `MUST` pass all data values through driver/server bind parameters. String
+  concatenation, interpolation, or formatting of request, client, tenant, path, file, provider,
+  or other untrusted values into SQL text is forbidden. Dynamic identifiers and fragments
+  (table, column, sort direction, JSON path/key, operator, function) `MUST` be selected from a
+  closed server-side allow-list and quoted through the database identifier mechanism;
+  user-controlled SQL fragments are forbidden. Raw SQL builders and ORM escape hatches `MUST`
+  carry negative injection tests covering quotes/comments, stacked statements, `LIKE` wildcards,
+  JSON path fragments, and `ORDER BY`/identifier injection.
+- Production PostgreSQL `pg_hba.conf` or managed network policy `MUST` admit only approved
+  application, migrator, backup, replication, and break-glass sources. Authentication uses
+  `scram-sha-256` or certificate authentication; `trust`, cleartext `password`, legacy MD5
+  authentication, and broad `0.0.0.0/0` superuser rules are forbidden.
+- `SECURITY DEFINER` functions, procedures, triggers, and views `MUST` be owned by a dedicated
+  least-privilege role, pin an explicit safe `search_path`, grant only required execute/select
+  privileges (with default `PUBLIC` execute revoked where privileged), and have negative tests
+  for privilege escalation and search-path hijack. `SECURITY INVOKER` is the default.
+- Production authoritative PostgreSQL `MUST` keep durable write settings: `fsync=on`, logged
+  tables, and a declared `synchronous_commit`/replication policy that meets the declared RPO.
+  Disabling `fsync` or weakening commit durability requires dated risk acceptance and an
+  operations recovery plan. `UNLOGGED` and `TEMPORARY` tables `MUST NOT` hold authoritative
+  business, ledger, audit, outbox, idempotency, or security state and may hold only
+  rebuildable/declared-loss staging data.
+- Production clusters `MUST` enable data page checksums (or a documented managed equivalent),
+  record the setting, verify it during restore drills, alert on checksum failures, and fail
+  closed for affected relations pending repair or restore rather than serving corrupt business
+  data.
+
 ## 20. API And SDK Contract
 
 ### 20.1 Field Naming
@@ -1206,7 +1237,7 @@ Rules:
   range/list query with `LIMIT`/keyset pagination. Full-table scans are allowed only for bounded
   reference tables or explicitly declared background analytics/export jobs with progress and
   cancellation.
-- `OFFSET` must not be used for deep pagination on high-growth tables; `COUNT(*)`/window
+- `OFFSET` `MUST NOT` be used for deep pagination on high-growth tables; `COUNT(*)`/window
   aggregates on unbounded historical sets are forbidden on P0/P1 request paths (`PERFORMANCE_SPEC.md`).
 - N+1 per-row queries are forbidden; batch/hydrate related rows by bounded IDs/in lists with
   page-scoped queries. Result-set size, response bytes, export size, and streaming cursor counts
@@ -1342,6 +1373,11 @@ Rules:
 - Read models `MUST` be rebuildable or have a documented recovery strategy.
 - Search and cache mirrors `MUST` preserve permission and tenant filtering semantics.
 - Data lineage `SHOULD` cover warehouse, lakehouse, CDC, topics, search indexes, caches, and reports.
+
+### 24.1 Reconciliation And Data Quality Controls
+
+Rules:
+
 - Every owner of projections, outbox/inbox consumers, external-provider mirrors, derived aggregates,
   and read models `MUST` define reconciliation: source versus derived counts/checksums, orphan and
   duplicate checks, idempotency-key coverage, freshness/lag measurement, failure/backlog alerts,
@@ -1501,6 +1537,39 @@ CI, schema linters, migration tools, or repository audits `SHOULD` implement the
 | DB135 | MUST | Payload columns declare a maximum byte budget enforced before JSON parsing and fail closed when exceeded; missing required detail tables/scalars fail readiness or the detail read closed rather than falling back to an unbounded legacy scan. |
 | DB136 | SHOULD | Payload detail tables keep minimal parent-key and declared scope indexes; no blanket GIN/expression index or full-payload index; fillfactor/autovacuum/TOAST tuning requires measured bloat and update evidence. |
 | DB137 | MUST | High-volume list/detail/statistics query changes include representative PostgreSQL `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` and heap/TOAST/index size evidence, plus repository SQL contract tests proving no payload projection, page-bounded joins, scope binding, transactional detail writes, and retention cleanup. |
+| DB138 | MUST | Production database storage, transport, and backups are encrypted (volume/managed encryption at rest, TLS in transit, encrypted backup artifact with separated access-controlled keys); backup/key availability for restore is tested. |
+| DB139 | MUST | Passwords, tokens, API keys, private keys, verification codes, and provider secrets are never recoverable plaintext in columns/JSON/indexes/audit/backups; use approved salted password hash or envelope-encrypted/tokenized storage with versioned key rotation; lookup uses keyed HMAC/token, not reversible plaintext/unsalted hash. |
+| DB140 | MUST | L2/L3 tables/columns declare classification; sensitive/regulated fields have declared encryption/tokenization/masking or row/column access controls where disk encryption alone is insufficient, with negative tests across detail/view/search/export/error paths. |
+| DB141 | MUST | Non-production, restore-drill, analytics, and exported copies never receive raw production personal/sensitive data; use synthetic or irreversibly masked data; exceptional break-glass copies require owner/purpose/encryption/access audit/expiry/deletion evidence. |
+| DB142 | MUST | Database, backup, replication, support, and break-glass access is least-privilege, time-bound, and audited; error text, SQL logs, slow-query text, plan dumps, and observability labels redact secrets/tokens/payloads/personal data. |
+| DB143 | MUST | Application sessions enforce bounded `statement_timeout`, `lock_timeout`, and `idle_in_transaction_session_timeout` by workload; transactions are bounded, do not hold locks across remote calls or unbounded loops, and bulk updates/deletes use bounded idempotent batches. |
+| DB144 | MUST | Cross-module writes use single-owner transaction + outbox/inbox/saga with idempotent compensation; distributed 2PC and hidden cross-service transaction assumptions are forbidden. |
+| DB145 | MUST | Multi-row/multi-table writes use deterministic lock ordering; `FOR UPDATE`/`SKIP LOCKED` only for declared protocols; stuck transactions have an operational cancellation and idempotent retry/recovery procedure. |
+| DB146 | MUST | User-facing queries use PK/unique or bounded indexed access; unbounded scans, deep OFFSET on high-growth tables, unbounded COUNT/window aggregates, and N+1 queries are forbidden; response/export/cursor sizes have explicit maxima. |
+| DB147 | MUST | Workload resource settings (`statement_timeout`, `lock_timeout`, `work_mem`, temp-file limits, parallel workers, pool budget) are classified per interactive/batch/migration/job role; spill is bounded and alerted; slow-query observability uses normalized redacted fingerprints. |
+| DB148 | MUST | Production migrations run through the singleton elected migrator with checksum-immutable history and schema-registry/baseline/manifest synchronization; application rollout is compatible with old/new schema during the window and readiness fails closed on pending migration/checksum mismatch/drift. |
+| DB149 | MUST | Large-table indexes/constraints/schema changes declare online strategy (CONCURRENTLY, NOT VALID + validated constraint, no unbounded rewrite), lock/statement budgets, invalid-index recovery, and progress/timeout evidence. |
+| DB150 | MUST | Destructive DDL/bulk delete requires owner approval, consumer/dependency evidence, verified pre-change backup/restore point, and forward-fix recovery; schema migrations do not silently correct business rows, and bounded data repairs are separate idempotent reconciled migrations. |
+| DB151 | MUST | Migration rehearsal on production-like schema/data volume proves row counts/checksums/invariants/orphans and previous compatible app read/write; post-migration drift, readiness, and reconciliation must pass before release completion. |
+| DB152 | MUST | L2/L3 data owners maintain a 12-month capacity model for rows/entity growth, heap/index/TOAST size, WAL/temp/IO/connections, with alert thresholds before storage/pool/WAL/temp exhaustion per `OPERATIONS_SPEC.md` baseline. |
+| DB153 | MUST | Hot tables exceeding roughly 50M rows or 100 GiB, or with retention/vacuum churn threatening SLO, are partitioned or have an approved capacity design: partition key aligned to queries/retention, unique keys include partition key, default partition monitored, partition maintenance/restore tested, tenant partitioning not a default. |
+| DB154 | MUST | Archival/purge and tenant offboarding are archive-before-delete, legal-hold aware, checksum/count verified, bounded/idempotent/dry-runnable/audited, cover detail/derived/search/cache/object/events/backups, and provide a declared restore/read path and completion evidence; tenant delete cannot widen beyond verified tenant. |
+| DB155 | MUST | Multi-tenant production enforces noisy-neighbor isolation: tenant/org quotas, rate limits, statement/lock timeouts, pool reservations, batch/worker budget, and bounded concurrency so one tenant cannot starve others. |
+| DB156 | MUST | Derived projections, outbox/inbox consumers, external mirrors, and cross-module references define source-vs-derived count/checksum, orphan/duplicate, freshness/lag, backlog alerts, and bounded idempotent audited repair; financial facts are corrected only via reversal/adjustment. |
+| DB157 | MUST | Production declares HA/DR topology and owner; L2 has tested backup/restore and L3 has HA or approved risk exception with PITR/WAL archiving; RPO/RTO are declared at least at `OPERATIONS_SPEC.md` baseline (tighter where contracted); backup scope includes schema/roles/extensions/sequences/seeds/data, encrypted checksummed access-audited, and periodic isolated restore drills verify duration/scope/keys. |
+| DB158 | MUST | Read replicas serve only declared read-only paths with measured lag budget/alert; auth, authorization/entitlement, settlement, and read-after-write use primary; replica schema matches primary, DDL runs on primary only, and lag/drift fails closed. |
+| DB159 | MUST | Failover/switchover fences the old primary, preserves ID provider, reconnects pools with bounded retry, validates schema/roles/sequences/WAL/archive state, reconciles post-failover, and is covered by runbook/drill; restore into production requires destructive-operation approval. |
+| DB160 | MUST | Primary, replica, backup, WAL archive, and key regions satisfy declared residency; cross-region replication/access requires explicit approval, encryption transit, and key availability for DR restore. |
+| DB161 | MUST | Production database observability covers availability, pool saturation, slow queries/temp spill, lock waits/deadlocks/timeouts, replication/WAL archive, backup age/verified restore, capacity, heap/TOAST/index bloat, autovacuum/ANALYZE freshness, oldest transaction/wraparound, and migration/drift with pageable alerts and redacted metrics. |
+| DB162 | MUST | Executable runbooks exist for backup/restore/PITR, failover/switchover, migration failure, disk/pool exhaustion, lock storm/deadlock, wraparound, replication/WAL loss, bloat/autovacuum, tenant offboarding/legal hold, key rotation/compromise, and break-glass access with bounded diagnostics/commands and evidence capture. |
+| DB163 | MUST | Production DDL/privilege/config changes follow approved migration/change control with review, pre-change evidence, drift check, and post-change reconciliation; ad hoc production SQL requires incident authorization, bounded command, audit, and post-incident reconciliation; break-glass credentials are time-bound, rotated, and audited. |
+| DB164 | MUST | Commercial readiness evidence includes real PostgreSQL migration/repository/isolation/concurrency/recovery tests, P0/P1 `EXPLAIN (ANALYZE, BUFFERS)`, backup+restore drill with measured RPO/RTO, HA/failover evidence or risk exception, load/capacity/alert review, encryption/key-access review, retention/offboarding verification, and zero error-level production drift; missing/stale evidence blocks L2/L3/commercial claims. |
+| DB165 | SHOULD | Capacity, bloat/autovacuum, index usefulness, slow-query trends (`pg_stat_statements` or equivalent), backup/restore drills, and security/privilege reviews are periodically reviewed with documented owner/cadence and remediation actions. |
+| DB166 | MUST | SQL values are always bound as driver/server parameters; dynamic identifiers and fragments (table/column/sort/JSON path/key/operator) come from a closed server-side allow-list with database identifier quoting; untrusted interpolation is forbidden and SQL builders have negative injection tests. |
+| DB167 | MUST | Production PostgreSQL admits only approved application/migrator/backup/replication/break-glass network sources and authenticates with `scram-sha-256` or certificates; `trust`, cleartext `password`, legacy MD5, and broad `0.0.0.0/0` superuser rules are forbidden. |
+| DB168 | MUST | `SECURITY DEFINER` functions/procedures/triggers/views use a dedicated least-privilege owner, pinned safe `search_path`, minimal grants with default privileged `PUBLIC` execute revoked, and negative privilege-escalation/search-path-hijack tests; `SECURITY INVOKER` is the default. |
+| DB169 | MUST | Production authoritative PostgreSQL keeps `fsync=on`, logged tables, and a declared `synchronous_commit`/replication policy meeting RPO; `UNLOGGED`/`TEMPORARY` tables are never authoritative business/ledger/audit/outbox/idempotency/security state; weakened durability has dated risk acceptance and recovery plan. |
+| DB170 | MUST | Production clusters enable data page checksums or a documented managed equivalent, record and verify checksums in restore drills, alert on checksum failures, and fail closed for affected relations rather than serve corrupt business data. |
 
 ### 26.1 Organization Scope Classification
 
@@ -1616,6 +1685,9 @@ New table review:
 - [ ] Sensitive fields, retention, export, deletion, and audit behavior are documented.
 - [ ] Migration, backfill, rollback/forward-fix, and drift checks are ready.
 - [ ] PostgreSQL transaction isolation, locks, SQLSTATE retry behavior, query plans, role privileges, backup/restore, and operational budgets are reviewed.
+- [ ] Encryption at rest/transit/backup, secret non-plaintext storage/key rotation, sensitive-data masking, non-production data safety, and privileged access audit are documented.
+- [ ] SQL uses bind parameters and closed allow-lists for dynamic identifiers/fragments; PostgreSQL network authentication, `SECURITY DEFINER` hardening, durable write settings/logged tables, and page checksums meet section 19.2.
+- [ ] Capacity model, partition/archive/retention/offboarding, noisy-neighbor budgets, reconciliation, HA/failover/replica lag, backup/PITR/restore drill, and production observability/runbooks/change control meet sections 19.1, 20.6, 22.1, 23.1, 24.1, 33.6, and 35.1.
 - [ ] SQLite, when present, has a separate client-local contract, profile/account isolation, local security/purge policy, and sync/conflict evidence.
 - [ ] Repository tests cover isolation, pagination, conflicts, and idempotency where relevant.
 
@@ -1630,6 +1702,9 @@ Forbidden or migration-only patterns:
 - Unbounded repository `find_all` followed by service/client pagination.
 - Direct pool construction in handlers, services, repositories, or background jobs.
 - Raw SQL string concatenation with user input.
+- Interpolating request values or raw table/column/sort/JSON-path fragments into SQL without bind parameters and a closed server-side allow-list.
+- Production PostgreSQL with `trust`/cleartext/MD5 authentication, broad superuser network rules, unprotected `SECURITY DEFINER` routines, disabled data checksums, or `UNLOGGED`/temporary tables holding authoritative state.
+- Disabling `fsync` or weakening `synchronous_commit`/replication durability for authoritative writes without dated risk acceptance and a recovery plan.
 - Generic or globally callable cross-organization repository methods, including unbounded journal replay, export, search, or mutation.
 - SQL comments, markers, lint suppressions, or method names treated as authorization for an unscoped query.
 - Manual production schema edits without reconciliation into migrations and schema registry.
@@ -1653,6 +1728,11 @@ Forbidden or migration-only patterns:
 - Splitting every JSON key into its own table/EAV row, or creating a detail table without tenant/organization scope, parent-key identity, atomic write/lifecycle, or scoped detail lookup.
 - Keeping a permanent runtime fallback that reads the legacy wide column after read cutover, or dropping the legacy column without migration/consumer evidence.
 - Indexing full payload JSONB with a blanket GIN/B-tree index or applying fillfactor/autovacuum/TOAST tuning without measured bloat and update evidence.
+- Storing plaintext tokens/secrets/private keys in database columns, JSON, audit, or backups; using reversible encryption/unsalted hashes for searchable sensitive lookup; copying raw production PII into dev/test/drill/analytics environments.
+- Disabling or omitting statement/lock/idle-in-transaction timeouts, using unbounded transactions/batch sweeps, or relying on cross-module two-phase commit instead of an idempotent outbox/saga.
+- Running destructive DDL, bulk delete, or manual production SQL without approval, backup/restore evidence, bounded scope, audit, and post-change reconciliation.
+- Operating L2/L3 production without capacity alerts, backup restore drill, composite HA/PITR decision, replication-lag/read replica contract, or executable incident runbooks.
+- Letting one tenant's scan/export/backfill use the shared interactive pool or storage unbounded; purging/deleting tenant data without legal-hold, derived/backup coverage, and completion evidence.
 - Blind `down.sql` execution for lossy migrations or production rollback without data-preservation evidence.
 
 ## 29. Adoption Route
@@ -1792,6 +1872,7 @@ Rules:
 
 - PostgreSQL profiles `MUST` configure `application_name`, TLS/SSL mode, connect/acquire timeout, statement timeout, lock timeout, idle-in-transaction timeout, idle timeout, maximum lifetime, minimum/maximum pool bounds, and a fixed safe `search_path` explicitly.
 - Production PostgreSQL `sslmode=disable` is forbidden. `verify-full` is preferred; weaker modes require a documented network and certificate trust model.
+- Production `pg_hba`/network ACL authentication, `SECURITY DEFINER` routine hardening, durable write settings (`fsync`, logged tables, `synchronous_commit`), and page checksums `MUST` follow `section 19.2`; checksum failure, weakened durability, or unexpected `UNLOGGED`/temporary authoritative tables block readiness.
 - PostgreSQL versions `MUST` be within upstream or approved managed-provider support. The minimum/maximum supported major versions, required extensions, collation/locale, encoding, timezone, and upgrade path `MUST` be declared and tested.
 - Database ownership and runtime access `MUST` be separated into least-privilege roles where supported: owner/bootstrap, migrator, application runtime, read-only/analytics, and backup/replication. Runtime credentials `MUST` not own schema objects.
 - Connections `MUST` set UTC timezone and a controlled, canonical-only `search_path`; application schemas and extension schemas `MUST` be explicit. Writable fallback schemas such as `public` `MUST NOT` appear anywhere in the normal application or lifecycle search path. A temporary fallback requires a dated governance exception, collision tests, and a removal milestone; extension objects outside the canonical schema are schema-qualified.
@@ -1956,3 +2037,4 @@ A compliant SDKWork database design keeps these contracts stable:
 - SQLite profile isolation, local security, short transactions, corruption recovery, and explicit sync contracts protect client-local data without pretending it is server authority.
 - Structure evolution, schema registry, drift checks, and review evidence keep the standard enforceable over time.
 - Hot rows stay narrow: large request/response bodies, snapshots, and metadata move to scoped detail rows; lists and statistics read typed scalars and page-bounded rows; expand/backfill/dual-write/read-cutover/contract evidence proves the old wide columns are no longer on any runtime path.
+- Commercial operations are explicit: bind-parameter SQL and dynamic-identifier allow-lists, hardened network authentication/routines, durable logged storage and page checksums, encryption/key rotation, secret non-plaintext storage, masked non-production data, bounded resources/locks, online migration gates, capacity/partition/archive/offboarding, reconciliation, HA/failover/read-replica/backup-PITR restore drills, redacted observability, runbooks, and approved production change control are release evidence rather than assumptions.

@@ -1135,7 +1135,11 @@ Rules:
 - Drift and migration status `MAY` expose schema metadata but `MUST NOT` expose secrets or row-level production data.
 - Seed scripts `MUST NOT` embed production credentials.
 - Migration failures in production `MUST` emit structured logs and metrics per `OBSERVABILITY_SPEC.md`.
-- Backup/restore expectations for destructive migrations `MUST` follow `MIGRATION_SPEC.md`.
+- Backup/restore expectations for destructive migrations `MUST` follow `MIGRATION_SPEC.md`, `DATABASE_SPEC.md` sections 33.6 and 35.1, and `OPERATIONS_SPEC.md`.
+- The lifecycle migrator `MUST` enforce the online production schema-change gates of `DATABASE_SPEC.md` section 22.1: singleton election, checksum-immutable history, lock/statement timeouts, backward-compatible rollout order, drift/readiness fail-closed, and rehearsal/recovery evidence.
+- Process-shared pools `MUST` apply workload session guards (`statement_timeout`, `lock_timeout`, `idle_in_transaction_session_timeout`) and emit pool saturation/acquire/health/readiness metrics per `DATABASE_SPEC.md` sections 17, 20.6, and 35.1 (`DATABASE_SPEC_PROCESS_SHARED_POOL.md`).
+- Database lifecycle diagnostics and ops surfaces `MUST` keep tenant data, secrets, payloads, and raw SQL literals redacted; support least-privilege, time-bound, audited database/break-glass access per `DATABASE_SPEC.md` sections 19.1 and 35.1.
+- Database lifecycle/bootstrap, migration, raw SQL, and routine/extension setup `MUST` follow `DATABASE_SPEC.md` section 19.2: bind-parameter SQL and identifier allow-lists, approved network authentication, hardened `SECURITY DEFINER` objects, durable logged settings, and enabled page checksums.
 
 ## 15. Legacy Adoption
 
@@ -1195,6 +1199,7 @@ Application database lifecycle is compliant when:
 - [ ] Standard `db:*` commands exist at application root
 - [ ] Contract tests and release gates are wired in CI
 - [ ] PostgreSQL authoritative tests run against real PostgreSQL and include transaction, constraint, isolation, migration, plan, and recovery evidence
+- [ ] Commercial database readiness evidence covers bind-parameter/identifier SQL safety, network authentication/routine hardening, durable storage/checksum integrity, encryption/key/secret protection, non-production masking, capacity/alert thresholds, partition/archive/retention/offboarding where applicable, reconciliation, HA/failover/read-replica policy, backup/PITR/restore drill RPO/RTO, redacted observability metrics/alerts, executable runbooks, and approved production change control per `DATABASE_SPEC.md` sections 19.1, 19.2, 20.6, 22.1, 23.1, 24.1, 33.6, and 35.1
 - [ ] Any SQLite module is owned by a client/native module, declares `databaseRole=client-local`, and passes separate local-data/sync/security gates
 
 ## 18. Summary

@@ -152,9 +152,15 @@ Rules:
 
 - Database migrations must be forward-safe for the supported deployment profile
   and runtime target.
+- Database migrations `MUST` follow `DATABASE_SPEC.md` section 13.1.6 (large payload/snapshot
+  separation), section 22.1 (online production schema-change gates), and section 33.6
+  (backup/PITR/restore and rehearsal evidence). Backfill/rehearsal evidence includes production-like
+  counts/checksums/invariants/orphans, bounded resumable chunks, lock/timeout/rewrite/WAL impact,
+  and post-migration drift/readiness/reconciliation.
+- Database migrations and data repairs `MUST` follow `DATABASE_SPEC.md` section 19.2 for parameter binding, closed identifier allow-lists, hardened `SECURITY DEFINER` objects, and durable logged execution; untrusted values or identifiers are never interpolated into migration SQL.
 - Backfills must be idempotent and resumable.
 - Tenant isolation, indexing, query shape, and audit requirements must be tested when data moves.
-- Destructive data migrations require explicit owner approval, backup/restore evidence, and rollback or forward-fix plan.
+- Destructive data migrations require explicit owner approval, consumer/dependency evidence, a verified pre-change backup/restore point, and rollback or forward-fix plan; unreviewed ad hoc data correction inside a schema migration is forbidden.
 
 ## 6. Config And Release Migration
 
@@ -282,6 +288,7 @@ section 10.
 - [ ] Tests cover old path, new path, and cutover when applicable.
 - [ ] Rollback or forward-fix plan is explicit.
 - [ ] Database engine roles are explicit; authoritative server data ends on PostgreSQL and SQLite remains client-local only.
+- [ ] Database migration plan includes online production gates, rehearsal evidence, verified backup/restore point for destructive changes, HA/DR/PITR readiness, and post-cutover drift/readiness/reconciliation evidence.
 - [ ] Mixed or SQLite server roots have a dated PostgreSQL cutover plan, and rollback cannot return authority to stale SQLite state.
 - [ ] Release notes and documentation explain user/operator impact.
 - [ ] Repository-generated-state migrations remove all `.runtime/` producers, physical directories, and stale documentation while retaining defensive ignore rules.

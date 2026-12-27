@@ -278,6 +278,7 @@ Release applications `MUST` pass:
 | Registry composition | Composer succeeds; no duplicate owned tables; valid `source_refs` |
 | Schema manifest | Generated manifest matches effective registry |
 | Schema guardian | No forbidden prefix duplication; projection rules respected |
+| Security/retention metadata | L2/L3 table contracts declare data classification, encryption/masking or access rule reference, retention/lifecycle owner, lineage, and large-payload detail separation/query-contract classification where required by `DATABASE_SPEC.md` sections 4, 13.1, 19.1, 22.1, 23.1, and 24.1 |
 | Frontend field audit | Page-critical fields map to registry columns or approved dependency contracts |
 | Frontend operation audit | Operations resolve to owned or dependency-owned surfaces |
 | Frontend contract guardian | Routes, SDK families, and mount evidence align |
@@ -312,5 +313,6 @@ Existing monolithic registries `SHOULD` migrate in this order:
 - [ ] Assembly registry declares only owned tables/projections plus `registry_dependencies`
 - [ ] `database/database.manifest.json` module order matches dependency order
 - [ ] Effective snapshots are generated, not edited
+- [ ] L2/L3 table contracts declare ownership/classification, retention/lifecycle owner, lineage, and large-payload/detail separation/query-contract classification where required by `DATABASE_SPEC.md`
 - [ ] Guardians pass with dependency import rather than duplication
 - [ ] Application tools delegate to `sdkwork-web-framework` composer
