@@ -261,3 +261,94 @@ Results: all commands above passed (Cargo `check` completed with pre-existing
 warnings only). No live PostgreSQL `EXPLAIN (ANALYZE, BUFFERS)` run was executed
 in this pass; production-like plan evidence remains required by
 `DATABASE_SPEC.md` §10.4 for the changed search/image query paths.
+
+## 6. Addendum — Continued Repair Pass (2026-12-27)
+
+Additional defects found and fixed after the initial audit:
+
+### 6.1 `sdkwork-settings` (commit `259fffa`)
+
+- Replaced all `SELECT *` / `RETURNING *` projections in
+  `crates/sdkwork-settings-service-host/src/lib.rs` with explicit column lists
+  (prevents snapshot wide-row projection and aligns with explicit projection
+  rules).
+- Fixed the system-setting upsert contract: the service uses
+  `ON CONFLICT (namespace, setting_key)`, but the baseline only had
+  `UNIQUE (namespace, setting_key, scope, scope_value)`, which does not protect
+  rows where nullable `scope_value IS NULL`. Added the effective unique index
+  `uk_stg_system_setting_namespace_key (namespace, setting_key)` to the
+  baseline and online migration
+  `0005_settings_system_setting_uniqueness.up.sql/.down.sql`
+  (`CONCURRENTLY`); duplicate existing rows fail closed for reconciliation.
+- Contract test: `tests/contract/settings-system-setting-contract.test.mjs`;
+  database framework validator passes (Cargo check unavailable because the
+  repository's existing `Cargo.lock` requires regeneration before `--locked`).
+
+### 6.2 `sdkwork-skills` (commit `43b69f1`)
+
+- Existing trigram indexes covered `display_name`, `summary`, and `skill_key`,
+  but list/search predicates also run `ILIKE '%...%'` on
+  `skills_package.package_key`, `skills_package.code`, `skills_category.name`,
+  `skills_category.code`, `skills_capability.capability_key`, and
+  `skills_capability.display_name`; catalog sync also matches
+  `skills_package.tags_json LIKE '%\"skillhub:%'`.
+- Added baseline and online migration (`0017_skills_keyword_trgm_coverage`)
+  with the seven missing `pg_trgm` GIN indexes (including `tags_json` text
+  trigram index), concurrent build metadata and down migration.
+- Contract test: `tests/contract/skills-keyword-trgm-coverage.contract.test.mjs`;
+  framework validator passes. Note: the repository's pre-existing
+  `tests/contract/database-framework.contract.test.mjs` fails on
+  `lifecycle.seedOnBoot = true` (intentional earlier seed-on-bootstrap change);
+  this findings is outside this performance pass and remains recorded.
+
+### 6.3 `sdkwork-webserver` (commits `f599b99e`, `7af44d01`, `12df3b7f`)
+
+- Added 14 composite FK/reference supporting indexes for tenant-scoped
+  certificate/domain/site/host/policy relations (`0032_webserver_reference_index_hardening`),
+  baseline parity included.
+- Removed the dead `COUNT(*) OVER () AS page_total` window from
+  `certificate_select` (single-row aggregate read), corrected stale comments,
+  and added tenant-leading list indexes for `webserver_env_variable` and
+  `webserver_health_check` (`0033_webserver_tenant_scope_indexes`).
+- Contract test: `tests/contract/webserver-reference-indexes.contract.test.mjs`;
+  framework validator passes.
+
+### 6.4 `sdkwork-deployments` (commit `09737aa`)
+
+- Fixed the hot app-token lookup (`crates/sdkwork-deploy-app-token/src/lookup.rs`):
+  `deploy_app.tenant_id` and `deploy_app.id` are `BIGINT`, but the lookup
+  compared `a.tenant_id::text = $1` and `a.id::text = $4`, defeating tenant/PK
+  indexes on every token exchange. Tenant/selector values are now parsed to
+  `i64` and compared as `a.tenant_id = $1` / `a.id = $4`; invalid/non-numeric
+  selectors remain a no-match (same external behavior).
+- Normalized metadata headers on pre-existing migrations 0030/0032–0036
+  (rollback token, reversible flag, lock timeout) so
+  `check-database-framework-standard.mjs` passes for the module.
+- Added contract test `tests/contract/deploy-app-token-lookup-index.contract.test.mjs`;
+  `cargo check -p sdkwork-deploy-app-token --locked` passes.
+
+### 6.5 Updated Audit Snapshot
+
+After the fixes above (and concurrent workspace fixes), the audit tool reports:
+
+| Measure | Initial | Latest |
+| --- | ---: | ---: |
+| Tables parsed | 1,912 | 1,919 |
+| Columns | 31,597 | 31,645 |
+| Explicit indexes | 4,292 | 4,316 |
+| Tenant-missing-index tables | 91 | 88 |
+| FK unindexed | 567 | 550 |
+| `COUNT(*) OVER()` files / repos | 71 / 16 | 70 / 15 |
+| `SELECT *` files / repos | 39 / 22 | 38 / 21 |
+| `OFFSET` files / repos | 199 / 52 | 199 / 52 |
+| Leading-wildcard `LIKE`/`ILIKE` files | 28 / 17 | 28 / 17 |
+| JSON extraction files | 78 / 23 | 78 / 23 |
+| `sdkwork-webserver` structural score | 75 | 54 (tenant 0, FK 0) |
+| `sdkwork-webserver` `COUNT(*) OVER()` files | 1 | 0 |
+
+Remaining structural leaders after this pass are `sdkwork-deployments`
+(tenant-missing 26, FK-unindexed 93), `sdkwork-cloudrouter` (4 / 26),
+`sdkwork-company` (0 / 58), `sdkwork-drive` (3 / 54), and
+`sdkwork-knowledgebase` (0 / 11); query-pattern leaders include
+`sdkwork-cloudrouter`, `sdkwork-drive`, `sdkwork-payment`, and `sdkwork-order`.
+They remain in the §4 remediation ledger for the next cohorts.
