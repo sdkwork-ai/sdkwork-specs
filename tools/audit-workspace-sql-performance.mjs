@@ -156,12 +156,17 @@ function walkFiles(root, predicate, out = [], depth = 0) {
 
 function parseBaseline(sql, repoFacts) {
   const sqlClean = sql.replace(/--[^\n]*/g, '');
+  const droppedTables = new Set();
+  for (const drop of sqlClean.matchAll(/(?:^|;)\s*drop\s+table\s+(?:if\s+exists\s+)?([a-z0-9_."]+)/gi)) {
+    droppedTables.add(drop[1].replace(/"/g, '').split('.').pop().toLowerCase());
+  }
   const tables = new Map();
   const tableRe =
     /create\s+table\s+(?:if\s+not\s+exists\s+)?([a-z0-9_."]+)\s*\(([\s\S]*?)\)\s*(?:partition by[^;]*)?;/gi;
   let match;
   while ((match = tableRe.exec(sqlClean))) {
     const table = match[1].replace(/"/g, '').split('.').pop();
+    if (droppedTables.has(table.toLowerCase())) continue;
     const cols = new Map();
     const pkCols = [];
     const fks = [];
@@ -244,6 +249,7 @@ function parseBaseline(sql, repoFacts) {
     /create\s+(unique\s+)?index\s+(?:concurrently\s+)?(?:if\s+not\s+exists\s+)?([a-z0-9_"]+)\s+on\s+([a-z0-9_."]+)\s*(?:using\s+([a-z]+)\s*)?\(([\s\S]*?)\)(?:\s*include\s*\(([^)]*)\))?([^;]*);/gi;
   while ((match = indexRe.exec(sqlClean))) {
     const table = match[3].replace(/"/g, '').split('.').pop();
+    if (droppedTables.has(table.toLowerCase())) continue;
     const cols = splitTopLevel(match[5]).map((part) =>
       part
         .replace(/\s+(asc|desc|nulls\s+(first|last))/gi, '')

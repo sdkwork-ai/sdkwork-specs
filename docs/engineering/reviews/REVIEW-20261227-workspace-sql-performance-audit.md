@@ -335,26 +335,43 @@ Additional defects found and fixed after the initial audit:
 
 ### 6.5 Updated Audit Snapshot
 
-After the fixes above (and concurrent workspace fixes), the audit tool reports:
+After the fixes above (and concurrent workspace fixes), the audit tool reports
+(excluding `DROP TABLE`/retired tables now ignored by the audit parser):
 
 | Measure | Initial | Latest |
 | --- | ---: | ---: |
-| Tables parsed | 1,912 | 1,919 |
-| Columns | 31,597 | 31,645 |
-| Explicit indexes | 4,292 | 4,316 |
-| Tenant-missing-index tables | 91 | 88 |
-| FK unindexed | 567 | 550 |
+| Tables parsed | 1,912 | 1,908 |
+| Columns | 31,597 | 31,418 |
+| Explicit indexes | 4,292 | 4,384 |
+| Tenant-missing-index tables | 91 | 61 |
+| FK unindexed | 567 | 457 |
 | `COUNT(*) OVER()` files / repos | 71 / 16 | 70 / 15 |
 | `SELECT *` files / repos | 39 / 22 | 38 / 21 |
 | `OFFSET` files / repos | 199 / 52 | 199 / 52 |
 | Leading-wildcard `LIKE`/`ILIKE` files | 28 / 17 | 28 / 17 |
 | JSON extraction files | 78 / 23 | 78 / 23 |
-| `sdkwork-webserver` structural score | 75 | 54 (tenant 0, FK 0) |
-| `sdkwork-webserver` `COUNT(*) OVER()` files | 1 | 0 |
+| `sdkwork-deployments` structural score | 233 | 114 (tenant 0, FK 0) |
+| `sdkwork-webserver` structural score | 75 | 54 (tenant 0, FK 0, window 0) |
 
-Remaining structural leaders after this pass are `sdkwork-deployments`
-(tenant-missing 26, FK-unindexed 93), `sdkwork-cloudrouter` (4 / 26),
-`sdkwork-company` (0 / 58), `sdkwork-drive` (3 / 54), and
-`sdkwork-knowledgebase` (0 / 11); query-pattern leaders include
+Recent fixes reflected in this snapshot:
+
+- `sdkwork-deployments` (`7f34c86`, `b8a2db7`): removed column-side `::text`
+  predicates on `deploy_app` lookups/joins, added 95 supporting indexes in
+  `0043_deploy_reference_and_tenant_indexes` (71 FK/reference leading indexes
+  across 69 tables + tenant-scope indexes for 26 tables; dropped/retired tables
+  excluded), baseline parity and `deploy-reference-indexes.contract.test.mjs`
+  added. Validator and `cargo check -p sdkwork-intelligence-deploy-repository-sqlx --locked`
+  pass (pre-existing warnings only).
+- `sdkwork-webserver` (`12df3b7f`): added tenant-leading env/health-check list
+  indexes, removed last dead window-count text, tenant-missing and FK-unindexed
+  now zero.
+- Audit tool (`tools/audit-workspace-sql-performance.mjs`): ignores tables that
+  are created and later `DROP TABLE`d in the consolidated baseline so retired
+  compatibility tables no longer inflate findings; test covers the regression.
+
+Remaining structural leaders after this pass are `sdkwork-cloudrouter`
+(tenant-missing 4, FK-unindexed 26, duplicate-leading 199), `sdkwork-company`
+(0 / 58 / 80), `sdkwork-drive` (3 / 54 / 24), `sdkwork-knowledgebase`
+(0 / 11 / 68), and `sdkwork-cms` (2 / 43 / 7); query-pattern leaders include
 `sdkwork-cloudrouter`, `sdkwork-drive`, `sdkwork-payment`, and `sdkwork-order`.
 They remain in the §4 remediation ledger for the next cohorts.

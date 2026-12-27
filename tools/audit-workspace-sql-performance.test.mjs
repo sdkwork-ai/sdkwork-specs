@@ -45,10 +45,20 @@ const JSON_SQL: &str = "SELECT payload_json->>'kind' FROM demo_item WHERE tenant
       'sdkwork-demo/.tmp/stale/sdkwork-other/database/ddl/baseline/postgres/0001_other_baseline.sql',
       'CREATE TABLE ignored_table (id BIGSERIAL PRIMARY KEY);',
     );
+    write(
+      workspace,
+      'sdkwork-demo/database/ddl/baseline/postgres/0002_retired_baseline.sql',
+      `CREATE TABLE retired_table (
+    id BIGINT PRIMARY KEY,
+    tenant_id BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_retired_tenant ON retired_table (tenant_id);
+DROP TABLE IF EXISTS retired_table;`,
+    );
 
     const result = auditWorkspace(workspace);
     assert.equal(result.total.repos, 1);
-    assert.equal(result.total.baselineFiles, 1);
+    assert.equal(result.total.baselineFiles, 2);
     assert.equal(result.total.tables, 1);
     assert.equal(result.total.bigserialCols, 1);
     assert.equal(result.total.varcharCols, 1);
