@@ -554,7 +554,7 @@ rules on every authoritative baseline and migration:
   and the consumer-organization or fallback rule from `DATABASE_SPEC.md` section
   16.4; an undeclared widening is a contract violation (DB102).
 
-#### 6.2.2 Field Type, Reference, And Query Access-Path Contract
+### 6.2.2 Field Type, Reference, And Query Access-Path Contract
 
 `db:validate` and the database module contract checker `MUST` validate authoritative
 baseline and migration DDL against `DATABASE_SPEC.md` sections 8.4 and 10 (DB171–DB190):
