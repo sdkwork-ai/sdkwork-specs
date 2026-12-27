@@ -388,9 +388,21 @@ Recent fixes reflected in this snapshot:
   103 reference/tenant supporting indexes with baseline parity, concurrent
   migrations, down migrations, and contract tests; module validators pass.
 
+- Another 25 clean-repository cohort added 153 reference/tenant supporting
+  indexes (`agents`, `aiot`, `appbase`, `audio`, `browser`, `canvas`, `cms`,
+  `comments`, `community`, `compute`, `drama`, `drive`, `feeds`, `github`, `im`,
+  `llm`, `mail`, `merchandise`, `missory`, `modelkit`, `news`, `notes`,
+  `order`, `skills`, `stocks`), committed by module with baseline parity,
+  concurrent up/down migrations, and contract tests. Based on the same parser,
+  remaining tenant-missing / FK-unindexed structural debt is concentrated in
+  actively-modified `sdkwork-cloudrouter` and `sdkwork-dsh-server`; rerun
+  `node tools/audit-workspace-sql-performance.mjs --workspace ..` for the live
+  totals.
+
 Remaining structural leaders after this pass: `sdkwork-cloudrouter`
 (tenant-missing 4, FK-unindexed 26, duplicate-leading 199), `sdkwork-order`
-(4 / 8 / 55), `sdkwork-payment` (0 / 7 / 31), plus duplicate-leading index
-cleanup candidates and nullable-scope type debt. Query-pattern leaders remain
-`sdkwork-cloudrouter`, `sdkwork-payment`, `sdkwork-order`, and `sdkwork-drive`;
-they remain in the §4 remediation ledger for the next cohorts.
+(4 / 8 / 55 at its prior snapshot; new reference migration landed), plus
+duplicate-leading index cleanup candidates and nullable-scope type debt.
+Query-pattern leaders remain `sdkwork-cloudrouter`, `sdkwork-payment`,
+`sdkwork-order`, and `sdkwork-drive`; they remain in the §4 remediation ledger
+for the next cohorts.
