@@ -629,6 +629,24 @@ It fails on any runtime statement that admits `tenant_id IS NULL` or `organizati
 - A comment, marker, suppression, method name, or test fixture `MUST NOT` be accepted as authorization by itself.
 - CI, merge, and pre-launch/commercial release gates `MUST` use a zero threshold. An unresolved isolation violation cannot be accepted as known debt or deferred by an allow-known-debt flag.
 
+### Payment Ownership And Scope Tests
+
+Payment ownership tests make `PAYMENT_SCOPE_SPEC.md`, `API_SPEC.md` section 10.4.2.1, and `DATABASE_SPEC.md` section 26.2 executable.
+
+Rules:
+
+- Tests `MUST` cover every admitted ownership combination: tenant login buying tenant-global data (payment owner `TENANT`, data owner `TENANT`, configuration owner `TENANT`, settlement beneficiary `TENANT`, asset owner `TENANT` or `USER` per definition); organization login buying tenant-global data (payment owner `ORGANIZATION`, data owner `TENANT`, configuration owner `TENANT`, settlement beneficiary `TENANT`, asset owner `ORGANIZATION`); and organization login buying organization-owned data (payment owner, data owner, settlement beneficiary, and asset owner all that organization, configuration owner that organization when applicable or `TENANT` fallback otherwise).
+- Organization-owned data tests `MUST` prove the owning organization's applicable active payment configuration is selected when present, and that the verified tenant's tenant-global configuration is read only as a single fallback tier when no applicable active organization configuration exists. A present but disabled, expired, invalid, unsupported, or unavailable organization configuration `MUST` fail closed without falling back to tenant-global configuration.
+- Tenant-global data tests `MUST` prove only tenant-global payment configuration is consulted even when the buyer is an organization login with its own configuration. Organization configuration rows `MUST NOT` be read by tenant-global flows or by another organization.
+- Cross-scope negative tests `MUST` prove a `TENANT` token targeting an organization-owned definition, payment, or asset fails with `40304`; an `ORGANIZATION` token targeting another organization's definition, payment, or asset fails with `40304`; a client-supplied payment owner, data owner, configuration owner, organization selector, or asset owner cannot create, redirect, or credit payment/asset state.
+- Snapshot tests `MUST` prove order, payment intent, attempt, refund, receipt, and settlement records store immutable payment owner, data owner, configuration owner with fallback marker, settlement beneficiary, and asset owner. Checkout, provider routing, close, retry, refund, chargeback, compensation worker, webhook replay, and reconciliation reuse that snapshot and reject an owner/configuration mismatch; changing configuration or session scope after creation cannot rewrite it.
+- Worker and compensation tests `MUST` prove unset/default owner filters never collapse to `organization_id = 0`, never skip organization partitions, and claim every partition only through explicit bounded tenant and owner enumeration.
+- Settlement tests `MUST` prove organization-owned fallback collections record both the tenant-global collection-account owner and the organization settlement beneficiary with explicit clearing attribution; those funds never become tenant-global revenue or tenant-global asset balance, and refunds/settlements post to the original owner accounts.
+- Asset and ledger tests `MUST` prove purchased assets, entitlements, quotas, balances, lots, holds, and ledger entries post only to the snapshot asset owner under the verified tenant; a mismatched target owner fails without partial writes; cross-owner movement requires an explicit typed transfer operation; tenant-global and organization asset partitions are never visible or spendable across scopes.
+- Static and schema contract tests `MUST` verify `NOT NULL` `tenant_id` and `organization_id`, explicit ownership on every sellable definition, owner-inclusive unique/index/idempotency/provider-trade/webhook keys, no undeclared `organization_id IN (:organization_id, 0)` or `OR organization_id = 0` widening in product, order, payment, refund, settlement, entitlement, asset, or ledger SQL, and no organization-login write to `organization_id = 0` payment/asset rows. `tools/check-tenant-isolation-sql.mjs` and `tools/check-api-operation-patterns.mjs` apply with a zero-unresolved-violation threshold.
+- Migration tests `MUST` prove ambiguous legacy ownership fails closed or enters explicit review, backfilled ownership is preserved with audit evidence, and no migration guesses an owner from a default, first row, environment value, or client payload.
+- Repository contract tests for payment, order, account, membership, and commerce modules `MUST` cite `PAYMENT_SCOPE_SPEC.md` and verify the rules above for their owned tables and operations.
+
 ### Client-Local SQLite Tests
 
 Client/native modules that declare `databaseRole: "client-local"` `MUST` provide `tests/contract/client-local-database.contract.test.*` or invoke the canonical database validator with the client-local layout.
@@ -1793,6 +1811,7 @@ Rules:
 - [ ] HTTP SDK generation non-regression verification passes when RPC generator code changes.
 - [ ] Typecheck/build passes for touched packages.
 - [ ] Security and tenant/organization isolation tests cover negative cases, exact cross-organization operation contracts, and zero unresolved static violations.
+- [ ] Payment ownership tests cover tenant-global and organization payment/settlement/asset partitions, data-owner configuration resolution with read-only fallback, immutable ownership snapshots, refund/replay/worker isolation, and cross-scope denial when `PAYMENT_SCOPE_SPEC.md` is touched.
 - [ ] IAM login/session integration tests cover appbase route guard, logout clearing, SDK boundary, Rust AppContext validation, and forbidden local auth namespaces when relevant.
 - [ ] Frontend service uses injected SDK clients.
 - [ ] I18n verification covers language/framework directory layout, package-local fragments, generated platform resource boundaries, duplicate keys, missing active-locale keys, locale fallback, and safe localized errors when user-facing or operator-facing copy is touched.

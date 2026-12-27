@@ -245,6 +245,18 @@ groups, upstream accounts, credentials, membership, and quotas are never fallbac
 organization login missing its own resource fails closed instead of borrowing tenant-global
 data.
 
+Commerce payment and sellable-definition ownership follow `PAYMENT_SCOPE_SPEC.md` and
+`API_SPEC.md` section 10.4.2.1. A `TENANT` login's order, payment, refund, and settlement
+records bind the tenant-global payment plane (`organization_id = 0`); an `ORGANIZATION`
+login's records bind its own organization id. The owner of the purchased product, package,
+plan, or Token Plan definition determines the payment configuration plane: tenant-global data
+uses tenant-global configuration, while organization-owned data uses the owning
+organization's configuration first and tenant-global configuration only as a single
+read-only fallback when no applicable active organization configuration exists. Fallback
+never changes the payment owner, data owner, settlement beneficiary, or asset owner;
+organization-owned assets are never credited to the tenant-global plane or another
+organization.
+
 Every deployed application in every tenant operates in exactly one **application login
 mode**, derived from its effective account-scope policy (per-application row, then
 deployment policy, then all-channels-open; see the policy rule below):

@@ -515,6 +515,16 @@ Rules:
   applies), and read-only versus write behavior. A comment, helper name, or table name is not
   a declaration. Writes to tenant-global rows from an organization login require a separately
   declared tenant-global administration operation and permission.
+- Payment, sellable-definition, settlement, refund, and purchased-asset persistence follows
+  `PAYMENT_SCOPE_SPEC.md`. Sellable rows (products, SKUs, packages, plans, Token Plans, prices,
+  fees, discounts, and entitlement definitions) declare tenant-global (`organization_id = 0`)
+  or organization-owned (positive `organization_id`) data ownership. Payment records are
+  partitioned by payment owner (`0` for a `TENANT` payment, the owning organization id for an
+  `ORGANIZATION` payment), and every order/payment/refund/settlement snapshot records the
+  payment owner, data owner, configuration owner (including fallback), settlement beneficiary,
+  and asset owner. Purchased assets, entitlements, quotas, balances, and ledger entries bind
+  the snapshot asset owner; no query, settlement posting, refund, ledger entry, worker claim,
+  or reconciliation aggregate may mix tenant-global and organization payment/asset partitions.
 - Open-api credential-record scope follows the same binding: for `api-key` and `oauth` profiles, bind `tenant_id` and `organization_id` from the validated `iam_api_key` or token/session record (`API_SPEC.md` section 10.5, `IAM_SPEC.md` section 5.3.1). A record `organization_id = 0` binds the sentinel; a non-zero record binds that organization; neither may be widened, defaulted, or re-derived from a request field.
 - Credential lookup tables `MUST` support one indexed global lookup before tenant scoping: `iam_api_key` and equivalent tenant-local tables require a unique lookup handle index (`lookup_id`, an embedded key id, or a unique `key_hash`) plus a tenant-leading access index on `(tenant_id, organization_id, status)`. Lookup `MUST NOT` scan all tenants or probe tenant stores until one matches.
 - Database initialization, migration seed, tenant provisioning, and development reset `MUST` write the same resolved scope: the sentinel `0` for tenant-level initialization and the extracted organization id for organization-level initialization (`DATABASE_FRAMEWORK_SPEC.md` section 6.2.1).
@@ -787,6 +797,14 @@ CI, schema linters, migration tools, or repository audits `SHOULD` implement the
 | DB100 | MUST | Every table that carries `organization_id` is classified in its module contract as either **organization-scoped** (rows partitioned by organization) or **tenant-global** (rows partitioned by tenant, with `organization_id` as owner or attribution metadata). The presence of the column alone does not make a table organization-scoped. |
 | DB101 | MUST | Every read or mutation of a tenant-global table binds `tenant_id`. When `organization_id` affects visibility or ownership, the same statement MUST also apply the declared owner/visibility gate; it MUST NOT silently widen to the whole tenant. |
 | DB102 | MUST | Every read or mutation of an organization-scoped table binds both `tenant_id` and `organization_id`. The `0` sentinel means tenant-global rows shared by all users of the tenant and is admitted for an organization login only where the owning module explicitly declares an allowlisted fallback under `API_SPEC.md` section 10.4.2 in a `specs/organization-global-fallback.json` (payment, storage, SMS, email, model pricing, base data, system role catalog); otherwise the organization scope is exact and `IN (:org, 0)` / `= :org OR = 0` is excluded. |
+| DB103 | MUST | Every sellable commerce row (product, SKU, package, plan, Token Plan, price, fee, discount, entitlement definition, and sellable catalog configuration) declares tenant-global (`organization_id = 0`) or organization-owned (positive `organization_id`) data ownership with `NOT NULL` owner columns; ownership is set at creation from verified scope or an authorized server operation and is never inferred, nullable, or copied implicitly. |
+| DB104 | MUST | Every order, payment intent, payment attempt, refund, receipt, and settlement record stores an immutable ownership snapshot: payment owner, data owner, configuration owner/fallback marker, settlement beneficiary, and asset owner, plus the verified `tenant_id`; client input never supplies or overrides these values. |
+| DB105 | MUST | Payment records are partitioned by exact payment owner: a `TENANT` payment binds `organization_id = 0`; an `ORGANIZATION` payment binds its positive organization id. No query, join, aggregate, idempotency key, webhook lookup, worker claim, or replay mixes the tenant-global and organization payment partitions or translates an unset owner to `0`. |
+| DB106 | MUST | Payment configuration resolution starts from the data owner. Tenant-global data uses only tenant-global configuration. Organization-owned data uses an applicable active organization configuration first, and reads tenant-global configuration only as a single declared read-only fallback when no applicable active organization configuration exists; a present but disabled/invalid/unavailable organization configuration fails closed without fallback. |
+| DB107 | MUST | Every purchased asset account, balance, lot, hold, entitlement, quota, grant, settlement attribution, and ledger entry binds the exact snapshot asset owner and tenant. An organization-owned definition credits only its owning organization; tenant-global definitions credit only their declared `TENANT`/`USER`/`ORGANIZATION` beneficiary admitted by `PAYMENT_SCOPE_SPEC.md`; a mismatched target fails closed before posting. |
+| DB108 | MUST | When an organization-owned payment collects through tenant-global fallback configuration, the settlement record carries both the tenant-global collection-account owner and the organization settlement beneficiary with explicit clearing attribution. Collected funds do not become tenant-global revenue or tenant-global asset balance, and refund/settlement posting follows the original snapshot. |
+| DB109 | MUST | Refund, chargeback, reversal, replay, compensation worker, and reconciliation operations bind the original order/payment ownership and configuration snapshot; they never re-resolve ownership from current catalog rows, current session scope, or a different configuration. |
+| DB110 | MUST | Migration/backfill of payment, sellable-definition, order, refund, settlement, asset, or ledger rows derives ownership from explicit existing evidence or quarantines the row for review; it never guesses `0` or a default organization, and ownership reclassification is an explicit audited transfer operation rather than an in-place request update. |
 
 ### 26.1 Organization Scope Classification
 
@@ -819,6 +837,35 @@ and consumed by the SQL regression scanner. A table whose classification is
 missing is treated as organization-scoped until the owner declares otherwise;
 silence never widens access.
 
+### 26.2 Payment Ownership Partitions
+
+Commerce payment, sellable-definition, order, refund, settlement, entitlement, and asset
+tables apply `PAYMENT_SCOPE_SPEC.md` in addition to the organization-scope classification.
+
+- **Two data ownership planes.** Tenant-global data (`organization_id = 0`) is owned by the
+  verified tenant as a whole; organization-owned data (positive `organization_id`) belongs
+  to exactly that organization. Every sellable product, SKU, package, plan, Token Plan,
+  price, fee, discount, and entitlement definition declares one plane at creation.
+- **Payment partition.** Payment records are owned by the payment transaction partition:
+  `TENANT` payments bind `organization_id = 0`; `ORGANIZATION` payments bind the paying
+  organization's id. Payment records, attempts, refunds, receipts, settlement rows, and
+  workers bind the exact payment owner and never mix partitions in one statement or result.
+- **Configuration owner is distinct.** Payment configuration rows are owned by their
+  configuration owner (`0` or an organization). Configuration resolution starts from the
+  data owner; tenant-global data uses only tenant-global configuration, while
+  organization-owned data uses organization configuration first and may read tenant-global
+  configuration only as a single read-only fallback when no applicable active organization
+  configuration exists. Fallback reads never write or re-own rows.
+- **Asset partition.** Purchased assets, entitlements, quotas, balances, lots, holds, and
+  ledger entries bind the snapshot asset owner. A posting, entitlement, or ledger entry
+  cannot cross owner partitions; inter-owner movement requires an explicit typed transfer
+  contract with both owners, audit, and idempotency.
+- **Disjoint constraints.** `tenant_id` and `organization_id` are `NOT NULL`; unique keys,
+  idempotency keys, webhook/trade lookups, and worker claims include the exact owner scope.
+  The single authoritative workspace schema still owns all partitions; dedicated
+  deployment isolation must preserve the same predicates, and per-organization schemas or
+  request-time database switching are forbidden.
+
 ## 27. Design Review Checklist
 
 New table review:
@@ -828,6 +875,7 @@ New table review:
 - [ ] Table profile and standard fields are selected.
 - [ ] Tenant, organization, user, owner, and data-scope semantics are correct.
 - [ ] Organization-scoped tables and ordinary runtime SQL bind both tenant and organization scope; approved cross-organization operations are typed, bounded, authorized, audited, and machine-inventoried.
+- [ ] Commerce payment and sellable data declare tenant-global or organization ownership, snapshot the payment/data/configuration/asset owners and settlement beneficiary, and isolate payment, settlement, refund, and asset/ledger partitions per `PAYMENT_SCOPE_SPEC.md`.
 - [ ] ID generation, UUID/public id, and seed id behavior are documented.
 - [ ] Localized persisted values, when present, are modeled with stable base rows plus translation rows and deterministic locale seed history.
 - [ ] Query shapes, indexes, sort, pagination, and page-size limits are documented.
