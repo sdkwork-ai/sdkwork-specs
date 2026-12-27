@@ -276,6 +276,12 @@ node tools/check-repository-docs-standard.mjs --root .
 node tools/check-doc-tool-invocation-contract.mjs --workspace ..
 ```
 
+Results on 2026-12-27:
+
+- `git diff --check`: passed.
+- `check-repository-docs-standard.mjs --root .`: passed (`repository docs standard ok`, profile=standards).
+- `check-doc-tool-invocation-contract.mjs --workspace ..`: one pre-existing, unrelated workspace finding outside this standards change (`sdkwork-sandbox/docs/architecture/tech/TECH-e2b-capability-parity.md:403` names `tools/bench-sandbox-pool-claim.mjs`, which exists in no `tools/` directory). No finding resolves to the changed `sdkwork-specs` files.
+
 Manual review checks:
 
 - `DB171`–`DB190` rule IDs are contiguous after `DB170` and referenced sections exist.
