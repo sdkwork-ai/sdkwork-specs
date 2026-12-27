@@ -1411,6 +1411,46 @@ Payment ownership and settlement follow `PAYMENT_SCOPE_SPEC.md` in addition to t
 - Purchased assets, entitlements, quotas, balances, and ledger entries must be credited only to the asset owner declared by the definition inside the resolved tenant. Organization-owned definitions credit only the owning organization. Organization-owned sales collected through a tenant-global fallback account must record an explicit clearing attribution from the collection-account owner to the organization settlement beneficiary; the funds must not become tenant-global revenue or tenant-global asset balance.
 - A `TENANT` token targeting an organization-owned definition, payment, or asset fails with `40304`; an `ORGANIZATION` token targeting another organization's resource fails with `40304`. A `TENANT` login must not purchase organization-owned data or credit an organization asset.
 
+#### 10.4.2.2 Tenant-Global Catalog Reads And Tenant-Shared Assets
+
+`organization_id = 0` rows of the verified tenant are tenant-global data owned by the tenant.
+An organization login uses them only through an explicit, read-only contract and never through
+generic `IN (:organization_id, 0)` widening.
+
+Rules:
+
+- Product, goods/merchandise, package, plan, and Token Plan definitions owned by the tenant
+  (`organization_id = 0`) may be browsed by an organization login only through a declared
+  read-only tenant catalog operation that returns published tenant-global definitions, marks
+  their owner scope, and excludes drafts, internal pricing notes, and other owners' data. The
+  organization login cannot create, update, delete, publish, or re-own a tenant-global
+  definition in place; it creates its own organization-owned definition under its positive
+  organization id when its product contract permits.
+- An organization login purchasing a tenant-global product, subscription, or Token Plan
+  follows `PAYMENT_SCOPE_SPEC.md`: the payment owner is the buying organization, the data owner
+  is the tenant, the configuration owner is resolved from the data owner (tenant-global), and
+  the delivered asset is credited only to the beneficiary declared by the definition. A
+  tenant-global definition that declares an organization beneficiary credits the buying
+  organization; it never mutates the tenant definition or transfers its ownership.
+- A tenant-owned purchased asset, subscription, Token Plan, quota, or balance is not visible or
+  spendable to an organization login by default. Sharing requires an explicit tenant-shared
+  grant/allocation contract (`DATABASE_SPEC.md` section 16.4): a grant row bound to
+  `consumerOrganizationId = O`, quota/limit, validity, status, and audit, with every usage
+  recorded in an owner-attributed usage ledger. The server resolves the grant server-side; a
+  client cannot supply or change the source owner, consumer organization, quota, or asset id to
+  widen consumption. An organization login must not read or mutate the tenant asset,
+  subscription, order, or ledger row directly.
+- A response that projects tenant-global catalog or shared-asset data to an organization
+  session `MUST` expose the ownership scope and owner/consumer ids needed to display the
+  relationship accurately. It `MUST NOT` expose provider secrets, internal notes, tenant admin
+  fields, or another organization's allocation or usage.
+- Revoking or expiring a tenant-shared grant or switching organization context `MUST` stop
+  access to the previous grant immediately and invalidate cached catalog/entitlement/usage
+  state. It does not alter historical usage records or previously credited assets.
+- A target organization id supplied by a client for an administrative grant operation is a
+  resource id verified against the platform/tenant administration permission; it is never an
+  ambient selector for ordinary catalog or asset APIs.
+
 ### 10.5 Open-api Tenant Context From Credential Records
 
 Open-api has no mandatory user session. Its tenant and organization scope are therefore

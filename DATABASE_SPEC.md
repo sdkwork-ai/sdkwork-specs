@@ -1,8 +1,8 @@
 # SDKWork Database Contract Standard
 
-- Version: 3.2
-- Scope: PostgreSQL-first authoritative server persistence, SQLite client-local persistence, relational database contracts, schema registry inputs, table naming, logical data types, tenant and subject isolation, indexes, transactions, schema evolution, repository access, lifecycle orchestration, and database readiness for SDKWork-owned systems
-- Related: `API_SPEC.md`, `PAGINATION_SPEC.md`, `SUBJECT_ID_SPEC.md`, `DATABASE_FRAMEWORK_SPEC.md`, `DATABASE_SPEC_PROCESS_SHARED_POOL.md`, `SCHEMA_REGISTRY_SPEC.md`, `APPLICATION_FACTORY_DEPLOYMENT_SPEC.md`, `MIGRATION_SPEC.md`, `SECURITY_SPEC.md`, `PRIVACY_SPEC.md`, `WEB_BACKEND_SPEC.md`, `RUST_CODE_SPEC.md`, `TEST_SPEC.md`
+- Version: 3.3
+- Scope: PostgreSQL-first authoritative server persistence, SQLite client-local persistence, relational database contracts, schema registry inputs, table naming, logical data types, tenant and subject isolation, multi-tenant organization data ownership and CRUD scope, sellable/product/goods ownership, tenant-shared assets, indexes, transactions, schema evolution, repository access, lifecycle orchestration, and database readiness for SDKWork-owned systems
+- Related: `API_SPEC.md`, `PAGINATION_SPEC.md`, `SUBJECT_ID_SPEC.md`, `DATABASE_FRAMEWORK_SPEC.md`, `DATABASE_SPEC_PROCESS_SHARED_POOL.md`, `SCHEMA_REGISTRY_SPEC.md`, `PAYMENT_SCOPE_SPEC.md`, `APPLICATION_FACTORY_DEPLOYMENT_SPEC.md`, `MIGRATION_SPEC.md`, `SECURITY_SPEC.md`, `PRIVACY_SPEC.md`, `WEB_BACKEND_SPEC.md`, `RUST_CODE_SPEC.md`, `TEST_SPEC.md`
 - Canonical location: `DATABASE_SPEC.md` in the `sdkwork-specs` standards root
 
 This standard defines the database contract for SDKWork. It is independent of Java, Rust, TypeScript, Python, Go, PHP, C#, ORM choice, and migration tool, but it is intentionally not database-product neutral at the physical implementation boundary:
@@ -289,13 +289,27 @@ Soft-delete tables `MUST` define how uniqueness behaves for deleted rows.
 
 ### 6.7 Ownership Fields
 
-`owner_type` and `owner_id` represent variable ownership across users, organizations, tenants, apps, projects, devices, or service accounts.
+Ownership is recorded through an explicit owner tuple; it `MUST NOT` be inferred from an actor,
+route, creator, or default organization.
+
+Canonical columns:
+
+| Column | Requirement |
+| --- | --- |
+| `tenant_id` | `BIGINT NOT NULL`; the verified tenant boundary of the row. |
+| `organization_id` | `BIGINT NOT NULL DEFAULT 0`; the owner and isolation partition inside the tenant. `0` is tenant-owned (tenant-global) data; a positive id is data owned by exactly that organization. |
+| `owner_type` | Optional documented enum when the domain needs an explicit owner discriminator. When present it `MUST` agree with `organization_id`: `TENANT` requires `organization_id = 0`; `ORGANIZATION` requires `organization_id = <owner_id> > 0`. |
+| `owner_id` | Optional `int64` subject id for a finer owner inside the isolation partition. It `MUST` agree with `owner_type`: `TENANT` uses the verified tenant id, `ORGANIZATION` uses the owning organization id, and `USER` uses the owning user id without widening `organization_id`. |
 
 Rules:
 
 - `owner_type` values `MUST` come from a documented enum.
 - `owner_id` `MUST` be an `int64` subject id when the owner is an SDKWork subject.
-- Owner-based access control `MUST` have supporting indexes.
+- The isolation partition is always `(tenant_id, organization_id)`. `owner_type`/`owner_id` may narrow ownership inside that partition; it `MUST NOT` override, contradict, or widen the partition.
+- `created_by` and `updated_by` are actor audit fields. They are never used as ownership or authorization authority.
+- Owner-based access control `MUST` have supporting indexes, normally `(tenant_id, organization_id, owner_type, owner_id, ...)` when finer ownership is queryable.
+- Ownership `MUST` be assigned at creation from trusted request scope or an authorized provisioning operation, and `MUST` be immutable under ordinary update/delete/restore paths. Re-owning a row requires an explicit typed ownership-transfer operation with source owner, target owner, actor, permission, audit event, and idempotency boundary.
+- A table that carries `organization_id` is classified as organization-scoped or tenant-global in its module contract (`section 26.1`). Carrying the column alone does not define its access rule.
 
 ### 6.8 Idempotency And External Event Fields
 
@@ -328,22 +342,26 @@ Rules:
 
 - `tenant_id`, `organization_id`, `user_id`, `created_by`, `updated_by`, `deleted_by`, `owner_id`, and equivalent SDKWork subject references `MUST` be SQL `BIGINT` / logical `int64` when they reference SDKWork IAM, tenant, organization, app, or user subjects.
 - These fields `MUST` store resolved numeric subject ids from the trusted request context, not client-provided opaque strings.
-- Tenant-scoped tables `MUST` include `tenant_id` and tenant-leading indexes for list/search paths.
+- Tenant-scoped tables `MUST` include `tenant_id BIGINT NOT NULL` and tenant-leading indexes for list/search paths. A nullable `tenant_id` is a contract violation for an ordinary tenant table; a platform-global catalog row uses the explicit value `0`.
 - Organization-scoped tables `MUST` include both `tenant_id` and `organization_id`; organization isolation must never depend on an optional payload field, inferred join, process-global state, or post-query filtering.
 - `organization_id` `MUST` be declared `NOT NULL` with the platform sentinel default (`BIGINT ... DEFAULT 0`; `TEXT`/`VARCHAR`/`UUID` columns use the sentinel `'0'` / zero-UUID default). Nullable `organization_id` columns are a contract violation.
-- The platform sentinel `organization_id = '0'` (zero) is the single representation of platform-wide or "no organization" rows. `NULL` must never be used for that meaning.
+- The sentinel `organization_id = 0` (zero) has two explicitly distinct meanings that `MUST NOT` be conflated:
+  - within a verified tenant, `(tenant_id = T, organization_id = 0)` is the **tenant-global** data owned by tenant `T` — the personal/tenant-level (`TENANT` login) scope, not a platform-wide row;
+  - `(tenant_id = 0, organization_id = 0)` is a **platform-global** seed/catalog row, a separate final tier that only an explicitly declared platform catalog declaration may consult. `NULL` must never be used for either meaning.
+- A positive `organization_id` `MUST` belong to the same `tenant_id` and an actual active organization. The id `0` is reserved for the tenant-global sentinel and `MUST NOT` be allocated to a real organization. Every organization belongs to exactly one tenant; a tenant has many organizations, and an organization tree or membership row never bridges two tenants.
 - Runtime SQL that reads organization-scoped data `MUST` bind the resolved credential scope:
-  `organization_id = '0'` for a `TENANT` login and the verified organization id for an
-  `ORGANIZATION` login. An `organization_id = $n OR organization_id = '0'` or
+  `organization_id = 0` for a `TENANT` login and the verified positive organization id for an
+  `ORGANIZATION` login. An `organization_id = $n OR organization_id = 0` or
   `organization_id IN ($n, 0)` predicate is permitted only for an explicitly declared,
-  allowlisted tenant-global fallback under `API_SPEC.md` section 10.4.2. Otherwise the
-  organization scope is exact; a predicate that only matches `organization_id IS NULL` is a
+  allowlisted tenant-global fallback under `API_SPEC.md` section 10.4.2, or a separately
+  declared read-only tenant catalog or tenant-shared asset contract under section 16.4. Otherwise
+  the organization scope is exact; a predicate that only matches `organization_id IS NULL` is a
   contract violation, and a missing IAM organization context is never a reason to widen to
   tenant-global rows.
-- Migration of a legacy nullable `organization_id` column `MUST` backfill the sentinel (`UPDATE ... SET organization_id = '0' WHERE organization_id IS NULL`) before `SET NOT NULL`, and `MUST` be idempotent.
+- Migration of a legacy nullable `organization_id` column `MUST` classify the table, derive each row's owner from explicit evidence, and backfill the resolved sentinel (`UPDATE ... SET organization_id = 0 WHERE organization_id IS NULL`) only for rows proven tenant-global before `SET NOT NULL`; ambiguous rows enter a quarantine/review path rather than guessing `0`. The migration `MUST` be idempotent.
 - Unique indexes and constraints on `organization_id` `MUST` reference the column directly; `COALESCE(organization_id, '0')` expressions are only tolerated as legacy migration facts, never in new DDL.
 - User-owned tables `SHOULD` include `user_id` when user ownership affects authorization, listing, or audit.
-- Cross-tenant platform tables `MUST` document why `tenant_id` is absent or nullable and how access is authorized.
+- Cross-tenant platform tables `MUST` document why `tenant_id` is absent or nullable and how access is authorized. Platform-global seed tables that use `tenant_id = 0` `MUST` remain `NOT NULL` and be classified as platform-global in the module contract.
 
 ## 7. Naming Standard
 
@@ -506,7 +524,7 @@ Rules:
 
 - Access-control predicates `MUST` be derived from trusted request context, not client-writable table fields or request bodies.
 - Ordinary runtime SQL that reads or mutates an organization-scoped table `MUST` bind both `tenant_id` and `organization_id` from typed trusted context. Inserts `MUST` bind both columns; reads, updates, and deletes `MUST` constrain both predicates in the database operation before rows are returned or changed.
-- The bound `organization_id` is the access-token scope: `0` for a tenant-level access token and the extracted organization id for an organization-level access token (`API_SPEC.md` section 10.4). `organization_id = 0` is the tenant-global bucket shared by every user of the verified tenant, not a private scope for `TENANT` logins and not a default fallback for `ORGANIZATION` logins. A tenant-level request `MUST NOT` widen the predicate to match non-zero organization rows. An organization-level request `MUST NOT` treat the sentinel row as a fallback except through an explicitly declared, allowlisted fallback under `API_SPEC.md` section 10.4.2 (payment, storage, SMS, email, model pricing, base data, system role catalog). Routing resources such as account groups, upstream accounts, credentials, membership, quotas, and permission grants or role bindings are never allowlisted; the system role catalog exception covers only platform-defined role definitions and their own permission/menu mapping rows, read through an organization-scoped binding. A resolved tenant-level scope is not a missing IAM organization context; the tenant-level binding is `organization_id = 0` alone.
+- The bound `organization_id` is the access-token scope: `0` for a tenant-level access token and the extracted organization id for an organization-level access token (`API_SPEC.md` section 10.4). `organization_id = 0` is the tenant-global bucket of the verified tenant: it is the tenant-level scope for a `TENANT` login and is not a per-user private scope. It is not a default fallback for an `ORGANIZATION` login. A tenant-level request `MUST NOT` widen the predicate to match non-zero organization rows. An organization-level request `MUST NOT` treat the sentinel row as a fallback except through an explicitly declared, allowlisted fallback under `API_SPEC.md` section 10.4.2 (payment, storage, SMS, email, model pricing, base data, system role catalog). Routing resources such as account groups, upstream accounts, credentials, membership, quotas, and permission grants or role bindings are never allowlisted; the system role catalog exception covers only platform-defined role definitions and their own permission/menu mapping rows, read through an organization-scoped binding. A resolved tenant-level scope is not a missing IAM organization context; the tenant-level binding is `organization_id = 0` alone.
 - Default SQL for an organization-scoped operation `MUST` use the exact organization scope
   (`organization_id = $n`) and `MUST NOT` use `organization_id IN ($n, 0)` or
   `organization_id = $n OR organization_id = 0`. An allowlisted fallback declaration in the
@@ -514,7 +532,9 @@ Rules:
   direction (organization tier first, tenant-global tier only when no organization row
   applies), and read-only versus write behavior. A comment, helper name, or table name is not
   a declaration. Writes to tenant-global rows from an organization login require a separately
-  declared tenant-global administration operation and permission.
+  declared tenant-global administration operation and permission. A declared read-only tenant
+  catalog or tenant-shared asset contract follows section 16.4 with its own explicit tables and
+  predicates; it is never an undeclared widening of an ordinary organization-scoped CRUD query.
 - Payment, sellable-definition, settlement, refund, and purchased-asset persistence follows
   `PAYMENT_SCOPE_SPEC.md`. Sellable rows (products, SKUs, packages, plans, Token Plans, prices,
   fees, discounts, and entitlement definitions) declare tenant-global (`organization_id = 0`)
@@ -538,6 +558,322 @@ Rules:
 - PostgreSQL Row Level Security `SHOULD` be used as defense in depth for high-risk shared tables when request/session context can be set safely. RLS policy, `BYPASSRLS` ownership, connection-pool context reset, migrations, background jobs, and negative tests `MUST` be explicit.
 - Runtime roles `MUST NOT` own application tables or have `BYPASSRLS`, superuser, database-create, role-create, or schema-create privileges unless a narrower capability is technically impossible and governed.
 - Client-local SQLite filters are UX and data-minimization controls only; they are not a server authorization boundary.
+
+### 16.1 Tenant-Organization Hierarchy And Login Scope
+
+SDKWork implements multi-tenant data as one authoritative workspace schema (`section 3.3`) with a
+strict tenant-to-organization hierarchy:
+
+```text
+platform
+  └─ tenant (tenant_id = T, positive)
+       ├─ tenant-global data (tenant_id = T, organization_id = 0)
+       └─ organization O (organization_id > 0, belongs to exactly T)
+            └─ organization-owned data (tenant_id = T, organization_id = O)
+```
+
+Rules:
+
+- A tenant has many organizations. Every organization belongs to exactly one tenant; a
+  membership, role binding, organization tree node, and all organization-owned business data
+  carry that same `tenant_id`. An organization row or reference that crosses tenants is
+  invalid and `MUST` fail closed.
+- `organization_id = 0` is a reserved tenant-global sentinel and `MUST NOT` be allocated to, or
+  stored as, a real organization. Real organizations use positive ids from the approved ID
+  provider (`SUBJECT_ID_SPEC.md`).
+- An IAM user may hold memberships in several organizations of a tenant and may still enter
+  with a personal `TENANT` login. Login scope is a property of the session/token, not of the
+  user profile:
+  - `TENANT` login resolves `login_scope = TENANT`, `organization_id = 0`, and operates on
+    tenant-global rows (`organization_id = 0`) plus user-private rows keyed by `user_id` inside
+    the verified tenant. It is tenant-level isolation, not a platform administrator and not a
+    view over all organizations.
+  - `ORGANIZATION` login resolves `login_scope = ORGANIZATION`, `organization_id = O > 0`,
+    verifies active membership of the user in organization `O` within tenant `T`, and operates
+    on that organization's rows inside tenant `T`.
+- Every protected operation works in both login scopes unless its contract is explicitly bound
+  to one non-zero organization (for example organization directory/tree, organization
+  membership, or an organization-targeted administration operation). A `TENANT` token calling
+  an organization-bound operation `MUST` fail with `40304` rather than degrade to tenant data or
+  select an organization.
+- An `ORGANIZATION` login never gains another organization's rows, a tenant-global row outside
+  a declared contract, or another tenant's rows. Missing organization context is never treated
+  as `0` or "all organizations".
+- Scope is derived once at the framework boundary from verified credentials, never from route,
+  host, application mode, membership list, request body, query, header, cookie, cached UI
+  state, or deployment default (`API_SPEC.md` sections 10.4-10.6, `IAM_SPEC.md` section 5.1,
+  `SUBJECT_ID_SPEC.md` section 2).
+- A login-context or organization switch issues new tokens with the new scope. Cached scope,
+  owner, price, entitlement, and list state from the previous session `MUST` be discarded;
+  requests cannot be replayed under the old scope.
+
+### 16.2 CRUD Scope Matrix
+
+The following matrix is normative for every business table that carries organization scope.
+It applies to ordinary repositories, services, handlers, consumers, scheduled jobs, and
+generated query code.
+
+| Operation | `TENANT` login (`organization_id = 0`) | `ORGANIZATION` login (`organization_id = O > 0`) |
+| --- | --- | --- |
+| Create / INSERT | Use tenant-global owner `0`; bind `tenant_id = T`; never create a non-zero organization row except through a separately authorized administration operation. | Bind `tenant_id = T` and `organization_id = O`; reject or ignore client-supplied tenant/organization/owner; never create an `organization_id = 0` row. |
+| Retrieve / GET | `WHERE tenant_id = T AND organization_id = 0 AND id = ...`; an organization-owned id is not readable and fails with the standard not-found/scope error. | `WHERE tenant_id = T AND organization_id = O AND id = ...`; another organization's or tenant-global row is denied unless the resource is governed by `section 16.4`. |
+| List / search / count / aggregate / export | Bind `tenant_id = T` and `organization_id = 0`. Do not union organization rows. Only a registered, read-only cross-scope analytics read model (`API_SPEC.md` section 10.4.1) may aggregate the verified tenant's organizations. | Bind `tenant_id = T` and `organization_id = O`. No default union with `0` or another organization. A declared read-only fallback/catalog/shared contract may read the named tenant-global resource only; it never widens the default list. |
+| Update / PATCH | Update only a row matching `id`, `tenant_id = T`, `organization_id = 0`; never update, re-own, or delete a non-zero organization row. | Update only a row matching `id`, `tenant_id = T`, `organization_id = O`; tenant-global rows are read-only, and ownership columns cannot be changed by ordinary update. |
+| Delete / archive / restore | Only `(T, 0)` rows. Restore returns to `(T, 0)`. | Only `(T, O)` rows. Restore returns to `(T, O)`. Tenant-global deletion requires a separately declared tenant-global administration operation. |
+| Command / bulk / import / async job | Command target, job record, idempotency key, and all written rows are scoped to `(T, 0)`. An import may not mix owner partitions. | Command target, job record, idempotency key, and all written rows are scoped to `(T, O)`. An import may not create or update `0` or another organization's rows. |
+| Worker / retry / webhook / compensation | Worker claim carries explicit `(T, 0)` partition; it never treats `0` as "all partitions". | Worker claim carries explicit `(T, O)` partition from the persisted owner snapshot; it never re-derives owner from the current session or defaults an unset owner to `0`. |
+| Cross-scope admin / platform operation | May address a target organization only through a separately declared, permission-checked, typed operation with audit; it is not ordinary CRUD. | May address another owner only through the same separately declared typed operation; ordinary organization CRUD never reaches it. |
+
+Rules:
+
+- Every INSERT `MUST` list and bind owner columns explicitly; defaults exist only as schema
+  safety, never as a substitute for resolved scope. `organization_id` is always `NOT NULL`.
+- Every `UPDATE` and `DELETE` `MUST` include the exact scope predicates in the same statement
+  as `id` (or the declared unique key), use bounded row count, and map zero affected rows to
+  not-found/denied without a post-fetch authorization check.
+- Every read predicate is applied in SQL before rows are returned. Loading rows first and
+  filtering in service memory is forbidden. Joins, CTEs, subqueries, and aggregates bind the
+  matching `tenant_id` and owner for every organization-scoped table they reference.
+- A client-supplied `tenant_id`, `organization_id`, `owner_type`, `owner_id`, or equivalent
+  selector is never written as owner. It is either rejected or ignored as a request-context
+  selector; a target resource id is authorized against resolved scope and mismatch fails with
+  `40304` (`API_SPEC.md` section 10.4).
+- An ordinary list or aggregate never mixes `organization_id = 0` and non-zero rows. The
+  exceptions are only the registered analytics read models (`API_SPEC.md` section 10.4.1), a
+  declared read-only tenant-global fallback/catalog read (`section 16.4`), and an explicitly
+  declared typed tenant-shared asset contract.
+- Soft-delete visibility, restore, and uniqueness `MUST` follow the same owner predicate.
+  A deleted tenant-global row is not restorable by an organization login, and vice versa.
+- Scope mismatch uses the standard API scope error (`40304`), or an honest not-found/unavailable
+  state where the contract requires resource hiding; it never becomes an empty success that
+  hides a widened or downgraded query.
+
+Scope binding examples:
+
+```sql
+-- TENANT login: resolved organization scope = 0
+INSERT INTO commerce_goods (id, tenant_id, organization_id, ...)
+VALUES (:id, :tenant_id, 0, ...);
+
+SELECT ... FROM commerce_goods
+WHERE tenant_id = :tenant_id AND organization_id = 0 AND id = :id;
+
+UPDATE commerce_goods SET title = :title, version = version + 1
+WHERE id = :id AND tenant_id = :tenant_id AND organization_id = 0 AND version = :version;
+
+-- ORGANIZATION login: resolved organization scope = O > 0
+INSERT INTO commerce_goods (id, tenant_id, organization_id, ...)
+VALUES (:id, :tenant_id, :organization_id, ...);
+
+SELECT ... FROM commerce_goods
+WHERE tenant_id = :tenant_id AND organization_id = :organization_id AND id = :id;
+
+UPDATE commerce_goods SET title = :title, version = version + 1
+WHERE id = :id AND tenant_id = :tenant_id AND organization_id = :organization_id
+  AND version = :version;
+```
+
+### 16.3 Owner Attribution For Business Objects, Products, And Goods
+
+Every owned business object — including products, merchandise/goods, SKUs, price books,
+product media bindings, stock/inventory lots, campaigns, subscription definitions, Token Plan
+definitions, and entitlement definitions — `MUST` declare its owner plane in first-class
+columns:
+
+- `tenant_id` is always the outer tenant boundary.
+- `organization_id = 0` means **tenant-owned** (tenant-global) data owned by the verified tenant
+  as a whole.
+- A positive `organization_id = O` means **organization-owned** data owned exclusively by
+  organization `O` inside the verified tenant.
+- When a row also carries `owner_type`/`owner_id`, those columns `MUST` agree with
+  `organization_id` (`TENANT` requires `0`; `ORGANIZATION` requires `owner_id = organization_id`),
+  and `owner_id` for a user-owned row is the user id inside that tenant/organization partition.
+  `created_by`/`updated_by` are audit only and never become owner.
+
+Rules:
+
+- Ownership is set at creation from verified scope (`TENANT` login -> `0`, `ORGANIZATION`
+  login -> `O`) or by an authorized server-side provisioning operation. It `MUST NOT` be
+  inferred from the creator's role, the current UI route, a request selector, a default or
+  first organization, an existing row's copy, or an environment/seed default.
+- Owner columns are immutable under ordinary CRUD. A PATCH/PUT cannot change `tenant_id`,
+  `organization_id`, `owner_type`, or `owner_id`. Re-owning requires an explicit typed transfer
+  operation recording source owner, target owner, actor, permission, reason, idempotency key,
+  audit event, and a transaction that keeps child/related rows consistent; historical orders
+  and payment snapshots keep the owner recorded at purchase time.
+- Tenant-owned product/goods data is created, read, updated, and deleted by the `TENANT` login
+  at `(T, 0)`. An `ORGANIZATION` login `MUST NOT` update, delete, re-own, or mutate it in
+  place; it may read only published tenant-global sellable definitions through the declared
+  read-only catalog contract in `section 16.4` and `PAYMENT_SCOPE_SPEC.md` section 3.
+- Organization-owned product/goods data is visible and mutable only inside its owning
+  organization `(T, O)`. A `TENANT` login and another organization `MUST NOT` read, list,
+  search, update, delete, or purchase it unless a separately declared platform/cross-organization
+  administration operation authorizes that exact target.
+- Child and related rows — SKU, image/media binding, price, inventory lot, stock move, category
+  binding, tag, attribute, revision — `MUST` carry the same `(tenant_id, organization_id)`
+  owner (or be constrained by a composite ownership foreign key to the parent) so no child row
+  can be attached across owners. Product/goods ownership is never reconstructed only by a
+  join that could be widened.
+- Business codes, slugs, and names that are unique per owner `MUST` use owner-inclusive unique
+  constraints such as `(tenant_id, organization_id, code)` rather than a global uniqueness
+  rule that lets one owner's value block or collide with another's. Platform-global seeds are
+  the only rows allowed at `(tenant_id = 0, organization_id = 0)` and are never mixed with
+  tenant product data.
+- Establishing a listing, publishing a catalog entry, adding a product to a cart, creating a
+  subscription, delivering an entitlement, or fulfilling an order `MUST NOT` transfer
+  product/goods ownership. The order/payment snapshot records the product/data owner separately
+  from the payment owner and delivered asset owner (`PAYMENT_SCOPE_SPEC.md`).
+- A public or marketplace audience is an explicitly typed read projection over published rows
+  only. It never turns a generic repository into a cross-owner query, never exposes drafts,
+  internal prices, stock, credentials, or unpublished organization data, and never makes the
+  projection the owner of the underlying row.
+- Product/goods owner columns `MUST` be indexed for their list/search path, normally
+  `(tenant_id, organization_id, status, updated_at, id)`, and `owner_type`/`owner_id` when
+  used for catalog ownership queries.
+
+### 16.4 Declared Tenant-Global Reads, Tenant-Shared Plans, And Assets
+
+An `ORGANIZATION` login may legitimately need data owned by the current tenant. That need is
+never satisfied by adding `OR organization_id = 0` to an ordinary query. It is satisfied by
+exactly one of the following typed contracts:
+
+1. **Declared read-only tenant-global fallback.** The closed allowlist in `API_SPEC.md` section
+   10.4.2 (payment configuration/catalog, storage, SMS, email, model pricing, base data, system
+   role catalog) may read a single tenant-global row `(tenant_id = T, organization_id = 0)` only
+   when the organization tier has no applicable row, for the named operation/resource, under a
+   machine declaration (`organization-global-fallback.json`), and only read-only. It never
+   authorizes writes, ownership, asset spending, or a generic repository widen.
+2. **Declared read-only tenant-global sellable catalog and purchase of a tenant plan.** A
+   tenant owns product, package, plan, or Token Plan definitions at `(T, 0)`. An organization
+   login may read published tenant-global sellable definitions through an explicitly declared
+   read-only catalog contract (`API_SPEC.md` section 10.4.2.2, `PAYMENT_SCOPE_SPEC.md`)
+   without mutating or re-owning them. When the organization login buys a tenant-global
+   subscription or Token Plan, the purchase snapshot distinguishes:
+   - **data owner** = tenant (`0`) for the definition;
+   - **payment owner** = the buying organization (`O`) for order, payment, refund, and
+     settlement records;
+   - **configuration owner** = tenant-global payment configuration (`0`) because resolution
+     starts from the data owner;
+   - **asset owner** = the buying organization `O` only where the definition declares an
+     organization beneficiary admitted by `PAYMENT_SCOPE_SPEC.md` section 2, never a client
+     field. A tenant-global definition whose declared beneficiary is `TENANT` or `USER` is not
+     purchased by an organization login as an organization asset.
+   The resulting purchased subscription/entitlement/token balance is recorded at the declared
+   asset owner. Buying a tenant plan does not turn the tenant's definition into an
+   organization-owned row and does not credit the tenant-global asset partition unless the
+   definition declares a tenant beneficiary.
+3. **Typed tenant-shared asset allocation or usage grant.** A tenant-owned purchased asset,
+   subscription, Token Plan, quota, or balance at `(T, 0)` is not implicitly visible or
+   spendable by an organization login. To let an organization use it, create an explicit
+   tenant-shared grant/allocation record (or typed transfer):
+   - the source asset/subscription stays owned by the tenant at `(T, 0)` unless an explicit
+     transfer moves ownership;
+   - the grant row carries `tenant_id = T`, the source owner (`organization_id = 0` or the
+     declared source owner), `consumer_organization_id = O > 0`, granted quota/limit, validity
+     period, status, policy, grantor, idempotency key, and audit fields;
+   - every consumption writes an owner-attributed usage/ledger record containing source owner,
+     consumer organization, amount/unit, idempotency key, and time; source balance is decremented
+     atomically with the usage record in one transaction using a conditional update or lock, so
+     concurrent organizations cannot overspend a shared grant;
+   - the organization login reads only grant rows for `consumer_organization_id = O` and
+     consumes through the grant service; it never queries or updates the tenant asset,
+     subscription, order, or ledger row directly and never runs `organization_id IN (O, 0)` on
+     those tables;
+   - revoking or expiring a grant stops new consumption immediately while historical usage and
+     audit remain; an allocated grant never silently becomes organization-owned assets;
+   - when ownership must actually move to the organization, use the explicit typed transfer
+     operation with both owners, reversal/adjustment records for the source and destination
+     ledgers, and an audit event. No request path rewrites `organization_id` on the source row.
+
+Additional rules:
+
+- Product/definition ownership, purchase/subscription ownership, payment ownership, and
+  consumer organization are distinct facts. They `MUST` be stored separately in the schema and
+  copied into immutable order/payment snapshots; one column never stands in for another.
+- Tenant-shared grants, allocations, and usage ledgers are first-class tables with owner and
+  consumer columns, not JSON blobs on the asset row. They are subject to the same `NOT NULL`
+  and owner-inclusive key/index rules as other tenant/org data.
+- A tenant-level configuration or catalog row read by an organization login under this section
+  is read-only. Writing, deleting, activating, or re-owning it requires a separately declared
+  tenant-global administration operation and permission; a read grant never grants write.
+- The platform-global tier `(tenant_id = 0, organization_id = 0)` is separate from tenant-global
+  `(T, 0)` and is never returned to an ordinary tenant or organization CRUD query.
+
+### 16.5 Cross-Scope Integrity, Keys, And Scope Propagation
+
+Rules:
+
+- Every table carrying `tenant_id` and `organization_id` declares both columns `NOT NULL` and
+  the module contract classifies the table (`section 26.1`). Nullable owner columns are a
+  contract violation.
+- Unique constraints, business keys, provider trade ids, external-event ids, idempotency
+  circuits, webhook lookup keys, and soft-delete uniqueness `MUST` include the owning
+  `(tenant_id, organization_id)` scope where the resource is tenant/org-scoped. A globally
+  unique value is admitted only for a platform-global seed or an explicitly declared global
+  external protocol, never to make cross-owner collisions silently prevent one owner's write.
+- Parent-child references on owned aggregates `MUST` preserve the owner. Use composite
+  uniqueness `(tenant_id, organization_id, id)` on the parent and composite ownership
+  references (or equivalent enforced constraints) on the child. Cross-owner relations are
+  explicit typed relation rows carrying both owners, permission checks, and audit; a bare
+  foreign key or join by id alone is not allowed to bridge owners.
+- Joins, CTEs, subqueries, upserts, conflict checks, counts, aggregates, and `RETURNING`
+  clauses `MUST` filter every referenced tenant/org table with its tenant and owner scope. A
+  join on `id` alone across owners is a leak even if the top-level result appears scoped.
+- Scope `MUST` propagate into every derived and operational key: cache, rate-limit,
+  idempotency, queue/stream partition, outbox/inbox event, webhook dedupe, search index,
+  vector index, object-storage prefix, audit/security event, export, job claim, and lock key.
+  A key that omits the owner can collide between tenant-global and organization data or between
+  organizations.
+- Workers, consumers, retries, compensation, and webhooks `MUST` persist and reuse the
+  owner scope captured when work was created. They claim partitions explicitly (bounded
+  enumeration of tenant and organization partitions where required); an unset, `None`, or
+  default owner `MUST NOT` be translated to `0`, all organizations, or skipped silently.
+- Search, cache, materialized views, and read models `MUST` preserve the same scope rules and
+  be rebuildable from source rows without widening. A projection that drops owner columns or
+  serves mixed-owner rows is a contract violation.
+- One workspace schema (`section 3.3`) owns all owner partitions. A separate schema or
+  database per organization inside one workspace deployment and request-time database switching
+  are forbidden. Physical deployment isolation models `MUST` preserve the same predicates.
+- PostgreSQL RLS `MAY` add defense in depth using both tenant and organization session
+  settings, with per-transaction context reset on pooled connections, restricted bypass roles,
+  migration/worker handling, and negative tests; RLS never replaces the explicit predicates.
+- Indexes for organization-scoped queries normally lead with `(tenant_id, organization_id,
+  ...)`; tenant-global tables lead with `tenant_id` and apply the declared owner/visibility
+  gate. Query contracts, cursor fingerprints, and pagination tie-breakers include owner scope.
+
+### 16.6 Scope Classification, Migration, And Verification
+
+Rules:
+
+- Every module contract and table registry entry `MUST` classify each table as
+  **organization-scoped** or **tenant-global** (`section 26.1`), declare its owner columns and
+  access gate, and list any declared fallback, catalog, or tenant-shared asset contract. A
+  missing classification is treated as organization-scoped until the owner declares otherwise;
+  silence never widens access.
+- Legacy migration and backfill `MUST` classify tables and rows before changing constraints:
+  - derive `tenant_id` and `organization_id` from explicit existing evidence or an approved
+    ownership-transfer decision;
+  - never guess `0`, a default organization, the first organization, the creator, or a
+    template row; ambiguous rows fail closed into a quarantine/review path;
+  - backfill in idempotent, resumable batches, validate counts/checksums, then add `NOT NULL`
+    and composite constraints;
+  - preserve historical order, payment, settlement, and entitlement snapshots from their
+    recorded owner; later catalog/session changes do not rewrite them.
+- Provisioning, seed, and initialization `MUST` write tenant-global rows at `(T, 0)` and
+  organization rows at `(T, O)` from the resolved operation scope; platform-global seed rows
+  use `(0, 0)` only from platform provisioning. Seed code never invents an owner from an
+  environment default or an organization-independent template.
+- Static gates `MUST` fail on undeclared `organization_id IN (:org, 0)`, `= :org OR = 0`,
+  `tenant_id` widening to platform-global `0`, nullable/optional scope branches, missing
+  `organization_id` columns on organization-scoped tables, nullable owner columns, or a
+  tenant/org SQL shape outside a declared contract. The release threshold is zero unresolved
+  violations (`tools/check-tenant-isolation-sql.mjs`, repository database contract checks).
+- Tests `MUST` cover, for every scope-bearing resource: both `TENANT` and `ORGANIZATION` CRUD,
+  positive own-scope access, negative cross-organization and cross-tenant access, tenant-global
+  versus organization-owned visibility, product/goods owner attribution, tenant-global catalog
+  purchase, tenant-shared asset allocation/consumption/revocation, worker/retry owner
+  propagation, and migration/backfill classification. A repository that owns such tables `MUST`
+  publish these cases or link to the shared conformance suite.
 
 ## 17. Idempotency And Consistency
 
@@ -783,10 +1119,10 @@ CI, schema linters, migration tools, or repository audits `SHOULD` implement the
 | DB086 | MUST | Organization-scoped tables include both `tenant_id` and `organization_id`. |
 | DB087 | MUST | Ordinary runtime SQL binds tenant and organization scope for every organization-scoped read or mutation. |
 | DB088 | MUST | Cross-organization operations are typed, independently authorized, bounded, audited, machine-inventoried, and rejected when their exact SQL shape is not approved. |
-| DB089 | MUST | `organization_id` columns are `NOT NULL` with the platform sentinel default (`0` / `'0'` / zero-UUID); nullable `organization_id` is a contract violation. |
-| DB090 | MUST | Platform-wide or "no organization" rows use the sentinel `organization_id = '0'`; `NULL` is never a valid organization scope. |
+| DB089 | MUST | `organization_id` columns are `NOT NULL` with the sentinel default (`0` / `'0'` / zero-UUID); nullable `organization_id` is a contract violation. |
+| DB090 | MUST | Organization `0` is the reserved tenant-global sentinel (and `(tenant_id = 0, organization_id = 0)` is the separate platform-global tier); `NULL` is never a valid organization scope, and a real organization never uses id `0`. |
 | DB091 | MUST | Runtime queries bind the resolved organization scope; an unbound/missing organization context is never widened to the sentinel, and predicates matching only `organization_id IS NULL` are contract violations. |
-| DB092 | MUST | Legacy nullable `organization_id` migrations backfill the sentinel before `SET NOT NULL` and are idempotent. |
+| DB092 | MUST | Legacy nullable `organization_id` migrations classify each row, backfill the sentinel only for rows proven tenant-global before `SET NOT NULL`, quarantine ambiguous rows, and are idempotent. |
 | DB093 | MUST | New DDL references `organization_id` directly in unique indexes/constraints; `COALESCE(organization_id, '0')` is a legacy migration fact only. |
 | DB094 | MUST | Money columns store the currency's integer minor unit; major units and floating-point amounts are contract violations. |
 | DB095 | MUST | Money and unit columns declare their exponent or scale relationship rather than relying on a hardcoded divisor such as `/ 100`. |
@@ -796,7 +1132,7 @@ CI, schema linters, migration tools, or repository audits `SHOULD` implement the
 | DB099 | MUST | Stored money and unit values are exact; rounding happens only at the display boundary, never on write. |
 | DB100 | MUST | Every table that carries `organization_id` is classified in its module contract as either **organization-scoped** (rows partitioned by organization) or **tenant-global** (rows partitioned by tenant, with `organization_id` as owner or attribution metadata). The presence of the column alone does not make a table organization-scoped. |
 | DB101 | MUST | Every read or mutation of a tenant-global table binds `tenant_id`. When `organization_id` affects visibility or ownership, the same statement MUST also apply the declared owner/visibility gate; it MUST NOT silently widen to the whole tenant. |
-| DB102 | MUST | Every read or mutation of an organization-scoped table binds both `tenant_id` and `organization_id`. The `0` sentinel means tenant-global rows shared by all users of the tenant and is admitted for an organization login only where the owning module explicitly declares an allowlisted fallback under `API_SPEC.md` section 10.4.2 in a `specs/organization-global-fallback.json` (payment, storage, SMS, email, model pricing, base data, system role catalog); otherwise the organization scope is exact and `IN (:org, 0)` / `= :org OR = 0` is excluded. |
+| DB102 | MUST | Every read or mutation of an organization-scoped table binds both `tenant_id` and `organization_id`. The `0` sentinel means tenant-global rows shared by all users of the tenant and is admitted for an organization login only where the owning module explicitly declares an allowlisted fallback under `API_SPEC.md` section 10.4.2 in a `specs/organization-global-fallback.json` (payment, storage, SMS, email, model pricing, base data, system role catalog), a declared read-only tenant catalog contract, or a typed tenant-shared grant with a consumer organization under `DATABASE_SPEC.md` section 16.4; otherwise the organization scope is exact and `IN (:org, 0)` / `= :org OR = 0` is excluded. |
 | DB103 | MUST | Every sellable commerce row (product, SKU, package, plan, Token Plan, price, fee, discount, entitlement definition, and sellable catalog configuration) declares tenant-global (`organization_id = 0`) or organization-owned (positive `organization_id`) data ownership with `NOT NULL` owner columns; ownership is set at creation from verified scope or an authorized server operation and is never inferred, nullable, or copied implicitly. |
 | DB104 | MUST | Every order, payment intent, payment attempt, refund, receipt, and settlement record stores an immutable ownership snapshot: payment owner, data owner, configuration owner/fallback marker, settlement beneficiary, and asset owner, plus the verified `tenant_id`; client input never supplies or overrides these values. |
 | DB105 | MUST | Payment records are partitioned by exact payment owner: a `TENANT` payment binds `organization_id = 0`; an `ORGANIZATION` payment binds its positive organization id. No query, join, aggregate, idempotency key, webhook lookup, worker claim, or replay mixes the tenant-global and organization payment partitions or translates an unset owner to `0`. |
@@ -805,6 +1141,17 @@ CI, schema linters, migration tools, or repository audits `SHOULD` implement the
 | DB108 | MUST | When an organization-owned payment collects through tenant-global fallback configuration, the settlement record carries both the tenant-global collection-account owner and the organization settlement beneficiary with explicit clearing attribution. Collected funds do not become tenant-global revenue or tenant-global asset balance, and refund/settlement posting follows the original snapshot. |
 | DB109 | MUST | Refund, chargeback, reversal, replay, compensation worker, and reconciliation operations bind the original order/payment ownership and configuration snapshot; they never re-resolve ownership from current catalog rows, current session scope, or a different configuration. |
 | DB110 | MUST | Migration/backfill of payment, sellable-definition, order, refund, settlement, asset, or ledger rows derives ownership from explicit existing evidence or quarantines the row for review; it never guesses `0` or a default organization, and ownership reclassification is an explicit audited transfer operation rather than an in-place request update. |
+| DB111 | MUST | Every tenant-scoped business table declares `tenant_id BIGINT NOT NULL` and every table carrying `organization_id` is classified as organization-scoped or tenant-global; nullable tenant/organization/owner columns are contract violations. |
+| DB112 | MUST | A `TENANT` login binds `organization_id = 0` on every ordinary create, read, list, aggregate, update, delete, command, export, worker claim, cache, and audit path; it never reads or writes non-zero organization rows (except a registered read-only cross-scope analytics read model) and an organization-bound operation rejects it with `40304`. |
+| DB113 | MUST | An `ORGANIZATION` login binds its exact positive `organization_id` from the verified credential and membership inside the verified tenant on every ordinary CRUD, command, join, aggregate, export, worker, cache, and audit path; it never widens to `0` or another organization/tenant, and tenant-global/product/asset access requires a declared contract in section 16.4. |
+| DB114 | MUST | Create/update/delete/restore scope and ownership are derived from trusted request context or an authorized provisioning operation; client-supplied owner/scope values are rejected or ignored, owner columns are not writable through ordinary CRUD, and re-ownership requires a typed audited transfer operation. |
+| DB115 | MUST | An organization belongs to exactly one tenant; parent/child/related rows preserve the same owner or use an explicit typed cross-owner relation; composite key/foreign-key/join predicates include `(tenant_id, organization_id)` and never bridge tenants or owners by id alone. |
+| DB116 | MUST | Every product, goods/merchandise, SKU, price book, product media, stock/inventory, subscription definition, Token Plan definition, and entitlement definition row declares its owner plane in `NOT NULL` `tenant_id` and `organization_id` (plus consistent `owner_type`/`owner_id` where present); `created_by` is not owner, owner is set at creation, immutable under CRUD, and child rows share the owner. |
+| DB117 | MUST | An `ORGANIZATION` login reads tenant-owned sellable/product/goods definitions only through a declared read-only tenant catalog contract and never mutates or re-owns them; purchasing a tenant-global plan records the organization payment owner, tenant data owner, declared configuration owner, and declared asset owner without transferring definition ownership. |
+| DB118 | MUST | A tenant-owned purchased asset, subscription, Token Plan, quota, or balance is not visible or spendable to an `ORGANIZATION` login except through an explicit tenant-shared grant/allocation record bound to a consumer organization with quota, validity, status, audit, and owner-attributed usage ledger; no direct asset/order/ledger query uses `organization_id IN (O, 0)`, and no grant silently transfers ownership. |
+| DB119 | MUST | Scope propagates to uniqueness, idempotency, provider/webhook lookup, worker partition, cache, queue, search/vector index, object-storage, export, audit, and lock keys with both `tenant_id` and `organization_id`; an unset owner is never translated to `0` or all organizations. |
+| DB120 | MUST | Each module contract/table registry classifies organization-scope tables and declares fallback, catalog, and tenant-shared contracts; static gates pass with zero unresolved violations and tests cover both login scopes, negative cross-scope CRUD, product/goods ownership, tenant plan purchase, tenant-shared grant consumption, and worker/retry propagation. |
+| DB121 | MUST | Legacy migration/backfill classifies every scope-bearing table, derives owner from explicit evidence or quarantines ambiguous rows, never guesses `0`/default/first organization/creator, backfills idempotently before adding `NOT NULL`/composite constraints, and leaves historical order/payment/asset snapshots on their recorded owner. |
 
 ### 26.1 Organization Scope Classification
 
@@ -819,33 +1166,61 @@ would hide tenant-wide rows or break tenant administrators.
 
 An **organization-scoped** table partitions rows by organization; IAM directory
 tables, account balances, order and payment attempts, forum moderation, course
-enrollments, CMS entries, and appstore user-store rows are examples. They MUST
-bind both predicates (DB102).
+enrollments, CMS entries, product/goods master data, and appstore user-store rows
+are examples. They MUST bind both predicates (DB102).
 
-The `organization_id = 0` rows are a tenant-global shared bucket, not a private
-scope for a `TENANT` login and not an implicit fallback for an `ORGANIZATION`
-login. An organization login's default query binds its own organization id
-exactly. Only the closed, declared fallback domains in `API_SPEC.md` section
-10.4.2 (payment, storage, SMS, email, model pricing, base data, system role catalog) may include the
-`0` tier, and only through a module-contract declaration that names the
-operation, the resource, the allowlist domain, and the lookup direction. A
-routing resource (account group, upstream account, credential, membership,
-permission, quota) is never such a fallback domain.
+A **platform-global** catalog (`tenant_id = 0, organization_id = 0`) is neither
+tenant-global nor organization-scoped tenant data. It is platform seed/reference
+data and is read only through an explicitly declared platform-catalog or allowlisted
+domain contract (`API_SPEC.md` section 10.4.2); it never appears as the `0` scope
+of an ordinary tenant query.
 
-The classification is declared in the module contract, reviewed with the DDL,
-and consumed by the SQL regression scanner. A table whose classification is
-missing is treated as organization-scoped until the owner declares otherwise;
-silence never widens access.
+The `organization_id = 0` rows of a verified tenant are its tenant-global bucket,
+not a private per-user scope and not an implicit fallback for an `ORGANIZATION`
+login. A `TENANT` login reads the `0` bucket as its ordinary scope; an organization
+login's default query binds its own organization id exactly. Only the closed,
+declared fallback domains in `API_SPEC.md` section 10.4.2 (payment, storage, SMS,
+email, model pricing, base data, system role catalog) may include the `0` tier,
+and only through a module-contract declaration that names the operation, the
+resource, the allowlist domain, and the lookup direction. A declared read-only
+tenant catalog or tenant-shared asset grant (`section 16.4`) is its own typed
+contract, not a generic fallback widening. A routing resource (account group,
+upstream account, credential, membership, permission, quota, product/order/asset
+query) is never such a fallback domain.
 
-### 26.2 Payment Ownership Partitions
+The classification is declared in the module contract and table registry, reviewed
+with the DDL, and consumed by the SQL regression scanner. A table whose
+classification is missing is treated as organization-scoped until the owner
+declares otherwise; silence never widens access.
 
-Commerce payment, sellable-definition, order, refund, settlement, entitlement, and asset
-tables apply `PAYMENT_SCOPE_SPEC.md` in addition to the organization-scope classification.
+### 26.2 Multi-Tenant Ownership And Payment Partitions
 
-- **Two data ownership planes.** Tenant-global data (`organization_id = 0`) is owned by the
-  verified tenant as a whole; organization-owned data (positive `organization_id`) belongs
-  to exactly that organization. Every sellable product, SKU, package, plan, Token Plan,
-  price, fee, discount, and entitlement definition declares one plane at creation.
+Every tenant-scoped table, every product/goods/sellable record, and every payment,
+order, asset, subscription, Token Plan, and ledger record applies the multi-tenant
+CRUD scope matrix (`section 16.1-16.6`) and `PAYMENT_SCOPE_SPEC.md`:
+
+- **Two tenant/org ownership planes.** Tenant-global data (`organization_id = 0`) is
+  owned by the verified tenant as a whole; organization-owned data (positive
+  `organization_id`) belongs to exactly that organization inside the tenant. Every
+  product, SKU, goods, package, plan, Token Plan, price, fee, discount, subscription
+  definition, and entitlement definition declares one plane at creation; `created_by`
+  never decides owner.
+- **One CRUD scope rule.** `TENANT` login CRUD binds `organization_id = 0`; an
+  `ORGANIZATION` login CRUD binds its positive organization id. Create derives owner
+  server-side; read/list/aggregate/update/delete/command/worker use exact owner
+  predicates; neither scope writes or sees the other's ordinary rows.
+- **Tenant data for organization logins is explicit.** An organization login uses
+  tenant-owned data only through (a) a declared read-only allowlisted configuration
+  fallback, (b) a declared read-only tenant catalog purchase of a tenant-global
+  product/plan/Token Plan per `PAYMENT_SCOPE_SPEC.md`, or (c) a typed tenant-shared
+  asset grant/allocation with a consumer organization, quota, validity, audit, and
+  usage ledger. None of these is implemented by widening ordinary SQL to
+  `organization_id IN (O, 0)`.
+- **Product/goods owner stays with the product.** Product/goods master data, media,
+  SKU, price, stock, and related rows share their owner partition; purchase,
+  distribution, or fulfillment never silently re-owns the product. Order snapshots
+  record data owner, payment owner, configuration owner, and asset beneficiary
+  separately.
 - **Payment partition.** Payment records are owned by the payment transaction partition:
   `TENANT` payments bind `organization_id = 0`; `ORGANIZATION` payments bind the paying
   organization's id. Payment records, attempts, refunds, receipts, settlement rows, and
@@ -859,7 +1234,8 @@ tables apply `PAYMENT_SCOPE_SPEC.md` in addition to the organization-scope class
 - **Asset partition.** Purchased assets, entitlements, quotas, balances, lots, holds, and
   ledger entries bind the snapshot asset owner. A posting, entitlement, or ledger entry
   cannot cross owner partitions; inter-owner movement requires an explicit typed transfer
-  contract with both owners, audit, and idempotency.
+  contract with both owners, audit, and idempotency. Tenant-shared usage is a grant with
+  a consumer-organization column and owner-attributed usage ledger, not a re-owned asset.
 - **Disjoint constraints.** `tenant_id` and `organization_id` are `NOT NULL`; unique keys,
   idempotency keys, webhook/trade lookups, and worker claims include the exact owner scope.
   The single authoritative workspace schema still owns all partitions; dedicated
@@ -875,6 +1251,10 @@ New table review:
 - [ ] Table profile and standard fields are selected.
 - [ ] Tenant, organization, user, owner, and data-scope semantics are correct.
 - [ ] Organization-scoped tables and ordinary runtime SQL bind both tenant and organization scope; approved cross-organization operations are typed, bounded, authorized, audited, and machine-inventoried.
+- [ ] Both `TENANT` (organization `0`) and `ORGANIZATION` (positive organization id) CRUD, list, aggregate, command, export, and worker paths are covered by the scope matrix in section 16.2 and deny cross-scope access.
+- [ ] Product, goods/merchandise, SKU, price, media, stock, subscription definition, Token Plan definition, and entitlement definition rows declare their owner plane; ownership is set at creation, immutable under CRUD, and child rows share the owner per section 16.3.
+- [ ] Any tenant-owned data used by an organization login is implemented through a declared read-only fallback, declared read-only catalog purchase, or typed tenant-shared grant with consumer organization and usage ledger per section 16.4; no undeclared `IN (org, 0)` widening exists.
+- [ ] Composite ownership constraints/indexes/joins and scope propagation to cache, queue, search, object storage, idempotency, webhook, export, audit, and worker keys are verified per section 16.5.
 - [ ] Commerce payment and sellable data declare tenant-global or organization ownership, snapshot the payment/data/configuration/asset owners and settlement beneficiary, and isolate payment, settlement, refund, and asset/ledger partitions per `PAYMENT_SCOPE_SPEC.md`.
 - [ ] ID generation, UUID/public id, and seed id behavior are documented.
 - [ ] Localized persisted values, when present, are modeled with stable base rows plus translation rows and deterministic locale seed history.
@@ -906,6 +1286,14 @@ Forbidden or migration-only patterns:
 - Avoiding PostgreSQL constraints, types, indexes, RLS, locks, or query features only to keep SQLite parity.
 - SQLite files on shared/network filesystems or concurrently shared as a multi-user server database.
 - Trusting client-local tenant, permission, price, quota, entitlement, ledger, or audit values as server authority.
+- Treating `organization_id = 0` as "all organizations", `NULL`, or a platform-wide scope instead of the verified tenant's tenant-global bucket.
+- Using `organization_id IN (:organization_id, 0)` or `OR organization_id = 0` on ordinary business reads, product/goods, orders, assets, subscriptions, or ledgers without a declared contract.
+- Taking `tenant_id`, `organization_id`, `owner_type`, `owner_id`, or an owner selector from request body/query/header/cookie as ambient scope or written ownership.
+- Using `created_by`, route ancestry, membership list, default/first organization, or copied rows to decide product/goods/resource ownership.
+- Letting an organization login update, delete, re-own, or mutate tenant-owned product, plan, Token Plan, subscription, configuration, asset, or ledger rows; or letting a tenant login read/mutate organization-owned ordinary rows.
+- Giving an organization login direct access to a tenant-owned purchased asset/subscription/Token Plan without a typed tenant-shared grant and usage ledger.
+- Storing a tenant-shared asset grant or usage attribution only inside a JSON column, or omitting the consumer organization from a shared usage row.
+- Unique, idempotency, webhook, cache, queue, search, object-storage, or worker keys that omit `tenant_id` or `organization_id` and therefore collide across scopes.
 - Blind `down.sql` execution for lossy migrations or production rollback without data-preservation evidence.
 
 ## 29. Adoption Route
@@ -978,14 +1366,22 @@ CREATE TABLE content_document (
     CONSTRAINT ck_content_document_title_length
         CHECK (char_length(title) BETWEEN 1 AND 200),
     CONSTRAINT ck_content_document_status
-        CHECK (status IN (0, 1, 2, 3))
+        CHECK (status IN (0, 1, 2, 3)),
+    CONSTRAINT ck_content_document_organization_scope
+        CHECK (organization_id >= 0)
 );
 
-CREATE INDEX idx_content_document_tenant_user_status_updated
+CREATE INDEX idx_content_document_tenant_organization_user_status_updated
     ON content_document (tenant_id, organization_id, user_id, status, updated_at, id);
 ```
 
-The table contract `MUST` state the ID provider, external id policy, subject scope source, status enum, JSON schema, HTTP/SDK serialization, delete/archive policy, optimistic concurrency field, and list/search contract.
+The table contract `MUST` classify this table as organization-scoped, state that a `TENANT`
+login inserts and queries `organization_id = 0` while an `ORGANIZATION` login binds its positive
+organization id, and state that the payload never supplies owner scope. The same ownership rule
+applies to product/goods master data: product, SKU, price, media, and stock rows carry the owner
+partition and child rows share it; an organization login may read a published tenant-global
+catalog only through the declared read-only catalog contract, and a tenant-shared purchased plan
+is consumed only through a typed grant/usage contract.
 
 ## 32. Database Connection Pool Standard
 
@@ -1114,7 +1510,8 @@ A compliant SDKWork database design keeps these contracts stable:
 
 - `id` and `uuid` define internal identity, external references, and cross-store synchronization.
 - `created_at`, `updated_at`, and `version` define audit and concurrency semantics.
-- `tenant_id`, `organization_id`, `user_id`, `owner_type`, `owner_id`, and `data_scope` define isolation and ownership.
+- `tenant_id`, `organization_id`, `user_id`, `owner_type`, `owner_id`, and `data_scope` define isolation and ownership: a `TENANT` login writes and queries `organization_id = 0`, an `ORGANIZATION` login writes and queries its positive organization id, and only declared read-only fallback/catalog or tenant-shared grant contracts cross the boundary.
+- Products, goods, sellable definitions, subscriptions, Token Plans, purchased assets, and ledgers keep data owner, payment owner, configuration owner, asset owner, and consumer organization as distinct, immutable facts.
 - `status`, `deleted_at`, `archived_at`, and `retention_until` define lifecycle state.
 - `idempotency_key`, `external_event_id`, and `payload_hash` define retry and event consistency.
 - Query contracts, indexes, and pagination prevent unbounded runtime scans.

@@ -541,6 +541,18 @@ rules on every authoritative baseline and migration:
   `ddl/baseline/<engine>/` SQL files. Multi-module databases
   (`database/modules/*`) are validated through their own module entrypoint
   (`--layout module`), which applies the same contract to their baselines.
+- Every table contract entry in `contract/schema.yaml` and
+  `contract/table-registry.json` `MUST` declare its multi-tenant scope class
+  (`organization_scoped`, `tenant_global`, or `platform_global` when applicable;
+  see `DATABASE_SPEC.md` sections 16.1-16.6 and 26.1). A table carrying
+  `organization_id` without a declared class is treated as organization-scoped
+  and `MUST` fail the module contract review; a `platform_global` row uses
+  explicit `tenant_id = 0, organization_id = 0` and is never an ordinary tenant
+  table.
+- A module contract that declares a tenant-global fallback, read-only tenant
+  catalog, or tenant-shared asset grant `MUST` name the owning tables/operations
+  and the consumer-organization or fallback rule from `DATABASE_SPEC.md` section
+  16.4; an undeclared widening is a contract violation (DB102).
 
 ### 6.3 Registry Files
 

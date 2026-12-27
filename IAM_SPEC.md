@@ -248,14 +248,23 @@ data.
 Commerce payment and sellable-definition ownership follow `PAYMENT_SCOPE_SPEC.md` and
 `API_SPEC.md` section 10.4.2.1. A `TENANT` login's order, payment, refund, and settlement
 records bind the tenant-global payment plane (`organization_id = 0`); an `ORGANIZATION`
-login's records bind its own organization id. The owner of the purchased product, package,
-plan, or Token Plan definition determines the payment configuration plane: tenant-global data
-uses tenant-global configuration, while organization-owned data uses the owning
-organization's configuration first and tenant-global configuration only as a single
+login's records bind its own organization id. The owner of the purchased product, goods,
+package, plan, or Token Plan definition determines the payment configuration plane:
+tenant-global data uses tenant-global configuration, while organization-owned data uses the
+owning organization's configuration first and tenant-global configuration only as a single
 read-only fallback when no applicable active organization configuration exists. Fallback
 never changes the payment owner, data owner, settlement beneficiary, or asset owner;
 organization-owned assets are never credited to the tenant-global plane or another
 organization.
+
+Tenant-owned data is used by an organization login only through a declared contract
+(`DATABASE_SPEC.md` section 16.4, `API_SPEC.md` section 10.4.2.2): a read-only allowlisted
+configuration fallback, a read-only tenant sellable catalog whose purchase keeps tenant data
+ownership separate from the buying organization's payment and declared asset owner, or an
+explicit tenant-shared asset grant bound to a consumer organization with owner-attributed
+usage. Product/goods ownership follows `DATABASE_SPEC.md` section 16.3: owner columns are
+assigned at creation from verified scope, child rows share the owner, and `created_by` never
+decides ownership.
 
 Every deployed application in every tenant operates in exactly one **application login
 mode**, derived from its effective account-scope policy (per-application row, then
