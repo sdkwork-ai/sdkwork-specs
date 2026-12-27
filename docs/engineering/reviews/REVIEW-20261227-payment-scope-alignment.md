@@ -163,6 +163,12 @@ Align every commerce module with the payment ownership standard:
 - `backend_payment_integration_router.rs::load_testable_channel_catalog`: the organization-tier applicability probe now includes any configured non-deleted organization channel for the method/provider instead of only active organization channels. A present-but-inactive/configured organization channel therefore blocks fallback to the tenant-global `organization_id = '0'` channel instead of silently routing the test console to tenant-global configuration.
 - Verified: `cargo check -p sdkwork-routes-payment-backend-api --tests` passed (pre-existing warnings only).
 
+### 2.17 `sdkwork-payment` admin write reference scope
+
+- `backend_payment_admin_router.rs`: channel creation/update and route-rule creation now authorize referenced provider accounts, payment methods, and payment channels with exact `organization_id = CAST($3 AS TEXT)` instead of the tenant-global `OR (organization_id = '0' AND ...)` fallback; read-only configuration fallback no longer authorizes write references.
+- Added `crates/sdkwork-routes-payment-backend-api/tests/payment_route_configuration_scope_guard.rs` covering exact admin write reference binding and the inactive-organization channel catalog fallback block.
+- Verified: `cargo test -p sdkwork-routes-payment-backend-api --test payment_route_configuration_scope_guard` passed (2 tests).
+
 ## 3. Critical Open Findings (Blocking Full Alignment)
 
 ### 3.1 Ownership snapshots are absent across payment, order, and membership
@@ -174,7 +180,7 @@ Align every commerce module with the payment ownership standard:
 
 ### 3.2 Payment configuration resolution still starts from caller/buyer scope in order/payment paths
 
-- `sdkwork-payment` configuration guards now fail closed for inactive/configured organization tiers in channel/method/scene/notify/domain/provider-account resolution and the testable channel catalog (§2.1/§2.7/§2.16); however intent/attempt creation still lacks a distinct `data_owner_organization_id` snapshot and resolves configuration from the caller organization. Admin/list fallback expressions (`OR organization_id = '0'` and nested guarded forms) remain to be audited in `backend_payment_admin_router.rs`, `backend_payment_refund_router.rs`, and the remaining integration-router queries.
+- `sdkwork-payment` configuration guards now fail closed for inactive/configured organization tiers in channel/method/scene/notify/domain/provider-account resolution and the testable channel catalog (§2.1/§2.7/§2.16); admin channel/route-rule write references bind exact organization (§2.17). However intent/attempt creation still lacks a distinct `data_owner_organization_id` snapshot and resolves configuration from the caller organization. Declared fallback expressions in `backend_payment_refund_router.rs` and the integration-router test catalog queries still need inactive-tier/list-tier and owner-projection audit; `sdkwork-payment` and `sdkwork-order` fallback declarations also list write operations and platform-tenant catalog tiers that require contract review.
 - `sdkwork-order` recharge settings/package by-id/amount/package list/method lookup and membership package/quota-recharge package lookups now fail closed for configured-but-inactive organization/tenant configuration (§2.12); remaining disabled/inactive fall-through remains in payment domain settings, checkout scene policy, route rules, provider-account by-id/channel/existing-payment lookups, and refund capability lookup; `__PLATFORM_TENANT__` public catalog/method fallback remains for scopes with no configured catalog rows at all.
 - `sdkwork-order` still uses `__PLATFORM_TENANT__` / default catalog tenant `100001` for public catalog fallback rather than a declared platform-global `(tenant_id=0, organization_id=0)` tier.
 - Required by: `PAYMENT_SCOPE_SPEC.md` §4; `API_SPEC.md` §10.4.2.1/§10.4.2.2.
@@ -278,6 +284,7 @@ The earlier workspace scan measured **276** occurrences of `organization_id = '0
 | `node tests/contract/0006_account_owner_inclusive_keys.contract.test.mjs && node tests/contract/database-framework.contract.test.mjs` (account) | passed (11 constraints; database framework contract) |
 | `wsl bash -lc 'cd /mnt/d/sdkwork-space/sdkwork-account && cargo check -p sdkwork-account-repository-sqlx --tests && cargo test -p sdkwork-account-repository-sqlx --test hold_scope_sql_standard'` (after owner-inclusive keys) | check passed; source guard 2 passed, 0 failed |
 | `wsl bash -lc 'cd /mnt/d/sdkwork-space/sdkwork-payment && cargo check -p sdkwork-routes-payment-backend-api --tests'` (after testable channel catalog fail-closed) | passed (pre-existing warnings only) |
+| `wsl bash -lc 'cd /mnt/d/sdkwork-space/sdkwork-payment && cargo test -p sdkwork-routes-payment-backend-api --test payment_route_configuration_scope_guard'` (after admin write reference scope) | 2 passed, 0 failed |
 
 ### 4.2 Follow-up gate requirements
 
