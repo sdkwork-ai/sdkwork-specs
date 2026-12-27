@@ -1,7 +1,7 @@
 # REVIEW-20261227 Payment Scope, Ownership, And Settlement Alignment
 
 - Owner: sdkwork-platform
-- Status: in progress — standards published (v1.1); two alignment passes landed; payment configuration fail-closed and payment/repository exact-owner SQL expanded; critical schema/shared-grant/order/promotion/console gaps remain open
+- Status: in progress — standards published (v1.1); alignment passes landed across payment/order/account/merchandise/promotion/CloudRouter runtime; payment configuration fail-closed, exact-owner SQL, owner-inclusive keys, owner-aware catalog FKs, and CloudRouter payment runtime ownership expanded; critical ownership snapshot/shared-grant/membership/DDL-registry/UI gaps remain open
 - Scope: `PAYMENT_SCOPE_SPEC.md` v1.1, `API_SPEC.md` §10.4.2/§10.4.2.1/§10.4.2.2, `DATABASE_SPEC.md` §16.1–§16.6 and §26.2, and the commerce modules that implement payment, order, account, membership, product/goods, promotion, and console surfaces
 - Audited modules: `sdkwork-payment`, `sdkwork-order`, `sdkwork-account`, `sdkwork-membership`, `sdkwork-merchandise`, `sdkwork-promotion`, `sdkwork-cloudrouter`
 
@@ -182,6 +182,15 @@ Align every commerce module with the payment ownership standard:
 - Added parent owner-inclusive id indexes for cart, membership seat-shrink request, and membership refund quote line, then rebuilt the 5 cart-item, membership refund quote/line/obligation foreign keys as `(tenant_id, organization_id, ...)` references preserving delete behavior.
 - Verified: database framework standard passed; contract test passed (3 indexes, 5 foreign keys). Live PostgreSQL migration execution was not run.
 
+### 2.20 `sdkwork-cloudrouter` payment runtime and admin payment reads ownership
+
+- Payment runtime records and commands now require a concrete canonical `organization_id: String` (`"0"` for TENANT presentation, positive organization id for ORGANIZATION): intent, route decision, operation attempt, refund/item/attempt/event, statement/item, reconciliation item/run, and create/confirm/capture/cancel/refund/statement/reconciliation commands. API handlers pass verified `subject.organization_id`; empty/wildcard/non-canonical scopes fail closed before SQL.
+- `payment_intent_runtime_store.rs`, `payment_reconciliation_runtime_store.rs`, runtime services, worker, and in-memory stores bind exact `(tenant_id, organization_id)` for all id/idempotency lookups, updates, joins, refund-cap reservations, reconciliation matching/claims/finish, and worker scopes. Removed `organization_id_cell` NULL→`Some("0")` normalization, `.or(Some("0"))`, and required non-null organization reads; added parent/child scope consistency checks and cross-organization isolation tests.
+- Admin payment reads: transaction-center provider/account lists, provider reload, and finance refund join now bind exact tenant + organization without `tenant_id IN ($1,'0')` or `organization_id = $2 OR organization_id = '0'` widening. Added `tests/payment_runtime_organization_scope_guard.rs`.
+- Updated `database/modules/payment-control-plane/README.md` to document the concrete scope contract.
+- Verification (subagent run): `cargo test -p sdkwork-cloudrouter-router-service --lib payment` 27 passed; 9 targeted integration/contract binaries 52 passed; `cargo check -p sdkwork-routes-cloudrouter-app-api -p sdkwork-routes-cloudrouter-backend-api -p sdkwork-cloudrouter-edge-runtime` finished; `postgres_payment_refund_cap_e2e` 3 passed; `cargo check -p sdkwork-cloudrouter-router-service --tests` compiled library but remains blocked by pre-existing unrelated `tests/admin_record_api.rs:265 use of moved value: router`.
+- Residual CloudRouter gaps: payment-control-plane and payment-reconciliation DDL unique keys still lack `organization_id` (and payment-reconciliation contract still marks `organization_id` optional), owner-inclusive idempotency keys are not yet added there; provider runtime bootstrap only preloads tenant-global accounts and the registry resolver can shadow exact organization database routing; admin fallback declaration and UI ownership projection remain open. The federated `sdkwork-payment` owner-inclusive indexes landed separately in §2.13, though live PostgreSQL migration execution was not run.
+
 ## 3. Critical Open Findings (Blocking Full Alignment)
 
 ### 3.1 Ownership snapshots are absent across payment, order, and membership
@@ -238,8 +247,8 @@ Align every commerce module with the payment ownership standard:
   - Subjects/commands/redemption scope now require concrete organization scope; catalog/offer/redemption queries use exact owner predicates; owner-inclusive keys migration + baseline added (§2.10).
   - Residual: route behavior tests were not separately executed after final edits; PostgreSQL integration tests were not run; `PROMOTION_PUBLIC_TENANT_ID` must be configured in deployment for public catalog; any declared read-only tenant-global catalog sharing is not implemented.
 - `sdkwork-cloudrouter`:
-  - Payment intent/refund runtime store loads by `(tenant_id, id/idempotency_key)` and updates/refund caps by tenant only; idempotency keys are tenant-only; writes use `.or(Some("0"))` and `organization_id_cell` normalizes absent owner to `Some("0")`. Payment/reconciliation runtime commands carry only tenant + intent id, no payment owner.
-  - Admin transaction-center provider/account list and update read paths use `tenant_id IN ($1, '0') AND (organization_id = $2 OR organization_id = '0')` without any declared `payment` fallback; payment-control-plane and payment-reconciliation DDL use `TEXT organization_id DEFAULT '0'` and owner-less unique/index keys.
+  - Payment runtime records, commands, stores, workers, in-memory doubles, and admin transaction-center/finance reads now enforce concrete exact organization scope (§2.20); cross-organization isolation and source-guard tests landed; pre-existing unrelated working-tree edits were left untouched.
+  - Residual DDL/contract: payment-control-plane and payment-reconciliation DDL still define tenant-only unique/index keys (`statement_idempotency`, `statement_item_row`, `reconciliation_run_no`, operation/refund attempt/idempotency keys) and payment-reconciliation contract still marks `organization_id` optional; reviewed forward migrations plus contract/registry sync are required. Provider runtime bootstrap still preloads only tenant-global accounts and the registry resolver can shadow exact organization database routing; no payment admin list fallback is declared (exact-owner reads only).
   - Admin Payment Center UI shows only `ownerUserId`; no payment scope, data owner, config owner/fallback marker, settlement beneficiary, or asset owner projection; H5 Payment domain setting calls accept no owner target.
   - Product Center admin UI re-exports generated product/SKU/category/brand/price-list types but never projects `organizationId` or read-only tenant-global status.
   - Token Plan Membership admin UI trusts client-selected `organizationId`; `loadSubscription` falls back to `items[0]` when the requested organization has no match, and default selection uses the first organization. `bindOrganization(organizationId)` re-scopes a purchased team subscription after checkout without an explicit typed transfer contract. Plan/package/recharge/Token Plan catalog and checkout UI models omit owner/beneficiary projection.
@@ -248,7 +257,7 @@ Align every commerce module with the payment ownership standard:
 
 ### 3.8 Residual fallback scope measurement
 
-The earlier workspace scan measured **276** occurrences of `organization_id = '0' AND $N IS NULL` / equivalent optional-sentinel predicates. This pass removed the audited occurrences from the payment repository/backend routes, order repository/integration crates, merchandise catalog, promotion repository/service, and account hold/transfer paths, with new source guards in payment/order/account repositories. Remaining alignment debt is concentrated in `sdkwork-membership` catalog fallback, `sdkwork-cloudrouter`, non-null tenant-global configuration fallback expressions, worker sweeps still accepting `Option` owner scope, and the static SQL gate which still does not reject this pattern workspace-wide.
+The earlier workspace scan measured **276** occurrences of `organization_id = '0' AND $N IS NULL` / equivalent optional-sentinel predicates. This pass removed the audited occurrences from the payment repository/backend routes, order repository/integration crates, merchandise catalog, promotion repository/service, and account hold/transfer paths, with new source guards in payment/order/account repositories. Remaining alignment debt is concentrated in `sdkwork-membership` catalog fallback and shared-asset grants, `sdkwork-cloudrouter` payment-control-plane/reconciliation DDL contracts and UI ownership projection, non-null tenant-global configuration fallback expressions, worker sweeps still accepting `Option` owner scope, structural tables lacking `organization_id`, payment/order/membership ownership snapshots, and the static SQL gate which still does not reject this pattern workspace-wide.
 
 ## 4. Verification And Regression
 
@@ -302,6 +311,11 @@ The earlier workspace scan measured **276** occurrences of `organization_id = '0
 | `node tests/contract/0005_catalog_ownership_foreign_keys.contract.test.mjs` (merchandise) | passed (8 indexes, 24 foreign keys); database framework contract, variant signature closure, and table coverage passed; baseline closure has 2 pre-existing unrelated failures |
 | `node sdkwork-specs/tools/check-database-framework-standard.mjs --root .` (order after owner-aware FKs) | `Database framework standard passed` |
 | `node tests/contract/0048_order_owner_aware_foreign_keys.contract.test.mjs` (order) | passed (3 indexes, 5 foreign keys) |
+| `wsl bash -lc 'cd /mnt/d/sdkwork-space/sdkwork-cloudrouter && cargo test -p sdkwork-cloudrouter-router-service --lib payment'` (CloudRouter runtime scope pass) | 27 passed, 0 failed |
+| `wsl bash -lc 'cd /mnt/d/sdkwork-space/sdkwork-cloudrouter && cargo test -p sdkwork-cloudrouter-router-service --test payment_intent_runtime --test payment_refund_runtime --test payment_reconciliation_runtime --test payment_aggregate_api --test payment_runtime_organization_scope_guard --test postgres_payment_intent_runtime_sql_contract --test postgres_payment_reconciliation_runtime_sql_contract --test admin_transaction_center_store_sql_contract --test admin_transaction_center_api'` | 52 passed, 0 failed (9 binaries) |
+| `wsl bash -lc 'cd /mnt/d/sdkwork-space/sdkwork-cloudrouter && cargo check -p sdkwork-routes-cloudrouter-app-api -p sdkwork-routes-cloudrouter-backend-api -p sdkwork-cloudrouter-edge-runtime'` | finished `dev` profile |
+| `wsl bash -lc 'cd /mnt/d/sdkwork-space/sdkwork-cloudrouter && cargo test -p sdkwork-cloudrouter-router-service --test postgres_payment_refund_cap_e2e'` | 3 passed, 0 failed |
+| `wsl bash -lc 'cd /mnt/d/sdkwork-space/sdkwork-cloudrouter && cargo check -p sdkwork-cloudrouter-router-service --tests'` | library compiled; blocked by pre-existing unrelated `tests/admin_record_api.rs:265 use of moved value: router` |
 
 ### 4.2 Follow-up gate requirements
 
