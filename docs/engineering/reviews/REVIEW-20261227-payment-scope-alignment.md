@@ -96,6 +96,15 @@ Align every commerce module with the payment ownership standard:
   - Create hold, settle hold, release hold, expire holds, and create transfer all resolve organization from verified IAM subject, reject mismatched request `organizationId`, and ignore client-selected organization scope.
   - Expire and transfer commands bind the verified organization instead of request body values.
 
+### 2.9 `sdkwork-merchandise` catalog organization scope
+
+- `postgres_catalog.rs`, `postgres_translations.rs`: every by-id retrieve/lock/update/delete/publish/archive/version-probe/parent-existence query now filters exact `(tenant_id, organization_id)` (alias-qualified where joined); list/retrieve/service commands carry a required non-empty organization scope; parent/child joins and subqueries include organization equality.
+- `sdkwork-merchandise-service` commands/queries: organization_id is required on all catalog commands and list/retrieve queries with validation; `backend_catalog_router.rs` resolves the verified subject organization (TENANT -> `"0"`, ORGANIZATION -> positive id, missing -> fail closed) for every read/write handler.
+- Parent/child ownership: category/brand parent validation on SPU writes; SPU/axes/attribute-value/variant ownership on SKU writes; parent checks on category, attribute value, category attribute, price-list item, media creation/update. New rows inherit command organization scope.
+- Database contract: baseline + `0003_catalog_organization_scope_keys.up.sql` add owner-inclusive catalog business-key unique indexes (SPU/SKU codes, variants, barcodes, bindings, media slot, price-list tiers, translations); `database/contract/schema.yaml` and `table-registry.json` materialized 19 tables with scope/owner/access metadata.
+- Tests: source SQL gates in `postgres_catalog.rs`; query validation tests; route propagation tests in `guarded_write.rs`; contract ordering-key test updated; subagent-reported `cargo check --tests` for web-support/service/repository/routes, `cargo test` service catalog (2 lib + 11 integration), web-support (13 lib + 4 guarded_write), repository lib (10), database framework standard, and `catalog-variant-signature-closure.test.mjs` all passed.
+- Residual: child table foreign keys still reference parent by `id` only (runtime parent checks + owner-inclusive unique indexes added; composite ownership FKs remain follow-up migration); organization logins are strictly scoped (no declared read-only tenant-global catalog operation yet). Full Node suite has 4 pre-existing unrelated failures recorded by the subagent.
+
 ## 3. Critical Open Findings (Blocking Full Alignment)
 
 ### 3.1 Ownership snapshots are absent across payment, order, and membership
@@ -144,10 +153,8 @@ Align every commerce module with the payment ownership standard:
 ### 3.7 Product/goods, promotion, and console surfaces
 
 - `sdkwork-merchandise`:
-  - Every single-row category/attribute/SPU/SKU/brand/price-list/media retrieve, lock, update, publish, archive, and delete SQL filters only `tenant_id` and `id`/natural id, omitting `organization_id`; web retrieve/update/delete commands do not carry organization scope. An organization login can read or mutate another organization's catalog rows by id.
-  - Parent/child ownership is not enforced at creation or attachment: `create_spu` does not validate category/brand owner, `create_sku`/media/price-list-item creation validates parents by tenant + id only.
-  - All catalog business-key unique indexes (`uk_commerce_product_spu_tenant_no`, `..._sku_variant`, `..._category_no`, `..._media_slot`, `..._price_list_item_tier`, translations, etc.) omit `organization_id`; child FKs reference parent by single `id`.
-  - Web subject now resolves `TENANT` to `0` and fails closed on missing organization scope for organization logins; however by-id retrieve/update/delete SQL still omit `organization_id`, and no table scope classification/declared read-only tenant catalog contract exists.
+  - Catalog repository/routes now enforce exact organization scope by id, parent ownership on writes, required scoped commands/queries, and owner-inclusive business-key indexes (§2.9).
+  - Residual: child-to-parent foreign keys reference `id` only (no composite `(tenant_id, organization_id, parent_id)` FK constraint yet); no declared read-only tenant-global catalog operation for ORGANIZATION logins yet; 4 pre-existing Node contract failures remain outside catalog scope.
 - `sdkwork-promotion`:
   - Organization ids are `TEXT` `DEFAULT '0'`; missing organization scope (`organization_binding(None)`, backend `unwrap_or("0")`) writes tenant-global `0`.
   - Every campaign/offer/code/batch/user-coupon/distribution task/ledger/card unique and idempotency key is tenant-only; no `organization_id`.
@@ -183,6 +190,10 @@ A workspace scan over production Rust sources in `sdkwork-payment`, `sdkwork-ord
 | `wsl bash -lc 'cd /mnt/d/sdkwork-space/sdkwork-merchandise && cargo check -p sdkwork-merchandise-web-support --tests'` (after web subject scope resolution) | passed |
 | `wsl bash -lc 'cd /mnt/d/sdkwork-space/sdkwork-payment && cargo check -p sdkwork-payment-repository-sqlx --tests'` (after exact concrete organization scope migration in repository and route edits) | passed (pre-existing warning only) |
 | `wsl bash -lc 'cd /mnt/d/sdkwork-space/sdkwork-payment && cargo test -p sdkwork-payment-repository-sqlx --lib'` (after exact scope + config fail-closed changes) | 134 passed, 0 failed (PostgreSQL integration tests skipped without `SDKWORK_DATABASE_TEST_POSTGRES_URL`) |
+| `wsl bash -lc 'cd /mnt/d/sdkwork-space/sdkwork-account && cargo check -p sdkwork-account-service -p sdkwork-account-repository-sqlx -p sdkwork-routes-account-backend-api --tests'` (after hold/transfer exact organization scope fixes) | passed (pre-existing warnings only) |
+| `wsl bash -lc 'cd /mnt/d/sdkwork-space/sdkwork-payment && cargo check -p sdkwork-routes-payment-backend-api -p sdkwork-routes-payment-app-api --tests'` | passed (2026-12-27, pre-existing warnings only) |
+| `wsl bash -lc 'cd /mnt/d/sdkwork-space/sdkwork-account && cargo test -p sdkwork-account-repository-sqlx --test hold_scope_sql_standard'` | 2 passed, 0 failed |
+| `wsl bash -lc 'cd /mnt/d/sdkwork-space/sdkwork-account && cargo check -p sdkwork-account-repository-sqlx -p sdkwork-routes-account-backend-api --tests'` | passed |
 | `wsl bash -lc 'cd /mnt/d/sdkwork-space/sdkwork-payment && cargo test -p sdkwork-payment-repository-sqlx --test payment_scope_sql_standard'` | 1 passed, 0 failed (source guard rejects nullable organization sentinel in migrated payment files) |
 | `node sdkwork-specs/tools/check-tenant-isolation-sql.mjs --workspace .` | currently reports `ok` for 140 roots, but does not flag `organization_id = '0' AND $N IS NULL` or many owner-less joins documented above — scanner gap is itself an open finding |
 | `node sdkwork-specs/tools/check-api-operation-patterns.mjs --workspace sdkwork-payment` | `api operation patterns check passed` for audited payment tree; does not cover the ownership gaps above |
