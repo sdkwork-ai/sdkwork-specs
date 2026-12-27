@@ -169,6 +169,13 @@ Align every commerce module with the payment ownership standard:
 - Added `crates/sdkwork-routes-payment-backend-api/tests/payment_route_configuration_scope_guard.rs` covering exact admin write reference binding and the inactive-organization channel catalog fallback block.
 - Verified: `cargo test -p sdkwork-routes-payment-backend-api --test payment_route_configuration_scope_guard` passed (2 tests).
 
+### 2.18 `sdkwork-merchandise` owner-aware catalog foreign keys
+
+- Added `database/migrations/postgres/0005_catalog_ownership_foreign_keys.up.sql`, appended its folded migration to `database/ddl/baseline/postgres/0001_merchandise_baseline.sql`, and added `tests/contract/0005_catalog_ownership_foreign_keys.contract.test.mjs`.
+- Added owner-inclusive parent unique indexes `(tenant_id, organization_id, id)` for category, attribute, attribute value, brand, SPU, SKU, and price list, plus `(tenant_id, organization_id, id, currency_code)` for price list.
+- Rebuilt all 24 catalog child-to-parent foreign keys (category self parent/back-parent, translations, category attributes, SPU category/brand/translations/attributes, SKU SPU/translations/attributes, price-list item/list/currency/SKU, brand translations) as `(tenant_id, organization_id, ...)` references preserving delete behavior. Currency-code reference FKs remain global reference data.
+- Verified: database framework standard passed; contract test passed (8 indexes, 24 foreign keys); baseline/table closure tests show only the 2 pre-existing unrelated failures (baseline table count expectation and statement parser columns). Live PostgreSQL migration execution was not run.
+
 ## 3. Critical Open Findings (Blocking Full Alignment)
 
 ### 3.1 Ownership snapshots are absent across payment, order, and membership
@@ -219,8 +226,8 @@ Align every commerce module with the payment ownership standard:
 ### 3.7 Product/goods, promotion, and console surfaces
 
 - `sdkwork-merchandise`:
-  - Catalog repository/routes now enforce exact organization scope by id, parent ownership on writes, required scoped commands/queries, and owner-inclusive business-key indexes (§2.9).
-  - Residual: child-to-parent foreign keys reference `id` only (no composite `(tenant_id, organization_id, parent_id)` FK constraint yet); no declared read-only tenant-global catalog operation for ORGANIZATION logins yet; 4 pre-existing Node contract failures remain outside catalog scope.
+  - Catalog repository/routes enforce exact organization scope by id, parent ownership on writes, required scoped commands/queries, owner-inclusive business-key indexes, and owner-aware catalog parent foreign keys (§2.9/§2.18).
+  - Residual: no declared read-only tenant-global catalog operation for ORGANIZATION logins yet; 4 pre-existing Node contract failures remain outside catalog ownership scope; live PostgreSQL migration execution was not run.
 - `sdkwork-promotion`:
   - Subjects/commands/redemption scope now require concrete organization scope; catalog/offer/redemption queries use exact owner predicates; owner-inclusive keys migration + baseline added (§2.10).
   - Residual: route behavior tests were not separately executed after final edits; PostgreSQL integration tests were not run; `PROMOTION_PUBLIC_TENANT_ID` must be configured in deployment for public catalog; any declared read-only tenant-global catalog sharing is not implemented.
@@ -285,6 +292,8 @@ The earlier workspace scan measured **276** occurrences of `organization_id = '0
 | `wsl bash -lc 'cd /mnt/d/sdkwork-space/sdkwork-account && cargo check -p sdkwork-account-repository-sqlx --tests && cargo test -p sdkwork-account-repository-sqlx --test hold_scope_sql_standard'` (after owner-inclusive keys) | check passed; source guard 2 passed, 0 failed |
 | `wsl bash -lc 'cd /mnt/d/sdkwork-space/sdkwork-payment && cargo check -p sdkwork-routes-payment-backend-api --tests'` (after testable channel catalog fail-closed) | passed (pre-existing warnings only) |
 | `wsl bash -lc 'cd /mnt/d/sdkwork-space/sdkwork-payment && cargo test -p sdkwork-routes-payment-backend-api --test payment_route_configuration_scope_guard'` (after admin write reference scope) | 2 passed, 0 failed |
+| `node sdkwork-specs/tools/check-database-framework-standard.mjs --root .` (merchandise after owner-aware FKs) | `Database framework standard passed` |
+| `node tests/contract/0005_catalog_ownership_foreign_keys.contract.test.mjs` (merchandise) | passed (8 indexes, 24 foreign keys); database framework contract, variant signature closure, and table coverage passed; baseline closure has 2 pre-existing unrelated failures |
 
 ### 4.2 Follow-up gate requirements
 
