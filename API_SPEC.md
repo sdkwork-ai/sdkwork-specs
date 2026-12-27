@@ -1327,7 +1327,7 @@ An organization-scoped operation `MUST NOT` use
 
 | Allowlist domain | Tenant-global rows that MAY use declared fallback | Not included |
 | --- | --- | --- |
-| Payment | Tenant-global payment configuration and catalog: provider channels, payment methods, provider accounts, route rules, domain settings, fee and recharge product configuration (read-only configuration resolution only; see section 10.4.2.1 and `PAYMENT_SCOPE_SPEC.md`) | Organization/user orders, wallets, balances, ledgers, payment attempts, refunds, settlements, purchased assets, entitlements, quotas, and all payment/asset records |
+| Payment | Tenant-global payment configuration and catalog: provider channels, payment methods, provider accounts, route rules, domain settings, fee and recharge product configuration (read-only configuration resolution only; see section 10.4.2.1 and `PAYMENT_SCOPE_SPEC.md`) | Organization/user orders, wallets, balances, ledgers, payment attempts, refunds, settlements, purchased assets, entitlements, quotas, and all payment/asset records; tenant-global product/plan/Token Plan definition catalog reads follow the separate declared read-only tenant catalog contract in section 10.4.2.2, not this fallback |
 | Storage | Tenant-global storage provider, endpoint, bucket, and base policy configuration | Files, objects, media, uploads, per-organization quotas and usage |
 | SMS | Tenant-global SMS provider, template, signature, and routing configuration | Delivery logs, recipients, verification records |
 | Email | Tenant-global email provider, template, sender-domain, and delivery configuration | Mailbox content, recipients, delivery logs |
@@ -1405,7 +1405,7 @@ Rules:
 Payment ownership and settlement follow `PAYMENT_SCOPE_SPEC.md` in addition to this section.
 
 - Payment records (orders, payment intents, attempts, refunds, receipts, and settlement records) are partitioned into the tenant-global payment plane (`organization_id = 0`) and each organization's payment plane (positive `organization_id`). A `TENANT` login writes only tenant-global payment rows; an `ORGANIZATION` login writes only its own organization's payment rows. No payment record may be created, read, refunded, replayed, settled, or reconciled across the other payment plane.
-- Every sellable record (product, SKU, package, plan, Token Plan, price, fee, discount, and entitlement definition) declares whether its data is tenant-global created (`organization_id = 0`) or organization created (positive `organization_id`). Organization logins read tenant-global sellable rows only through the declared read-only catalog fallback and `MUST NOT` mutate or claim ownership of them; organization-created sellable rows are visible only to the owning organization. A sellable row with missing or contradictory ownership fails closed.
+- Every sellable record (product, goods/merchandise, SKU, package, plan, Token Plan, price, fee, discount, and entitlement definition) declares whether its data is tenant-global created (`organization_id = 0`) or organization created (positive `organization_id`). Organization logins read tenant-global sellable rows only through the declared read-only tenant catalog contract in section 10.4.2.2 and `MUST NOT` mutate or claim ownership of them; organization-created sellable rows are visible only to the owning organization. A sellable row with missing or contradictory ownership fails closed.
 - The data owner of the purchased definition determines payment configuration resolution. Tenant-global data uses only tenant-global payment configuration, even when the buyer is an organization login. Organization-owned data uses the owning organization's applicable active configuration; only when that organization has no applicable active configuration may the resolver read the verified tenant's tenant-global configuration as the single read-only fallback tier. An organization configuration row that exists but is disabled, invalid, unsupported, or unavailable fails closed and `MUST NOT` fall through to tenant-global configuration.
 - Payment configuration fallback changes only the collection route. It never changes the payment owner, data owner, settlement beneficiary, asset owner, or transaction disposition. The immutable order/payment snapshot carries all ownership facts and the resolved configuration owner and fallback marker; checkout, replay, refund, chargeback, and reconciliation reuse that snapshot.
 - Purchased assets, entitlements, quotas, balances, and ledger entries must be credited only to the asset owner declared by the definition inside the resolved tenant. Organization-owned definitions credit only the owning organization. Organization-owned sales collected through a tenant-global fallback account must record an explicit clearing attribution from the collection-account owner to the organization settlement beneficiary; the funds must not become tenant-global revenue or tenant-global asset balance.
@@ -1429,9 +1429,11 @@ Rules:
 - An organization login purchasing a tenant-global product, subscription, or Token Plan
   follows `PAYMENT_SCOPE_SPEC.md`: the payment owner is the buying organization, the data owner
   is the tenant, the configuration owner is resolved from the data owner (tenant-global), and
-  the delivered asset is credited only to the beneficiary declared by the definition. A
-  tenant-global definition that declares an organization beneficiary credits the buying
-  organization; it never mutates the tenant definition or transfers its ownership.
+  the delivered asset is credited only to the beneficiary declared by the definition. An
+  organization login may purchase the tenant-global definition only when it declares an
+  organization beneficiary, which credits the buying organization; a definition declaring a
+  `TENANT` or `USER` beneficiary is not admitted for an organization-login purchase. Purchase
+  never mutates the tenant definition or transfers its ownership.
 - A tenant-owned purchased asset, subscription, Token Plan, quota, or balance is not visible or
   spendable to an organization login by default. Sharing requires an explicit tenant-shared
   grant/allocation contract (`DATABASE_SPEC.md` section 16.4): a grant row bound to

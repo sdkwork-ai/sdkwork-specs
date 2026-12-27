@@ -298,8 +298,8 @@ Canonical columns:
 | --- | --- |
 | `tenant_id` | `BIGINT NOT NULL`; the verified tenant boundary of the row. |
 | `organization_id` | `BIGINT NOT NULL DEFAULT 0`; the owner and isolation partition inside the tenant. `0` is tenant-owned (tenant-global) data; a positive id is data owned by exactly that organization. |
-| `owner_type` | Optional documented enum when the domain needs an explicit owner discriminator. When present it `MUST` agree with `organization_id`: `TENANT` requires `organization_id = 0`; `ORGANIZATION` requires `organization_id = <owner_id> > 0`. |
-| `owner_id` | Optional `int64` subject id for a finer owner inside the isolation partition. It `MUST` agree with `owner_type`: `TENANT` uses the verified tenant id, `ORGANIZATION` uses the owning organization id, and `USER` uses the owning user id without widening `organization_id`. |
+| `owner_type` | Optional documented enum when the domain needs an explicit owner discriminator; `owner_id` is required when `owner_type` is present. When present it `MUST` agree with `organization_id`: `TENANT` requires `organization_id = 0`; `ORGANIZATION` requires `organization_id = <owner_id> > 0`. |
+| `owner_id` | Optional `int64` subject id for a finer owner inside the isolation partition; required when `owner_type` is present. It `MUST` agree with `owner_type`: `TENANT` uses the verified tenant id, `ORGANIZATION` uses the owning organization id, and `USER` uses the owning user id without widening `organization_id`. |
 
 Rules:
 
@@ -344,7 +344,7 @@ Rules:
 - These fields `MUST` store resolved numeric subject ids from the trusted request context, not client-provided opaque strings.
 - Tenant-scoped tables `MUST` include `tenant_id BIGINT NOT NULL` and tenant-leading indexes for list/search paths. A nullable `tenant_id` is a contract violation for an ordinary tenant table; a platform-global catalog row uses the explicit value `0`.
 - Organization-scoped tables `MUST` include both `tenant_id` and `organization_id`; organization isolation must never depend on an optional payload field, inferred join, process-global state, or post-query filtering.
-- `organization_id` `MUST` be declared `NOT NULL` with the platform sentinel default (`BIGINT ... DEFAULT 0`; `TEXT`/`VARCHAR`/`UUID` columns use the sentinel `'0'` / zero-UUID default). Nullable `organization_id` columns are a contract violation.
+- `organization_id` `MUST` be declared `NOT NULL` with the tenant-global sentinel default (`BIGINT ... DEFAULT 0`; `TEXT`/`VARCHAR`/`UUID` columns use the sentinel `'0'` / zero-UUID default). Nullable `organization_id` columns are a contract violation.
 - The sentinel `organization_id = 0` (zero) has two explicitly distinct meanings that `MUST NOT` be conflated:
   - within a verified tenant, `(tenant_id = T, organization_id = 0)` is the **tenant-global** data owned by tenant `T` — the personal/tenant-level (`TENANT` login) scope, not a platform-wide row;
   - `(tenant_id = 0, organization_id = 0)` is a **platform-global** seed/catalog row, a separate final tier that only an explicitly declared platform catalog declaration may consult. `NULL` must never be used for either meaning.
