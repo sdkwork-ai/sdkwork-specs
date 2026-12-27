@@ -340,11 +340,11 @@ After the fixes above (and concurrent workspace fixes), the audit tool reports
 
 | Measure | Initial | Latest |
 | --- | ---: | ---: |
-| Tables parsed | 1,912 | 1,910 |
-| Columns | 31,597 | 31,432 |
-| Explicit indexes | 4,292 | 4,548 |
-| Tenant-missing-index tables | 91 | 61 |
-| FK unindexed | 567 | 261 |
+| Tables parsed | 1,912 | 1,911 |
+| Columns | 31,597 | 31,437 |
+| Explicit indexes | 4,292 | 4,651 |
+| Tenant-missing-index tables | 91 | 35 |
+| FK unindexed | 567 | 181 |
 | `COUNT(*) OVER()` files / repos | 71 / 16 | 70 / 15 |
 | `SELECT *` files / repos | 39 / 22 | 38 / 21 |
 | `OFFSET` files / repos | 199 / 52 | 199 / 52 |
@@ -380,11 +380,17 @@ Recent fixes reflected in this snapshot:
   `0043_deploy_reference_and_tenant_indexes` with baseline parity; its
   `fkUnindexed` is now 0 and `tenantMissingIndex` is 0 (retired template tables
   are excluded).
-- Remaining structural leaders after this pass: `sdkwork-cloudrouter`
-  (tenant-missing 4, FK-unindexed 26, duplicate-leading 199), `sdkwork-order`
-  (4 / 8 / 55), `sdkwork-payment` (0 / 7 / 31), plus duplicate-leading index
-  cleanup candidates in `sdkwork-deployments` (114), `sdkwork-company` (80),
-  `sdkwork-webserver` (54), `sdkwork-knowledgebase` (68), `sdkwork-membership`
-  (56). Query-pattern leaders remain `sdkwork-cloudrouter`, `sdkwork-drive`,
-  `sdkwork-payment`, and `sdkwork-order`; they remain in the §4 remediation
-  ledger for the next cohorts.
+- Another clean-repo cohort was fixed in the same pattern:
+  `sdkwork-music` (`904d105`, 31 indexes), `sdkwork-generations`
+  (`eb3c92c`, 6), `sdkwork-memory` (`f24aa00`, 33),
+  `sdkwork-customerservice` (`3fa3e33`, 12), `sdkwork-course` (`8d11d46`, 1),
+  `sdkwork-iam` (`d3043b15`, 18), and `sdkwork-account` (`6993567`, 2):
+  103 reference/tenant supporting indexes with baseline parity, concurrent
+  migrations, down migrations, and contract tests; module validators pass.
+
+Remaining structural leaders after this pass: `sdkwork-cloudrouter`
+(tenant-missing 4, FK-unindexed 26, duplicate-leading 199), `sdkwork-order`
+(4 / 8 / 55), `sdkwork-payment` (0 / 7 / 31), plus duplicate-leading index
+cleanup candidates and nullable-scope type debt. Query-pattern leaders remain
+`sdkwork-cloudrouter`, `sdkwork-payment`, `sdkwork-order`, and `sdkwork-drive`;
+they remain in the §4 remediation ledger for the next cohorts.
