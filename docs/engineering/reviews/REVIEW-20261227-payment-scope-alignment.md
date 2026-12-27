@@ -133,6 +133,14 @@ Align every commerce module with the payment ownership standard:
   - Membership package and membership quota-recharge package lookups now fail closed when the organization/tenant-global tier has a configured non-deleted package for the requested external id but no active package is available, instead of falling back to the public platform catalog row.
   - Organization scope binds use concrete `concrete_organization_scope` values.
 
+### 2.13 `sdkwork-payment` owner-inclusive unique keys
+
+- Added `database/migrations/postgres/0025_payment_owner_inclusive_keys.up.sql` and appended the folded migration to `database/ddl/baseline/postgres/0001_payment_baseline.sql`:
+  - Removed nullable `COALESCE(organization_id, ...)` expressions from all remaining payment configuration/catalog unique indexes (method key/idempotency, channel number, provider account number, provider credential active key, certificate number, route rule number, provider code, notify-domain identity/default).
+  - Made payment intent idempotency/intent-no, attempt idempotency/provider-trade, refund idempotency/refund-no/refund-event idempotency, sub-merchant external id, certificate fingerprint, webhook event/delivery identity, reconciliation run/no and mismatch keys, merchant account number, app identity provider-app/source keys, and merchant-app binding pair owner-inclusive by including `organization_id`.
+- Updated `postgres_webhook_ingestion.rs` and `backend_payment_admin_router.rs` conflict targets to the owner-inclusive keys and updated `tests/static/placeholder.test.mjs` to assert the new payment key shapes.
+- Residual: payment tables without `organization_id` (`commerce_payment_cashier_link`, `commerce_payment_cashier_token_setting`, child `commerce_payment_binding_product`) and ownership snapshot columns/tables remain open; live PostgreSQL migration execution was not run.
+
 ## 3. Critical Open Findings (Blocking Full Alignment)
 
 ### 3.1 Ownership snapshots are absent across payment, order, and membership
@@ -167,7 +175,8 @@ Align every commerce module with the payment ownership standard:
 
 ### 3.5 Owner-inclusive keys, migrations, and seed re-ownership
 
-- Payment/order/account/membership idempotency, provider trade, refund, webhook, fulfillment, and business-key uniqueness often omit `organization_id`, and some indexes use `COALESCE(organization_id, ...)`.
+- `sdkwork-payment` owner-inclusive idempotency, provider-trade, refund, webhook, reconciliation, catalog/configuration unique indexes, and webhook/admin conflict targets landed (§2.13); DDL migration/baseline execution was not run against live PostgreSQL. Payment tables without `organization_id` (`commerce_payment_cashier_link`, `commerce_payment_cashier_token_setting`, `commerce_payment_binding_product`) remain.
+- Order/account/membership idempotency, provider trade, refund, webhook, fulfillment, and business-key uniqueness still omit `organization_id` in places, and some indexes use `COALESCE(organization_id, ...)`.
 - Legacy migrations backfill NULL `organization_id` to `'0'` unconditionally; payment seed `006_upgrade_bootstrap_templates.sql` re-owns bootstrap rows from `100002` to `0`; migration `0003_payment_attempt_provider_code.up.sql` adds nullable `provider_code` while baseline declares `NOT NULL`.
 - Ownership columns are `TEXT` in payment/order/membership while `PAYMENT_SCOPE_SPEC.md` §1 requires standard int64 SQL `BIGINT` storage; membership mixes raw IAM organization subjects with numeric projections.
 - Required by: `PAYMENT_SCOPE_SPEC.md` §1/§7; `DATABASE_SPEC.md` DB093/DB110/DB114/DB121.
@@ -235,6 +244,9 @@ The earlier workspace scan measured **276** occurrences of `organization_id = '0
 | `sdkwork-merchandise` subagent verification (service/web-support/repository tests, database framework check, contract test, rustfmt check) | passed (full Node suite has 4 pre-existing unrelated failures) |
 | `node sdkwork-specs/tools/check-tenant-isolation-sql.mjs --workspace .` | currently reports `ok` for 140 roots, but does not flag `organization_id = '0' AND $N IS NULL` or many owner-less joins documented above — scanner gap is itself an open finding |
 | `node sdkwork-specs/tools/check-api-operation-patterns.mjs --workspace sdkwork-payment` | `api operation patterns check passed` for audited payment tree; does not cover the ownership gaps above |
+| `node sdkwork-specs/tools/check-database-framework-standard.mjs --root .` (payment after owner-inclusive keys) | `Database framework standard passed` |
+| `node --test tests/static/placeholder.test.mjs` (payment) | 4 passed, 1 pre-existing failure in unrelated seed profile list assertion; owner-inclusive key assertions passed |
+| `wsl bash -lc 'cd /mnt/d/sdkwork-space/sdkwork-payment && cargo check -p sdkwork-payment-repository-sqlx -p sdkwork-routes-payment-backend-api --tests'` (after owner-inclusive keys) | passed (pre-existing warnings only) |
 
 ### 4.2 Follow-up gate requirements
 
