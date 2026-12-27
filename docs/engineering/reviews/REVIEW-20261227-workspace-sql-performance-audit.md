@@ -321,6 +321,12 @@ Additional defects found and fixed after the initial audit:
   indexes on every token exchange. Tenant/selector values are now parsed to
   `i64` and compared as `a.tenant_id = $1` / `a.id = $4`; invalid/non-numeric
   selectors remain a no-match (same external behavior).
+- Fixed the same column-side casts in the deploy repository
+  (`apps.rs retrieve_app_repo`, `support.rs resolve_app_internal_id`, and
+  `factory_reconcile.rs` installation-anchor ownership check): numeric id
+  selectors are parsed and bound as `bigint`; reconcile checks guard the cast
+  with a canonical decimal regex on the text side so `deploy_app.id` uses its
+  PK index without failing on malformed anchors (`7f34c86`).
 - Normalized metadata headers on pre-existing migrations 0030/0032–0036
   (rollback token, reversible flag, lock timeout) so
   `check-database-framework-standard.mjs` passes for the module.
