@@ -176,6 +176,12 @@ Align every commerce module with the payment ownership standard:
 - Rebuilt all 24 catalog child-to-parent foreign keys (category self parent/back-parent, translations, category attributes, SPU category/brand/translations/attributes, SKU SPU/translations/attributes, price-list item/list/currency/SKU, brand translations) as `(tenant_id, organization_id, ...)` references preserving delete behavior. Currency-code reference FKs remain global reference data.
 - Verified: database framework standard passed; contract test passed (8 indexes, 24 foreign keys); baseline/table closure tests show only the 2 pre-existing unrelated failures (baseline table count expectation and statement parser columns). Live PostgreSQL migration execution was not run.
 
+### 2.19 `sdkwork-order` owner-aware cart and membership-refund foreign keys
+
+- Added `database/migrations/postgres/0048_order_owner_aware_foreign_keys.up.sql`, appended its folded migration to `database/ddl/baseline/postgres/0001_order_baseline.sql`, and added `tests/contract/0048_order_owner_aware_foreign_keys.contract.test.mjs`.
+- Added parent owner-inclusive id indexes for cart, membership seat-shrink request, and membership refund quote line, then rebuilt the 5 cart-item, membership refund quote/line/obligation foreign keys as `(tenant_id, organization_id, ...)` references preserving delete behavior.
+- Verified: database framework standard passed; contract test passed (3 indexes, 5 foreign keys). Live PostgreSQL migration execution was not run.
+
 ## 3. Critical Open Findings (Blocking Full Alignment)
 
 ### 3.1 Ownership snapshots are absent across payment, order, and membership
@@ -211,7 +217,7 @@ Align every commerce module with the payment ownership standard:
 ### 3.5 Owner-inclusive keys, migrations, and seed re-ownership
 
 - `sdkwork-payment` owner-inclusive idempotency, provider-trade, refund, webhook, reconciliation, catalog/configuration unique indexes, and webhook/admin conflict targets landed (§2.13); DDL migration/baseline execution was not run against live PostgreSQL. Payment tables without `organization_id` (`commerce_payment_cashier_link`, `commerce_payment_cashier_token_setting`, `commerce_payment_binding_product`) remain.
-- `sdkwork-order` order/config/catalog/cart/fulfillment/refund-request/demand-claim owner-inclusive keys and conflict targets landed (§2.14); dispatch task/worker/offer/material/stage/earning/event keys still omit `organization_id` in places, several dispatch child tables lack an owner column, and legacy unscoped dispatch worker queries remain; live PostgreSQL DDL execution was not run.
+- `sdkwork-order` order/config/catalog/cart/fulfillment/refund-request/demand-claim owner-inclusive keys, conflict targets, and cart/membership-refund owner-aware foreign keys landed (§2.14/§2.19); dispatch task/worker/offer/material/stage/earning/event keys still omit `organization_id` in places, several dispatch child tables lack an owner column and legacy unscoped dispatch worker/task queries remain, and tables without `organization_id` (`commerce_exchange_currency_rate`, `commerce_demand_claim_event`, `commerce_order_cancellation`, dispatch child tables) still cannot bind owner-inclusive keys; live PostgreSQL DDL execution was not run.
 - `sdkwork-account` owner-scoped hold/transfer/ledger/fence/Token Bank/billing-history constraints and posting-reference/fence-event lookups landed (§2.15); account tables lacking `organization_id` (`acct_journal`, `acct_idempotency_record`, `acct_points_lot`, `acct_points_lot_allocation`, `acct_token_bank_exchange_*`, `acct_outbox_event`) and membership idempotency/business-key uniqueness still omit `organization_id`; live PostgreSQL DDL execution was not run.
 - Legacy migrations backfill NULL `organization_id` to `'0'` unconditionally; payment seed `006_upgrade_bootstrap_templates.sql` re-owns bootstrap rows from `100002` to `0`; migration `0003_payment_attempt_provider_code.up.sql` adds nullable `provider_code` while baseline declares `NOT NULL`.
 - Ownership columns are `TEXT` in payment/order/membership while `PAYMENT_SCOPE_SPEC.md` §1 requires standard int64 SQL `BIGINT` storage; membership mixes raw IAM organization subjects with numeric projections.
@@ -294,6 +300,8 @@ The earlier workspace scan measured **276** occurrences of `organization_id = '0
 | `wsl bash -lc 'cd /mnt/d/sdkwork-space/sdkwork-payment && cargo test -p sdkwork-routes-payment-backend-api --test payment_route_configuration_scope_guard'` (after admin write reference scope) | 2 passed, 0 failed |
 | `node sdkwork-specs/tools/check-database-framework-standard.mjs --root .` (merchandise after owner-aware FKs) | `Database framework standard passed` |
 | `node tests/contract/0005_catalog_ownership_foreign_keys.contract.test.mjs` (merchandise) | passed (8 indexes, 24 foreign keys); database framework contract, variant signature closure, and table coverage passed; baseline closure has 2 pre-existing unrelated failures |
+| `node sdkwork-specs/tools/check-database-framework-standard.mjs --root .` (order after owner-aware FKs) | `Database framework standard passed` |
+| `node tests/contract/0048_order_owner_aware_foreign_keys.contract.test.mjs` (order) | passed (3 indexes, 5 foreign keys) |
 
 ### 4.2 Follow-up gate requirements
 
