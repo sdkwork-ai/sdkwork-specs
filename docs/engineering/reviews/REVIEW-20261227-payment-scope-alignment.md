@@ -150,6 +150,14 @@ Align every commerce module with the payment ownership standard:
 - Verified: database framework standard passed; contract test passed (16 indexes); `cargo check -p sdkwork-order-repository-sqlx --tests` passed; `organization_scope_sql_standard` passed; workspace tenant-isolation SQL scan passed (140 roots).
 - Residual: order dispatch task/worker/offer/material/stage/earning/event keys still lack `organization_id` (several child tables also lack an owner column and legacy unscoped dispatch worker queries still key on tenant+user); live PostgreSQL migration execution was not run.
 
+### 2.15 `sdkwork-account` owner-inclusive unique constraints
+
+- Added `database/migrations/postgres/0006_account_owner_inclusive_keys.up.sql`, appended its folded migration to `database/ddl/baseline/postgres/0001_account_baseline.sql`, and added `tests/contract/0006_account_owner_inclusive_keys.contract.test.mjs`.
+- Made 11 owner-scoped account constraints owner-inclusive with `organization_id`: billing-history number, hold business number/idempotency, ledger-entry business number/idempotency, fulfillment-fence event idempotency, Token Bank lot posting reference, lot reservation hold/lot, Token Bank settlement snapshot number, and transfer business number/idempotency.
+- Updated the fence-event idempotency lookup to bind the exact organization and updated all three Token Bank lot posting-reference lookups (ledger append + Token Bank lot grant/replay) to bind exact `(tenant_id, organization_id, posting_ref)`.
+- Verified: database framework standard passed; contract tests passed (11 constraints + database framework contract); `cargo check -p sdkwork-account-repository-sqlx --tests` passed; `hold_scope_sql_standard` passed (2 tests).
+- Residual: account tables without an `organization_id` column (`acct_journal`, `acct_idempotency_record`, `acct_points_lot`, `acct_points_lot_allocation`, `acct_token_bank_exchange_*`, `acct_outbox_event`) still cannot carry owner-inclusive keys until their schema/ownership columns are added; live PostgreSQL migration execution was not run.
+
 ## 3. Critical Open Findings (Blocking Full Alignment)
 
 ### 3.1 Ownership snapshots are absent across payment, order, and membership
@@ -186,7 +194,7 @@ Align every commerce module with the payment ownership standard:
 
 - `sdkwork-payment` owner-inclusive idempotency, provider-trade, refund, webhook, reconciliation, catalog/configuration unique indexes, and webhook/admin conflict targets landed (§2.13); DDL migration/baseline execution was not run against live PostgreSQL. Payment tables without `organization_id` (`commerce_payment_cashier_link`, `commerce_payment_cashier_token_setting`, `commerce_payment_binding_product`) remain.
 - `sdkwork-order` order/config/catalog/cart/fulfillment/refund-request/demand-claim owner-inclusive keys and conflict targets landed (§2.14); dispatch task/worker/offer/material/stage/earning/event keys still omit `organization_id` in places, several dispatch child tables lack an owner column, and legacy unscoped dispatch worker queries remain; live PostgreSQL DDL execution was not run.
-- `sdkwork-account`/`sdkwork-membership` idempotency, provider trade, refund, webhook, fulfillment, and business-key uniqueness still omit `organization_id` in places, and some indexes use `COALESCE(organization_id, ...)`.
+- `sdkwork-account` owner-scoped hold/transfer/ledger/fence/Token Bank/billing-history constraints and posting-reference/fence-event lookups landed (§2.15); account tables lacking `organization_id` (`acct_journal`, `acct_idempotency_record`, `acct_points_lot`, `acct_points_lot_allocation`, `acct_token_bank_exchange_*`, `acct_outbox_event`) and membership idempotency/business-key uniqueness still omit `organization_id`; live PostgreSQL DDL execution was not run.
 - Legacy migrations backfill NULL `organization_id` to `'0'` unconditionally; payment seed `006_upgrade_bootstrap_templates.sql` re-owns bootstrap rows from `100002` to `0`; migration `0003_payment_attempt_provider_code.up.sql` adds nullable `provider_code` while baseline declares `NOT NULL`.
 - Ownership columns are `TEXT` in payment/order/membership while `PAYMENT_SCOPE_SPEC.md` §1 requires standard int64 SQL `BIGINT` storage; membership mixes raw IAM organization subjects with numeric projections.
 - Required by: `PAYMENT_SCOPE_SPEC.md` §1/§7; `DATABASE_SPEC.md` DB093/DB110/DB114/DB121.
@@ -261,6 +269,9 @@ The earlier workspace scan measured **276** occurrences of `organization_id = '0
 | `node tests/contract/0047_order_owner_inclusive_keys.contract.test.mjs` (order) | passed (16 indexes) |
 | `wsl bash -lc 'cd /mnt/d/sdkwork-space/sdkwork-order && cargo check -p sdkwork-order-repository-sqlx --tests && cargo test -p sdkwork-order-repository-sqlx --test organization_scope_sql_standard'` (after owner-inclusive keys) | check passed; source guard 1 passed, 0 failed |
 | `node sdkwork-specs/tools/check-tenant-isolation-sql.mjs --workspace .` (after order owner-inclusive keys) | `tenant isolation SQL standard ok (140 root(s) scanned)` |
+| `node sdkwork-specs/tools/check-database-framework-standard.mjs --root .` (account after owner-inclusive keys) | `Database framework standard passed` |
+| `node tests/contract/0006_account_owner_inclusive_keys.contract.test.mjs && node tests/contract/database-framework.contract.test.mjs` (account) | passed (11 constraints; database framework contract) |
+| `wsl bash -lc 'cd /mnt/d/sdkwork-space/sdkwork-account && cargo check -p sdkwork-account-repository-sqlx --tests && cargo test -p sdkwork-account-repository-sqlx --test hold_scope_sql_standard'` (after owner-inclusive keys) | check passed; source guard 2 passed, 0 failed |
 
 ### 4.2 Follow-up gate requirements
 
