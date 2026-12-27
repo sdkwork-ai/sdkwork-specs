@@ -399,6 +399,16 @@ Recent fixes reflected in this snapshot:
   `node tools/audit-workspace-sql-performance.mjs --workspace ..` for the live
   totals.
 
+### 6.6 Query-window remediation — `sdkwork-account` (commit `7129596`)
+
+Replaced all four `COUNT(*) OVER()` list queries (`list_billing_history`,
+`list_billing_policies`, `list_account_holds`, `list_wallet_transactions`, and
+`list_points_lots`) with separate filtered `SELECT COUNT(*)` statements using the
+same scope/filter binds, removed the unused `sdkwork_utils_rust` window-column
+imports, added a stable `hold.id DESC` tie-breaker on the holds list, and added
+`tests/contract/account-list-query-shape.contract.test.mjs`. The count now scans
+only the count path without projecting/sorting page rows through a window.
+
 Remaining structural leaders after this pass: `sdkwork-cloudrouter`
 (tenant-missing 4, FK-unindexed 26, duplicate-leading 199), `sdkwork-order`
 (4 / 8 / 55 at its prior snapshot; new reference migration landed), plus
