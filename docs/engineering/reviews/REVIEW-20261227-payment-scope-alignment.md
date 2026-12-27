@@ -85,6 +85,17 @@ Align every commerce module with the payment ownership standard:
   - Removed nullable-organization sentinel predicates in `backend_payment_admin_router.rs` and `backend_payment_integration_router.rs`; normalized tenant-login scope to `"0"` in `backend_payment_intent_router.rs` list/summary/retrieve queries and renumbered placeholders/binds accordingly.
   - Added fail-closed via exact scope on backend payment intent list/summary/retrieve; removed duplicate organization binds.
 
+### 2.8 Account hold/transfer exact organization scope
+
+- `sdkwork-account-service`: `SettleAccountHoldCommand` and `ReleaseAccountHoldCommand` now carry a verified `organization_id` (builder `with_organization_id`); tenant-global still uses concrete `"0"`, never a nullable wildcard.
+- `sdkwork-account-repository-sqlx/src/postgres_hold.rs`:
+  - `load_hold_by_uuid` now requires exact `(tenant_id, organization_id, uuid)`; hold release/settle/release-after-update/replay paths bind the caller's organization scope.
+  - Hold replay validates the replayed hold and account belong to the caller organization; account lookup for replay fails closed on organization mismatch.
+  - Account transfer now verifies both accounts belong to the caller organization before balances move; transfer replay lookup includes `organization_id`.
+- `sdkwork-routes-account-backend-api/src/hold_router.rs`:
+  - Create hold, settle hold, release hold, expire holds, and create transfer all resolve organization from verified IAM subject, reject mismatched request `organizationId`, and ignore client-selected organization scope.
+  - Expire and transfer commands bind the verified organization instead of request body values.
+
 ## 3. Critical Open Findings (Blocking Full Alignment)
 
 ### 3.1 Ownership snapshots are absent across payment, order, and membership
@@ -114,7 +125,7 @@ Align every commerce module with the payment ownership standard:
 
 - `sdkwork-payment` repository: nullable organization sentinel predicates are removed from the migrated production files listed in §2.7; residual sentinel occurrences in payment remain in declared configuration fallback expressions (`<> '0'` active-tier checks) and in non-audited admin/test routes; the widened source guard only scans the migrated files.
 - `sdkwork-order`: the compensation pass now claims by explicit partition and the membership-order repository enforces owner/audience rules; reconciliation/expiration/refund-reversal sweeps still accept `None` owners or normalize missing org to `0`; refund execution re-resolves provider account/callback configuration from current scope instead of the original snapshot; several joins omit organization equality; recharge package/settings lookups and the large optional-owner SQL surface remain.
-- `sdkwork-account`: wallet read/subject/ledger replay ownership fixes landed in pass one; hold settle/release/replay still looks up by tenant/uuid only; owner-inclusive idempotency/ledger keys remain open.
+- `sdkwork-account`: wallet read/subject/ledger replay ownership fixes landed in pass one; hold/transfer exact organization scope and replay validation landed in §2.8; owner-inclusive idempotency/ledger unique keys and cross-owner transfer audit policy remain open.
 - Required by: `PAYMENT_SCOPE_SPEC.md` §5; `DATABASE_SPEC.md` §16.5/§26.2.
 
 ### 3.5 Owner-inclusive keys, migrations, and seed re-ownership
@@ -170,6 +181,9 @@ A workspace scan over production Rust sources in `sdkwork-payment`, `sdkwork-ord
 | `wsl bash -lc 'cd /mnt/d/sdkwork-space/sdkwork-order && cargo check -p sdkwork-order-integration-payment --tests'` (after partition pass + refund test signature update) | passed |
 | `wsl bash -lc 'cd /mnt/d/sdkwork-space/sdkwork-account && cargo check -p sdkwork-account-repository-sqlx --tests'` (after ledger replay owner-scope change) | passed |
 | `wsl bash -lc 'cd /mnt/d/sdkwork-space/sdkwork-merchandise && cargo check -p sdkwork-merchandise-web-support --tests'` (after web subject scope resolution) | passed |
+| `wsl bash -lc 'cd /mnt/d/sdkwork-space/sdkwork-payment && cargo check -p sdkwork-payment-repository-sqlx --tests'` (after exact concrete organization scope migration in repository and route edits) | passed (pre-existing warning only) |
+| `wsl bash -lc 'cd /mnt/d/sdkwork-space/sdkwork-payment && cargo test -p sdkwork-payment-repository-sqlx --lib'` (after exact scope + config fail-closed changes) | 134 passed, 0 failed (PostgreSQL integration tests skipped without `SDKWORK_DATABASE_TEST_POSTGRES_URL`) |
+| `wsl bash -lc 'cd /mnt/d/sdkwork-space/sdkwork-payment && cargo test -p sdkwork-payment-repository-sqlx --test payment_scope_sql_standard'` | 1 passed, 0 failed (source guard rejects nullable organization sentinel in migrated payment files) |
 | `node sdkwork-specs/tools/check-tenant-isolation-sql.mjs --workspace .` | currently reports `ok` for 140 roots, but does not flag `organization_id = '0' AND $N IS NULL` or many owner-less joins documented above — scanner gap is itself an open finding |
 | `node sdkwork-specs/tools/check-api-operation-patterns.mjs --workspace sdkwork-payment` | `api operation patterns check passed` for audited payment tree; does not cover the ownership gaps above |
 
