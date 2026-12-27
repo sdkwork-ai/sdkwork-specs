@@ -1,7 +1,7 @@
 # SDKWork Database Contract Standard
 
-- Version: 3.6
-- Scope: PostgreSQL-first authoritative server persistence, SQLite client-local persistence, relational database contracts, schema registry inputs, table naming, canonical field definitions and cross-schema type consistency, logical/physical data types, large payload/snapshot separation for high-volume list and statistics tables, tenant and subject isolation, multi-tenant organization data ownership and CRUD scope, sellable/product/goods ownership, tenant-shared assets, encryption/key protection, query construction and routine security, durable storage and change durability, data-integrity checks, sargable query and index access-path optimization, statistics/index maintenance and write-amplification control, query-plan budgets and regression evidence, capacity/partitioning/retention/offboarding, reconciliation, HA/replication/failover, backup/PITR/restore, indexes, transactions, schema evolution, online production DDL, repository access, lifecycle orchestration, high availability, operational observability, and database readiness for commercially deliverable SDKWork-owned systems
+- Version: 3.7
+- Scope: PostgreSQL-first authoritative server persistence, SQLite client-local persistence, relational database contracts, schema registry inputs, table naming, canonical field definitions and cross-schema type consistency, logical/physical data types, large payload/snapshot separation for high-volume list and statistics tables, tenant and subject isolation, multi-tenant organization data ownership and CRUD scope, sellable/product/goods ownership, tenant-shared assets, encryption/key protection, query construction and routine security, durable storage and change durability, data-integrity checks, sargable query and index access-path optimization, statistics/index maintenance and write-amplification control, query-plan budgets and regression evidence, graded 500 ms slow-query logging/database performance monitoring and log output contract, capacity/partitioning/retention/offboarding, reconciliation, HA/replication/failover, backup/PITR/restore, indexes, transactions, schema evolution, online production DDL, repository access, lifecycle orchestration, high availability, operational observability, and database readiness for commercially deliverable SDKWork-owned systems
 - Related: `API_SPEC.md`, `PAGINATION_SPEC.md`, `SUBJECT_ID_SPEC.md`, `DATABASE_FRAMEWORK_SPEC.md`, `DATABASE_SPEC_PROCESS_SHARED_POOL.md`, `SCHEMA_REGISTRY_SPEC.md`, `PAYMENT_SCOPE_SPEC.md`, `APPLICATION_FACTORY_DEPLOYMENT_SPEC.md`, `MIGRATION_SPEC.md`, `SECURITY_SPEC.md`, `PRIVACY_SPEC.md`, `WEB_BACKEND_SPEC.md`, `RUST_CODE_SPEC.md`, `TEST_SPEC.md`
 - Canonical location: `DATABASE_SPEC.md` in the `sdkwork-specs` standards root
 
@@ -593,6 +593,122 @@ Rules:
 | Write amplification and index footprint budgeting | Each index justified by a query/constraint; remove overlapping/unused indexes; include index growth in capacity (`10.1`, `10.3`, `DB189`). |
 | Bounded resource settings and pool governance | Per-role timeouts, `work_mem`/temp limits, prepared-statement/pool semantics, noisy-neighbor isolation (`10.3`, `20.6`, `DB143`, `DB147`, `DB190`). |
 | Partition pruning and maintenance | Typed partition-key bounds, no function on partition key, verified prune plans (`10.3`, `section 23.1`). |
+| Slow-query logging and latency tiering | Every statement over the 500 ms default threshold emits a graded structured record; successful slow queries stay `WARN`, failed/timeout diagnostics correlate with the single outer `ERROR` (`10.6`, `LOG_SPEC.md` §11.1, `DB191`–`DB194`). |
+| Database performance monitoring and redacted fingerprints | Duration histogram, slow-query/failure counters, p95/p99 and timeout/deadlock/spill/pool alerts; normalized fingerprint/template without raw SQL or bind values (`10.6`, `OBSERVABILITY_SPEC.md` §3, `DB194`–`DB196`). |
+
+### 10.6 Slow Query Logging And Database Performance Monitoring
+
+Every SQL statement executed through the approved database framework, process pool, repository
+adapter, generated query layer, migration/seed runner, or database ops CLI is part of the
+performance-monitoring contract. The default slow-query threshold is **500 ms**; a statement that
+exceeds the threshold is recorded as a structured, graded slow-query log record and counted in
+database performance metrics so tuning can locate the exact query shape, plan, access path,
+workload class, and request trace.
+
+Rules:
+
+- **Instrumentation and timing.** The framework/pool wrapper `MUST` measure every executed SQL
+  statement with a monotonic clock from statement dispatch to completion, cancellation, timeout, or
+  full result-stream consumption. `durationMs` `MUST` include server execution and result
+  transfer/consumption time; connection-pool acquire wait `MUST` be measured separately as
+  `sdkwork.db.pool_acquire_wait_ms` (pool wait above the latency budget is its own saturation
+  signal, not substituted into statement duration). Raw SQL, ORM/query-builder execution, batch
+  loops, `COPY`, transaction control, DDL/migrations, seeds, backfills, workers, and client-local
+  SQLite runtime adapters `MUST` use the same instrumentation surface (`DB191`, `DB197`).
+- **Default threshold and configuration.** Slow-query logging `MUST` be enabled by default in
+  every server profile (`test`, `staging`, `demo`, `production`); the default threshold is 500 ms.
+  A workload may lower its threshold for a stricter latency class (`P0`/`P1`), but raising the
+  threshold above 500 ms requires a dated, approved exception with owner and removal milestone.
+  The effective configuration keys are
+  `SDKWORK_DATABASE_SLOW_QUERY_LOG_ENABLED` (default `true`),
+  `SDKWORK_DATABASE_SLOW_QUERY_THRESHOLD_MS` (default `500`),
+  `SDKWORK_DATABASE_SLOW_QUERY_SEVERE_MS` (default `1000`), and
+  `SDKWORK_DATABASE_SLOW_QUERY_CRITICAL_MS` (default `5000`). Values `MUST` be positive integer
+  milliseconds ordered `threshold < severe < critical`; invalid configuration fails startup/validation
+  rather than disabling observability silently.
+- **Graded tiers.** Every statement with `durationMs > threshold` `MUST` emit one structured record
+  in the tier below (using the configured values when stricter). Tiers never invent a new log level:
+  `level` follows `LOG_SPEC.md` §4, and a successful slow query is `WARN` (degraded-but-serving),
+  never `ERROR` merely for latency.
+
+  | Tier | Default duration | `level` | `event` | Operational behavior |
+  | --- | --- | --- | --- | --- |
+  | `slow` | `> 500 ms` and `<= 1000 ms` | `WARN` | `db.query.slow` | One record per statement; counted in slow-query metric; dashboard/trend review. |
+  | `severe` | `> 1000 ms` and `<= 5000 ms` | `WARN` | `db.query.slow` | One record per statement; metric + alert evaluation against query latency budget. |
+  | `critical` | `> 5000 ms` | `WARN` | `db.query.slow` | One record per statement; metric + pageable alert; plan/index investigation required. |
+
+  A failed, timed-out, or cancelled statement `MUST` emit a `db.query.failed` diagnostic record
+  carrying the `error` object, `durationMs`, and slow-tier/threshold attributes when it exceeded the
+  threshold (`WARN` in a request/job where an outer boundary owns the single authoritative `ERROR`
+  per `LOG_SPEC.md` §4; `ERROR` only when the database call is itself the failure boundary, such as
+  a CLI, migration, or standalone worker). The outer boundary `MUST` still emit its one
+  authoritative `ERROR` with the same `traceId`; the records correlate rather than duplicate stacks.
+- **Required slow-query record contract.** Every `db.query.slow` record `MUST` follow
+  `LOG_SPEC.md` §2–§5 and §11.1: NDJSON `sdkwork.log.v1` envelope, required service/environment/
+  instance/logger/timestamp fields, stable `event`, `durationMs`, `message` without SQL/row data,
+  `traceId`/`operationId` where available, and `attributes` containing `db.system`,
+  `db.namespace` (bounded allowlisted logical database/schema, never a DSN/host/credential),
+  `db.operation.name`, optional single `db.collection.name` (normalized schema identifier),
+  `sdkwork.db.query_fingerprint` (`sha256:<64 hex>` of the normalized parameterized SQL),
+  optional bounded `sdkwork.db.query_template` (normalized SQL with literals replaced by `$n`
+  placeholders, comments/whitespace/literals stripped, `<= 1024` UTF-8 bytes),
+  `sdkwork.db.workload_class` (`interactive`/`batch`/`migration`/`maintenance`/`health`),
+  `sdkwork.db.slow_query.tier`, `sdkwork.db.slow_query.threshold_ms`, optional
+  `sdkwork.db.rows_returned`, optional `sdkwork.db.pool_acquire_wait_ms`, optional
+  `sdkwork.db.plan_fingerprint`/bounded redacted `sdkwork.db.plan_summary` when plan capture is
+  declared. `tenantId`/`organizationId` may appear only as safe server-resolved opaque ids where
+  privacy policy permits (`LOG_SPEC.md` §3, §10), never as metric labels.
+- **Redaction and output safety.** Slow-query logs `MUST NOT` contain raw SQL text, bind values,
+  literals, comments, DSNs, usernames/passwords, tokens, payloads, result rows, PII, or
+  parameterized values embedded in template text. Normalization and redaction `MUST` happen at
+  emission through the shared logger/redactor allowlist (`LOG_SPEC.md` §10–§11); writing a separate
+  file, custom stream, or private JSON format bypassing the host logger is forbidden. `WARN`/`ERROR`
+  records go to stderr as single-line UTF-8 JSONL per `LOG_SPEC.md` §2, bounded to the record cap,
+  with no ANSI/multiline content. A logger/redactor/shipper failure `MUST NOT` change the query
+  result or crash the request, `MUST` be observable, and `MUST NOT` emit unredacted fallback text;
+  the slow-query instrumentation `MUST NOT` log its own diagnostic queries recursively (`DB192`,
+  `DB193`).
+- **Volume control without silent loss.** Every statement exceeding the threshold `MUST` increment
+  a metric; slow-query records `MUST NOT` be silently sampled away. If log-pipeline protection
+  requires rate limiting, it `MUST` preserve the first occurrence per
+  `(fingerprint, tier, workload_class)` per window, emit a counted summary record (`db.query.slow`
+  with `attributes.suppressedCount` and `attributes.suppressionWindowMs`) and a suppression metric,
+  and `critical` records `MUST NOT` be suppressed without that counted summary and alert. Default
+  framework configuration does not sample slow-query records (`DB194`).
+- **Performance monitoring metrics.** The database framework/adapter `MUST` export (in addition to
+  logs) a low-cardinality database performance metric set following `OBSERVABILITY_SPEC.md` §3:
+  - `sdkwork_db_query_execution_duration_seconds` histogram with buckets covering 50 ms through
+    60 s (at least `0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 30, 60`);
+  - `sdkwork_db_slow_query_total` counter by bounded labels (`outcome`, `tier`,
+    `workload_class`); and `sdkwork_db_query_failure_total` counter by bounded labels
+    (`workload_class`, `reason` such as timeout/cancelled/deadlock/error);
+  - existing pool saturation/acquire-wait/health metrics (`DATABASE_SPEC_PROCESS_SHARED_POOL.md`,
+    `OBSERVABILITY_SPEC.md`).
+  Metric labels `MUST NOT` contain SQL text, query fingerprints/templates, table/column names,
+  tenant/user ids, or unbounded values; logs carry fingerprint/trace detail. Alerts `MUST` cover
+  sustained slow-query rate, `critical`-tier occurrence, p95/p99 above the query budget, timeouts/
+  deadlocks, temp spill, and pool saturation/acquire wait (`DB195`).
+- **Tuning and investigation workflow.** Slow-query records and metrics `MUST` provide the fields
+  needed to locate and tune the statement: timestamp/level/event, `traceId`/`operationId`,
+  workload class, `durationMs`, tier/threshold, normalized fingerprint/template, operation name,
+  optional table/collection, rows returned, pool acquire wait, and optional plan fingerprint/summary.
+  Performance reviews/runbooks `MUST` use top-N slow-query fingerprints/tiers alongside
+  `pg_stat_statements` (or managed equivalent) normalized statistics and representative
+  `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` evidence (`section 10.4`), leading to an index,
+  predicate, partition, query-shape, statistics, pool, or capacity remediation with verification.
+  Server-side PostgreSQL `log_min_duration_statement`, `log_statement`, and `auto_explain` `MAY` be
+  used as supplementary diagnostics only when access/redaction/retention are approved and raw SQL/
+  bind values are not exported to shared logs; they `MUST NOT` replace the framework's normalized
+  slow-query records or leak credentials/parameters (`DB196`, `DB197`).
+- **Verification.** Framework contract tests `MUST` prove: a statement exceeding 500 ms emits one
+  structured `db.query.slow` record with the right tier/level and required attributes; thresholds/
+  tiers honor stricter configured values and reject invalid ordering; failed/timeout/cancelled
+  statements carry `db.query.failed`, `error`, and slow attributes without duplicating the outer
+  `ERROR`; query templates are normalized with literals/binds/DSNs/secrets absent; metrics histogram/
+  counters increment; rate-limit summary is counted; logger failure does not alter query results;
+  and the framework never recursively logs its own writer. Non-production/demo/test profiles exercise
+  the same output shape, and release evidence includes slow-query monitoring verification and a
+  runbook/dashboard entry (`DB198`).
 
 ## 11. Constraints And Referential Integrity
 
@@ -1385,6 +1501,10 @@ Rules:
   `section 10.2`); column-side casts/functions, leading-wildcard search on hot tables, unindexed
   filters/sorts, and page queries that scan/sort history before `LIMIT` are query-shape defects,
   not accepted tuning outcomes.
+- Every executed statement exceeding 500 ms `MUST` emit the graded slow-query log and increment
+  performance counters per `section 10.6` and `LOG_SPEC.md` §11.1; a workload may lower the
+  threshold, but raising it above 500 ms requires a dated exception. Slow-query records carry
+  normalized fingerprints/templates and trace correlation, never raw SQL or bind values.
 
 ## 21. Multi-Language Implementation Contract
 
@@ -1724,6 +1844,14 @@ CI, schema linters, migration tools, or repository audits `SHOULD` implement the
 | DB188 | MUST | Bulk load/backfill/migration runs `ANALYZE` on affected tables and validates counts/checksums; skewed or correlated predicates use raised column statistics and/or extended statistics (`CREATE STATISTICS`); actual/estimated plan deviation beyond the declared factor triggers statistics/index/query review. |
 | DB189 | MUST | Fillfactor/autovacuum/HOT tuning, index creation/removal/reindex, and bloat/vacuum remediation are based on measured bloat/update/IO evidence; index footprint and write amplification are accounted for in capacity; invalid/duplicate/unused indexes and vacuum/analyze freshness are monitored and remediated; large-table maintenance uses online/concurrent strategies. |
 | DB190 | SHOULD | Application queries run with bounded per-role pool size, `statement_timeout`/`lock_timeout`/`idle_in_transaction_session_timeout`, `work_mem`/temp limits, and declared prepared-statement/pooler semantics; `pg_stat_statements`/slow-query fingerprints are normalized and redacted, and regression trends are reviewed before release. |
+| DB191 | MUST | Every SQL statement executed through the approved database framework/pool/repository adapter/migration/seed/ops path is timed with a monotonic clock from dispatch to completion/error/stream-close; slow-query logging is enabled by default in server profiles with a 500 ms default threshold (may be lowered; raising above 500 ms requires a dated exception); `durationMs` and pool acquire wait are measured separately. |
+| DB192 | MUST | Successful statements exceeding the threshold emit one graded `WARN` `db.query.slow` record with a tier (`slow` default >500–1000 ms, `severe` >1000–5000 ms, `critical` >5000 ms or configured stricter boundaries); failed/timeout/cancelled statements emit `db.query.failed` with `error`/slow attributes (`WARN` diagnostic when an outer boundary owns the single `ERROR`, `ERROR` when the database call is the failure boundary); no sixth log level and no `ERROR` merely for successful-query latency. |
+| DB193 | MUST | Slow-query records use the `LOG_SPEC.md` §2–§5/§11.1 NDJSON envelope and shared logger/redactor (stderr for WARN/ERROR, bounded single-line JSON, no private sink/format) with `db.system`, bounded `db.namespace`, `db.operation.name`, optional normalized `db.collection.name`, required `sdkwork.db.query_fingerprint`, optional bounded normalized `sdkwork.db.query_template` (`$n` placeholders, literals/comments removed, <=1024 bytes), workload class, tier, threshold, duration, rows/pool wait/plan attributes optional; validates/no DSN, credentials, tokens, payloads, PII, bind values, or raw SQL; logger failure never changes query results or emits unredacted fallback and never recursively logs itself. |
+| DB194 | MUST | Every over-threshold statement increments a slow-query metric and is not silently sampled away; rate limiting preserves first occurrence per fingerprint/tier/workload window, emits a counted summary (`suppressedCount`/`suppressionWindowMs`) and suppression metric, and never suppresses `critical` records without counted summary/alert; fingerprint is a stable `sha256:` of normalized parameterized SQL; records/metrics correlate via traceId/operationId. |
+| DB195 | MUST | Database framework/adapter exports low-cardinality performance metrics per `OBSERVABILITY_SPEC.md`: duration histogram buckets covering 50 ms–60 s including 0.5/1/2/5/10/30, slow-query counter by outcome/tier/workload class, query-failure counter by workload class/reason, plus pool saturation/acquire-wait metrics; metrics contain no SQL text, fingerprints/templates, table/column names, tenant/user ids, or unbounded labels; alerts cover slow-query rate, critical tier, p95/p99 budget breach, timeout/deadlock, temp spill, and pool saturation. |
+| DB196 | MUST | Server-side PostgreSQL slow/log settings (`log_min_duration_statement`, `log_statement`, `auto_explain`) are supplementary only, disabled by default or restricted with approved redaction/access/retention; they never export raw SQL/bind values to shared logs and never replace framework normalized slow-query logging or `pg_stat_statements` trend review. |
+| DB197 | MUST | Slow-query instrumentation covers repository/ORM/query-builder/batch/COPY/transaction/migration/seed/backfill/worker/ops-CLI paths and declared client-local SQLite runtime paths through one framework adapter surface; workload classes are declared (`interactive`/`batch`/`migration`/`maintenance`/`health`); tuning reviews use top-N slow fingerprints/tiers with `pg_stat_statements` and representative `EXPLAIN` evidence to drive index/predicate/partition/query/statistics/pool remediation. |
+| DB198 | MUST | Framework contract tests cover 500 ms trigger, tier/level mapping, stricter configured thresholds and invalid-order rejection, required attributes, failed/timeout diagnostics without duplicate authoritative `ERROR`, normalized template/fingerprint redaction (no binds/DSN/secrets/raw SQL), metric increments, rate-limit counted summary, logger-failure isolation/no recursive logging, and both request and worker/migration paths; release evidence includes slow-query monitoring verification and a dashboard/runbook entry. |
 
 ### 26.1 Organization Scope Classification
 
@@ -1834,6 +1962,7 @@ New table review:
 - [ ] Field definitions and types are consistent with section 8.4: canonical physical type per field family, exact FK/join type match, explicit nullability/default, `TIMESTAMPTZ` instants, `BOOLEAN` flags, one enum representation, exact numeric/money representation, bounded `JSONB`, and no legacy type variants in new DDL.
 - [ ] Predicates are sargable (bare indexed columns, typed binds, half-open timestamp bounds, no leading-wildcard search on hot tables), lists resolve the page before joins, and query shapes avoid N+1, unbounded `COUNT(*)`, deep `OFFSET`, and sort/hash spill.
 - [ ] P0/P1 and high-growth query evidence includes representative `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` across parameter skew and both login scopes, reviewed against section 10.4 budgets; bulk load/backfill runs `ANALYZE` and statistics/index maintenance evidence exists.
+- [ ] Slow-query monitoring follows section 10.6 and `LOG_SPEC.md` §11.1: statements over the default 500 ms threshold emit graded `db.query.slow` records (`slow`/`severe`/`critical`) or `db.query.failed` diagnostics, normalized fingerprint/template with no raw SQL/binds, metrics histogram/counters and alerts, counted volume control, and framework contract tests/dashboard/runbook entries.
 - [ ] Large JSONB/TEXT/BYTEA request/response bodies, snapshots, metadata, and provider payloads are classified per section 13.1.1; list/statistics rows keep only typed scalar projections and scoped detail rows hold the payload.
 - [ ] List/search/summary/statistics SQL uses explicit columns, never `SELECT *`, never payload/detail reads or JSON extraction in hot filters/sorts/aggregates, and stays page-bounded before joins.
 - [ ] Detail rows are keyed by parent id plus `tenant_id`/`organization_id` (and owner/user scope when applicable), written atomically with the hot row, retired atomically with retention, and fetched only by a scoped detail endpoint.
@@ -1899,6 +2028,9 @@ Forbidden or migration-only patterns:
 - Deep `OFFSET` on fast-growing lists, unbounded `COUNT(*)`/window/`DISTINCT` over history on `P0`/`P1` paths, sort/aggregate-before-`LIMIT`, per-row N+1 hydration, unbounded `IN` lists or batch sweeps, and per-row bulk writes.
 - Claiming query performance from empty/small development data, pinning brittle planner node trees in tests, omitting `ANALYZE` after bulk loads, ignoring actual-vs-estimated plan drift, or keeping a permanent undated performance exception.
 - Dropping a primary-key/unique-constraint index directly, ignoring failed `CONCURRENTLY` invalid indexes, or maintaining an unbounded index footprint without write-amplification and capacity evidence.
+- Disabling or raising the 500 ms slow-query threshold without a dated exception, emitting raw SQL/bind values/DSN/credentials/payloads/PII in slow-query logs, or logging successful slow queries as `ERROR` merely for latency.
+- Writing slow-query logs to a private file/format bypassing the host logger/redactor, silently sampling away slow-query records, suppressing `critical` records without a counted summary/metric, or allowing logger failure to change the query result or recursively log itself.
+- Relying only on server-side `log_min_duration_statement`/`log_statement`/`auto_explain` raw dumps or `pg_stat_statements` without normalized framework slow-query records, low-cardinality metrics, and slow-query alerts/tuning workflow.
 
 ## 29. Adoption Route
 
@@ -2144,6 +2276,7 @@ Rules:
 - Health signals `SHOULD` include latency, acquire timeout, pool size, active connections, idle connections, migration version, and drift status.
 - PostgreSQL health and operations `SHOULD` include server version, recovery/primary role, replica lag when used, transaction-id age, long transactions, blocked/locking sessions, deadlocks, statement/lock timeouts, temporary-file spill, WAL/replication pressure, autovacuum/analyze freshness, and backup/restore evidence without exposing SQL text or secrets.
 - `pg_stat_statements` or an approved managed equivalent `SHOULD` support normalized query performance analysis. Raw SQL, bind values, tenant ids, tokens, secrets, and sensitive payloads `MUST NOT` become unbounded metric labels or logs.
+- Every database-owning runtime `MUST` expose the slow-query logging and performance-monitoring contract of section 10.6 and `LOG_SPEC.md` §11.1: timed statement execution, 500 ms default threshold with graded tiers, redacted fingerprint/template slow logs, histogram/counters, and tuning alerts. Production dashboards/runbooks `MUST` surface slow-query top-N fingerprints, tiers, and plan-remediation workflow.
 - Schema changes `MUST` use managed migrations or an approved lifecycle framework; ad hoc manual SQL is allowed only as a documented incident action with post-incident reconciliation.
 - Application roots with relational databases `MUST` provide the standard `database/` asset structure required by `DATABASE_FRAMEWORK_SPEC.md`.
 - Lifecycle orchestration `MUST` use `sdkwork-database` or an approved compatible adapter; applications must not maintain a competing lifecycle engine.
@@ -2199,6 +2332,7 @@ A compliant SDKWork database design keeps these contracts stable:
 - `idempotency_key`, `external_event_id`, and `payload_hash` define retry and event consistency.
 - Query contracts, indexes, and pagination prevent unbounded runtime scans.
 - One canonical logical/physical type per shared field family, exact FK/join type equality, sargable predicates, bounded index access paths, fresh statistics, measured maintenance/bloat tuning, and representative query-plan budgets keep performance predictable rather than depending on empty-dataset plans or implicit casts.
+- Every statement exceeding 500 ms is recorded as a graded, redacted `db.query.slow`/`db.query.failed` record with normalized fingerprint/template and correlated to metrics and request trace, so tuning starts from exact query-shape evidence rather than raw SQL dumps or guesswork.
 - PostgreSQL-native constraints, transactions, plans, roles, migrations, backup/restore, and observability protect authoritative data.
 - SQLite profile isolation, local security, short transactions, corruption recovery, and explicit sync contracts protect client-local data without pretending it is server authority.
 - Structure evolution, schema registry, drift checks, and review evidence keep the standard enforceable over time.
