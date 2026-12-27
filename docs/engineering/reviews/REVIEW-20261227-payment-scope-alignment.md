@@ -256,6 +256,11 @@ Align every commerce module with the payment ownership standard:
 - Repository SQL: recharge exchange-rate joins bind `rule.tenant_id`/`organization_id`; demand-claim event inserts/reads bind exact owner; order cancellation inserts and admin list reads bind exact owner. `DemandClaimEventInsert` now carries `organization_id`.
 - Verified: `node tests/contract/0049_order_structural_owner_scope.contract.test.mjs` passed; `check-database-framework-standard.mjs --root .` passed; `check-tenant-isolation-sql.mjs --root .` ok; `cargo check -p sdkwork-order-repository-sqlx --tests` passed (warnings only). Live PostgreSQL execution was not run.
 
+### 2.31 `sdkwork-cloudrouter` admin team-subscription lookup fails closed on owner mismatch
+
+- `fetchMembershipsAdminTeamSubscription(organizationId)` now trims the target organization id, returns `undefined` for blank input without querying the backend, and returns a subscription only when the returned row's `organizationId` matches the requested organization; it no longer falls back to `items[0]` from a mismatched owner.
+- Verified: `pnpm --dir apps/sdkwork-cloudrouter-pc exec vitest run admin-team-seats-service.runtime.test.ts --config vite.config.ts --configLoader native --pool vmThreads --mode standalone.test` passed (14 tests, including new mismatch/blank-owner cases).
+
 ## 3. Critical Open Findings (Blocking Full Alignment)
 
 ### 3.1 Ownership snapshots are absent across payment, order, and membership
@@ -316,7 +321,7 @@ Align every commerce module with the payment ownership standard:
   - Residual DDL provider wiring: owner-inclusive payment-control-plane/payment-reconciliation keys and contracts landed in §2.21; the database route resolver now takes priority over static registries when configured (§2.22), but provider runtime bootstrap still preloads only the platform/tenant-global subject and has no per-organization lazy account preload; no payment admin list fallback is declared (exact-owner reads only).
   - Admin Payment Center UI shows only `ownerUserId`; no payment scope, data owner, config owner/fallback marker, settlement beneficiary, or asset owner projection; H5 Payment domain setting calls accept no owner target.
   - Product Center admin UI re-exports generated product/SKU/category/brand/price-list types but never projects `organizationId` or read-only tenant-global status.
-  - Token Plan Membership admin UI trusts client-selected `organizationId`; `loadSubscription` falls back to `items[0]` when the requested organization has no match, and default selection uses the first organization. `bindOrganization(organizationId)` re-scopes a purchased team subscription after checkout without an explicit typed transfer contract. Plan/package/recharge/Token Plan catalog and checkout UI models omit owner/beneficiary projection.
+  - Token Plan Membership admin UI still selects a target organization by default (first loaded) and the admin team-subscription lookup no longer falls back to a mismatched row (?2.31). `bindOrganization(organizationId)` re-scopes a purchased team subscription after checkout without an explicit typed transfer contract. Plan/package/recharge/Token Plan catalog and checkout UI models omit owner/beneficiary projection.
   - During this review the `sdkwork-cloudrouter` working tree already contained unrelated uncommitted admin/team-seat and service edits from another workstream; this review did not modify or revert them.
 - Required by: `DATABASE_SPEC.md` §16.2/§16.3/§16.5; `PAYMENT_SCOPE_SPEC.md` §3/§8; `API_SPEC.md` §10.4.2.2.
 
