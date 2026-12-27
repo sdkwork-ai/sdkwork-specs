@@ -340,11 +340,11 @@ After the fixes above (and concurrent workspace fixes), the audit tool reports
 
 | Measure | Initial | Latest |
 | --- | ---: | ---: |
-| Tables parsed | 1,912 | 1,908 |
-| Columns | 31,597 | 31,418 |
+| Tables parsed | 1,912 | 1,910 |
+| Columns | 31,597 | 31,432 |
 | Explicit indexes | 4,292 | 4,548 |
 | Tenant-missing-index tables | 91 | 61 |
-| FK unindexed | 567 | 293 |
+| FK unindexed | 567 | 261 |
 | `COUNT(*) OVER()` files / repos | 71 / 16 | 70 / 15 |
 | `SELECT *` files / repos | 39 / 22 | 38 / 21 |
 | `OFFSET` files / repos | 199 / 52 | 199 / 52 |
