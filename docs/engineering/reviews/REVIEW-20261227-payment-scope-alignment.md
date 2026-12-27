@@ -141,6 +141,15 @@ Align every commerce module with the payment ownership standard:
 - Updated `postgres_webhook_ingestion.rs` and `backend_payment_admin_router.rs` conflict targets to the owner-inclusive keys and updated `tests/static/placeholder.test.mjs` to assert the new payment key shapes.
 - Residual: payment tables without `organization_id` (`commerce_payment_cashier_link`, `commerce_payment_cashier_token_setting`, child `commerce_payment_binding_product`) and ownership snapshot columns/tables remain open; live PostgreSQL migration execution was not run.
 
+### 2.14 `sdkwork-order` owner-inclusive unique keys
+
+- Added `database/migrations/postgres/0047_order_owner_inclusive_keys.up.sql` and appended its folded migration to `database/ddl/baseline/postgres/0001_order_baseline.sql`:
+  - Removed `COALESCE(organization_id, '0')` from account-value package code/idempotency, membership active-purchase-intent, order owner idempotency, refund-request idempotency, withdrawal-request idempotency, recharge-package idempotency/number, and Token Bank plan code/idempotency indexes.
+  - Added `organization_id` to cart-line cart/SKU, membership seat-refund obligation quote-line, fulfillment type, refund-request seat-shrink obligation, and demand-claim awarded/bidder indexes.
+- Updated cart-line and seat-refund obligation `ON CONFLICT` targets to the owner-inclusive keys and added `tests/contract/0047_order_owner_inclusive_keys.contract.test.mjs`.
+- Verified: database framework standard passed; contract test passed (16 indexes); `cargo check -p sdkwork-order-repository-sqlx --tests` passed; `organization_scope_sql_standard` passed; workspace tenant-isolation SQL scan passed (140 roots).
+- Residual: order dispatch task/worker/offer/material/stage/earning/event keys still lack `organization_id` (several child tables also lack an owner column and legacy unscoped dispatch worker queries still key on tenant+user); live PostgreSQL migration execution was not run.
+
 ## 3. Critical Open Findings (Blocking Full Alignment)
 
 ### 3.1 Ownership snapshots are absent across payment, order, and membership
@@ -176,7 +185,8 @@ Align every commerce module with the payment ownership standard:
 ### 3.5 Owner-inclusive keys, migrations, and seed re-ownership
 
 - `sdkwork-payment` owner-inclusive idempotency, provider-trade, refund, webhook, reconciliation, catalog/configuration unique indexes, and webhook/admin conflict targets landed (§2.13); DDL migration/baseline execution was not run against live PostgreSQL. Payment tables without `organization_id` (`commerce_payment_cashier_link`, `commerce_payment_cashier_token_setting`, `commerce_payment_binding_product`) remain.
-- Order/account/membership idempotency, provider trade, refund, webhook, fulfillment, and business-key uniqueness still omit `organization_id` in places, and some indexes use `COALESCE(organization_id, ...)`.
+- `sdkwork-order` order/config/catalog/cart/fulfillment/refund-request/demand-claim owner-inclusive keys and conflict targets landed (§2.14); dispatch task/worker/offer/material/stage/earning/event keys still omit `organization_id` in places, several dispatch child tables lack an owner column, and legacy unscoped dispatch worker queries remain; live PostgreSQL DDL execution was not run.
+- `sdkwork-account`/`sdkwork-membership` idempotency, provider trade, refund, webhook, fulfillment, and business-key uniqueness still omit `organization_id` in places, and some indexes use `COALESCE(organization_id, ...)`.
 - Legacy migrations backfill NULL `organization_id` to `'0'` unconditionally; payment seed `006_upgrade_bootstrap_templates.sql` re-owns bootstrap rows from `100002` to `0`; migration `0003_payment_attempt_provider_code.up.sql` adds nullable `provider_code` while baseline declares `NOT NULL`.
 - Ownership columns are `TEXT` in payment/order/membership while `PAYMENT_SCOPE_SPEC.md` §1 requires standard int64 SQL `BIGINT` storage; membership mixes raw IAM organization subjects with numeric projections.
 - Required by: `PAYMENT_SCOPE_SPEC.md` §1/§7; `DATABASE_SPEC.md` DB093/DB110/DB114/DB121.
@@ -247,6 +257,10 @@ The earlier workspace scan measured **276** occurrences of `organization_id = '0
 | `node sdkwork-specs/tools/check-database-framework-standard.mjs --root .` (payment after owner-inclusive keys) | `Database framework standard passed` |
 | `node --test tests/static/placeholder.test.mjs` (payment) | 4 passed, 1 pre-existing failure in unrelated seed profile list assertion; owner-inclusive key assertions passed |
 | `wsl bash -lc 'cd /mnt/d/sdkwork-space/sdkwork-payment && cargo check -p sdkwork-payment-repository-sqlx -p sdkwork-routes-payment-backend-api --tests'` (after owner-inclusive keys) | passed (pre-existing warnings only) |
+| `node sdkwork-specs/tools/check-database-framework-standard.mjs --root .` (order after owner-inclusive keys) | `Database framework standard passed` |
+| `node tests/contract/0047_order_owner_inclusive_keys.contract.test.mjs` (order) | passed (16 indexes) |
+| `wsl bash -lc 'cd /mnt/d/sdkwork-space/sdkwork-order && cargo check -p sdkwork-order-repository-sqlx --tests && cargo test -p sdkwork-order-repository-sqlx --test organization_scope_sql_standard'` (after owner-inclusive keys) | check passed; source guard 1 passed, 0 failed |
+| `node sdkwork-specs/tools/check-tenant-isolation-sql.mjs --workspace .` (after order owner-inclusive keys) | `tenant isolation SQL standard ok (140 root(s) scanned)` |
 
 ### 4.2 Follow-up gate requirements
 
