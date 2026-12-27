@@ -1,7 +1,7 @@
 # Schema Registry Composition Standard
 
-- Version: 1.0
-- Scope: compositional schema registry for SDKWork applications and reusable modules — table contracts, frontend field contracts, route classification, API operation overlays, and effective snapshot materialization
+- Version: 1.1
+- Scope: compositional schema registry for SDKWork applications and reusable modules — table contracts, canonical field/type metadata, query access-path metadata, frontend field contracts, route classification, API operation overlays, and effective snapshot materialization
 - Related: `DATABASE_SPEC.md`, `DATABASE_FRAMEWORK_SPEC.md`, `API_SPEC.md`, `APP_SDK_INTEGRATION_SPEC.md`, `COMPONENT_SPEC.md`, `WEB_FRAMEWORK_SPEC.md`, `QUALITY_GATE_SPEC.md`, `TEST_SPEC.md`
 - Framework implementation: `../sdkwork-web-framework/crates/sdkwork-web-schema-registry`, `../sdkwork-web-framework/tools/schema_registry/`, `../sdkwork-web-framework/specs/SCHEMA_REGISTRY_STANDARD.md`
 
@@ -176,6 +176,50 @@ Rules:
 - `source_refs` `MUST NOT` replace owner registry publication; they document cross-module lineage for guardians and manifests.
 - Base capability tables (`iam_*`, core `commerce_*`, `appstore_*`, catalog dictionary tables) `MUST NOT` appear as generated assembly-owned tables.
 
+### 4.4 Field/type and access-path metadata
+
+Table entries `MUST` carry the canonical field/type metadata of `DATABASE_SPEC.md` section 8.4 and the query access paths of `DATABASE_SPEC.md` section 10:
+
+```yaml
+- table: commerce_goods
+  domain: commerce
+  columns:
+    - name: id
+      logical_type: int64
+      physical_type: bigint
+      nullable: false
+      field_family: sdkwork_identity
+    - name: tenant_id
+      logical_type: int64
+      physical_type: bigint
+      nullable: false
+      field_family: tenant_scope
+    - name: organization_id
+      logical_type: int64
+      physical_type: bigint
+      nullable: false
+      default: 0
+      field_family: organization_scope
+  access_paths:
+    - purpose: list_by_owner_status
+      kind: list
+      columns: [tenant_id, organization_id, status, updated_at, id]
+      index: idx_commerce_goods_owner_status_updated
+      keyset_tiebreaker: id
+    - purpose: fk_owner_join
+      kind: reference
+      columns: [tenant_id, organization_id]
+      index: idx_commerce_goods_owner
+```
+
+Rules:
+
+- Shared/standard field families `MUST` declare their canonical `logical_type`, `physical_type`, nullability, default, and `field_family`; a registry entry whose type differs from another registry/table for the same family `MUST` fail composition (`DATABASE_SPEC.md` section 8.4, `DB171`–`DB181`).
+- Projection/read-model entries `MUST` preserve the source column's canonical physical type and field family, or declare an explicit compatible projection with its query cost; silently coercing a type across modules is forbidden.
+- Foreign-key/reference columns and joins `MUST` declare the exact type-compatible source/target columns and a supporting `reference`/FK index access path. An unindexed reference path fails composition for new/changed tables.
+- Each P0/P1 list, detail, search, aggregate, export, and queue-claim path `MUST` declare its access path columns, supporting index name/definition (composite order scope/equality -> range -> sort/keyset -> unique tie-breaker), and keyset tie-breaker where paginated. A payload/snapshot column `MUST NOT` appear as a list projection, filter, sort, or join access-path column (`DATABASE_SPEC.md` section 13.1.4).
+- The effective snapshot and generated schema manifest `MUST` retain field/type and access-path metadata; guardians fail when DDL, migrations, ORM/entity metadata, or generated API/SDK field types diverge from the registry declaration.
+
 ## 5. Ownership and Delivery Semantics
 
 ### 5.1 Table ownership
@@ -279,6 +323,8 @@ Release applications `MUST` pass:
 | Schema manifest | Generated manifest matches effective registry |
 | Schema guardian | No forbidden prefix duplication; projection rules respected |
 | Security/retention metadata | L2/L3 table contracts declare data classification, encryption/masking or access rule reference, retention/lifecycle owner, lineage, and large-payload detail separation/query-contract classification where required by `DATABASE_SPEC.md` sections 4, 13.1, 19.1, 22.1, 23.1, and 24.1 |
+| Field/type consistency | Canonical logical/physical type, nullability, default, and field family declared per shared column; no cross-table/module variants; FK/reference and projection types match exactly (`DATABASE_SPEC.md` section 8.4, `DB171`–`DB181`) |
+| Query access path and performance contract | P0/P1 list/detail/search/aggregate/export/queue paths declare filter/sort/join/keyset columns and a supporting composite/partial/covering index; no payload projection/filter/sort, column-side cast/function, deep `OFFSET`, or unindexed reference path (`DATABASE_SPEC.md` section 10, `DB182`–`DB189`) |
 | Frontend field audit | Page-critical fields map to registry columns or approved dependency contracts |
 | Frontend operation audit | Operations resolve to owned or dependency-owned surfaces |
 | Frontend contract guardian | Routes, SDK families, and mount evidence align |
@@ -313,6 +359,7 @@ Existing monolithic registries `SHOULD` migrate in this order:
 - [ ] Assembly registry declares only owned tables/projections plus `registry_dependencies`
 - [ ] `database/database.manifest.json` module order matches dependency order
 - [ ] Effective snapshots are generated, not edited
+- [ ] Table entries declare canonical field/type metadata and supporting access paths for every P0/P1 query; no mixed field-family types, unindexed reference joins, payload list projections, or column-side casts exist in composed registries
 - [ ] L2/L3 table contracts declare ownership/classification, retention/lifecycle owner, lineage, and large-payload/detail separation/query-contract classification where required by `DATABASE_SPEC.md`
 - [ ] Guardians pass with dependency import rather than duplication
 - [ ] Application tools delegate to `sdkwork-web-framework` composer

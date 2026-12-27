@@ -1,7 +1,7 @@
 # SDKWork Database Contract Standard
 
-- Version: 3.5
-- Scope: PostgreSQL-first authoritative server persistence, SQLite client-local persistence, relational database contracts, schema registry inputs, table naming, logical data types, large payload/snapshot separation for high-volume list and statistics tables, tenant and subject isolation, multi-tenant organization data ownership and CRUD scope, sellable/product/goods ownership, tenant-shared assets, encryption/key protection, query construction and routine security, durable storage and change durability, data-integrity checks, capacity/partitioning/retention/offboarding, reconciliation, HA/replication/failover, backup/PITR/restore, indexes, transactions, schema evolution, online production DDL, repository access, lifecycle orchestration, high availability, operational observability, and database readiness for commercially deliverable SDKWork-owned systems
+- Version: 3.6
+- Scope: PostgreSQL-first authoritative server persistence, SQLite client-local persistence, relational database contracts, schema registry inputs, table naming, canonical field definitions and cross-schema type consistency, logical/physical data types, large payload/snapshot separation for high-volume list and statistics tables, tenant and subject isolation, multi-tenant organization data ownership and CRUD scope, sellable/product/goods ownership, tenant-shared assets, encryption/key protection, query construction and routine security, durable storage and change durability, data-integrity checks, sargable query and index access-path optimization, statistics/index maintenance and write-amplification control, query-plan budgets and regression evidence, capacity/partitioning/retention/offboarding, reconciliation, HA/replication/failover, backup/PITR/restore, indexes, transactions, schema evolution, online production DDL, repository access, lifecycle orchestration, high availability, operational observability, and database readiness for commercially deliverable SDKWork-owned systems
 - Related: `API_SPEC.md`, `PAGINATION_SPEC.md`, `SUBJECT_ID_SPEC.md`, `DATABASE_FRAMEWORK_SPEC.md`, `DATABASE_SPEC_PROCESS_SHARED_POOL.md`, `SCHEMA_REGISTRY_SPEC.md`, `PAYMENT_SCOPE_SPEC.md`, `APPLICATION_FACTORY_DEPLOYMENT_SPEC.md`, `MIGRATION_SPEC.md`, `SECURITY_SPEC.md`, `PRIVACY_SPEC.md`, `WEB_BACKEND_SPEC.md`, `RUST_CODE_SPEC.md`, `TEST_SPEC.md`
 - Canonical location: `DATABASE_SPEC.md` in the `sdkwork-specs` standards root
 
@@ -433,6 +433,59 @@ Rules:
 - SQLite `STRICT` tables `SHOULD` be used when the supported SQLite runtime version and platform bindings provide consistent behavior.
 - Client-local money, quota, permission, entitlement, and server-owned status values are cached/projection values only. The server `MUST` ignore them as authority when processing a mutation.
 
+### 8.4 Field Definition And Type Consistency
+
+A column's semantic role defines exactly one canonical logical type and one canonical PostgreSQL physical representation. Physical type is part of the shared data contract, not an ORM, module, or language preference. One field family with several physical types produces implicit casts that disable indexes, breaks cross-module joins and constraints, makes generated SDKs and CDC projections disagree, and turns statistics and migration estimates unreliable.
+
+Canonical field-family map for new and migrated tables:
+
+| Field family / column pattern | Logical type | PostgreSQL physical type | Forbidden variants or mixing |
+| --- | --- | --- | --- |
+| SDKWork identity `id` and internal subject/reference columns `*_id` (`tenant_id`, `organization_id`, `user_id`, `owner_id`, `created_by`, `updated_by`, `deleted_by`, `*_parent_id`, `*_ref_id`) | `int64` | `BIGINT` | `TEXT`, `VARCHAR`, `UUID`, `INTEGER`, `SMALLINT`, `BIGSERIAL`, `SERIAL`, auto-identity; any mismatch against the referenced primary/unique key |
+| Declared opaque external/provider identifiers (`external_id`, `<provider>_*_id`) | `string` | `TEXT` or bounded `VARCHAR(n)` documented as opaque | Reusing the name of an internal SDKWork subject (`tenant_id`, `user_id`, `id`); serving as an internal join key to an `int64` table; mixing `UUID` and text for the same provider id |
+| Native `uuid` public/external identifier where the contract declares `UUID` | `uuid` | `UUID` | `TEXT`/`VARCHAR` UUID strings on new L2+ tables; mixed `UUID` and text copies of the same identifier |
+| Tenant/organization/owner scope and actor columns | `int64` | `BIGINT NOT NULL` (`organization_id` sentinel default `0`, section 6.10) | Nullable scope, `TEXT`/`VARCHAR`/`UUID` scope on new tables, numeric-string sentinels |
+| Instant columns `created_at`, `updated_at`, `deleted_at`, `archived_at`, `*_at`, expiry/lease/retry instants | `instant` | `TIMESTAMPTZ` (UTC, declared microsecond/second precision) | `TIMESTAMP`/`TIMESTAMP WITHOUT TIME ZONE` for instants, `TEXT` ISO/storage strings, epoch `BIGINT` unless declared external protocol; mixed `TIMESTAMPTZ`/text columns in one table |
+| Calendar date / business day columns (`*_date`, `*_day`) | `date` | `DATE` (plus declared timezone/calendar column when business-local) | Date strings stored as `TEXT` on new tables; casting timestamps with `::date` for range filters |
+| Boolean flags (`is_*`, `has_*`, `can_*`, `enabled`, `disabled`, `verified`, `locked`) | `boolean` | `BOOLEAN NOT NULL` with explicit default | `SMALLINT`/`INTEGER` `0`/`1`, `CHAR(1)` `Y`/`N`/`T`/`F`, text booleans, nullable boolean used as tri-state (use enum/state column or state timestamp) |
+| Enum/status/lifecycle state (`status`, `state`, `kind`, `type`, `*_mode`) | `enum` | One canonical representation per enum across the whole schema: constrained `TEXT`/`VARCHAR(n)` plus `CHECK`/dictionary, or integer code (`SMALLINT`/`INTEGER`) plus dictionary | Mixing `TEXT`, `VARCHAR(n)`, `SMALLINT`, `INTEGER`, or `BOOLEAN` for the same enum in different tables; reusing retired numeric/text values; unconstrained free text |
+| Money amount in integer minor units | `int64` (or declared `decimal`) | `BIGINT` minor units (or documented `NUMERIC(p,0)` where range exceeds `int64`), always paired with an explicit currency column | `REAL`, `DOUBLE PRECISION`, `FLOAT`, `MONEY`, major units, bare numeric without declared scale/currency correlation |
+| Rate, ratio, percentage, tax, score, exchange rate | `decimal` | `NUMERIC(p,s)` with declared precision, scale, rounding mode, and basis | Binary floating point, unbounded `NUMERIC`, mixed percent (`0-100`) and ratio (`0-1`) in the same column |
+| Counts, counters, quantities, sort order (`*_count`, `*_total`, `*_seq`, `sort_order`) | `int64` / `int32` | `BIGINT` for open-ended/high-growth counters; `INTEGER` only with a declared upper bound | Numeric text, floating point, mixed `INTEGER`/`BIGINT` for the same semantic across modules; negative values without `CHECK` |
+| Free-form text, names, labels, codes | `string` | `TEXT` by default; `VARCHAR(n)` only with a declared business/wire maximum enforced consistently; `CHAR(n)` only for fixed-width codes (for example ISO currency/country codes) | Habit `VARCHAR(255)` without declared limit, padded `CHAR(n)` for variable text, numeric/timestamp/boolean values stored as text for query/sort/join |
+| JSON extension/metadata/snapshot | `json` | `JSONB` (schema-versioned, bounded byte budget) | Plain `JSON` without input-text-preservation need; text-stored JSON; JSON-only storage for queryable/owner/status/amount/idempotency fields; blanket GIN index |
+| Binary content, key material, hash/digest | `binary` | `BYTEA` with declared byte budget, or object-storage key plus metadata columns | Base64 text without declared representation; mixed hex-text and `BYTEA` for the same digest field; unbounded inline binary on hot rows |
+| Duration / TTL / interval | `interval` or declared integer unit | `INTERVAL` or `BIGINT` seconds/milliseconds with the unit in the column name (`*_seconds`, `*_ms`) and `CHECK >= 0` | Unit-less integers, mixed second/millisecond values in one column, text durations on new tables |
+
+Rules:
+
+- Every shared field family in the table above `MUST` have exactly one logical type and one physical type across all tables, modules, migrations, ORM entities, repositories, schema-registry entries, CDC/search projections, and API/SDK mappings in a workspace schema. A module-local variant is a contract violation unless a dated exception records owner, affected columns, compatibility window, and normalization migration (`DB171`).
+- The schema contract (`contract/schema.yaml`, `table-registry.json`, or the composed schema registry) `MUST` declare each column's logical type, physical PostgreSQL type, nullability, default, and canonical field-family class. Schema lint compares baseline DDL, migrations, ORM/registry metadata, and generated SDK/OpenAPI mappings; a mismatch or new variant fails `db:validate` (`DB181`).
+- Foreign key, join, and composite-scope columns `MUST` have the exact physical type of the referenced key; `BIGINT` referencing `INTEGER`/`TEXT` or `TIMESTAMPTZ` joining text is forbidden. Cross-module subject references (`tenant_id`, `organization_id`, `user_id`, `owner_id`) use the same canonical type everywhere (`DB172`, `DB180`).
+- Query bind parameters and literals `MUST` carry the column's type (or an explicit server-side cast to the column type), not an implicit text/`bigint` mismatch. Casting the indexed column instead of the parameter (`CAST(tenant_id AS TEXT)`, `col::text`, `created_at::date`) is forbidden on hot paths; that predicate is not sargable (`section 10.2`, `DB182`).
+- Instants `MUST` use `TIMESTAMPTZ` in UTC. `TIMESTAMP WITHOUT TIME ZONE` is permitted only for a declared local wall-clock business value with its calendar/timezone contract; `TEXT`, epoch `BIGINT`, and naive timestamps for `created_at`/`updated_at`/`deleted_at`/`*_at` are L0/migration debt and `MUST NOT` appear in new or expanded columns (`DB173`).
+- Boolean flags `MUST` use `BOOLEAN NOT NULL` with an explicit default. Integer/text/char encodings and nullable booleans used as tri-state are forbidden; a tri-state needs a declared enum/status column, and deletion lifecycle uses `deleted_at` rather than a parallel `is_deleted` boolean (`DB174`).
+- Each enum/status field `MUST` select one canonical physical representation across the schema and document its codes, labels, lifecycle, default, unknown-value handling, and compatibility. `TEXT`/`VARCHAR(n)`/`SMALLINT`/`INTEGER`/`BOOLEAN` variants for the same enum are forbidden (`DB175`).
+- Money `MUST` use integer minor units (`BIGINT`) or a documented `NUMERIC(p,0)` with an explicit currency column; `REAL`, `DOUBLE PRECISION`, `FLOAT`, PostgreSQL `MONEY`, and major-unit storage are forbidden. Rates, percentages, tax, scores, and exchange rates `MUST` declare `NUMERIC(p,s)` precision, scale, rounding mode, and basis; binary floating point is forbidden for exact values (`DB176`).
+- Free text `MUST` use `TEXT` unless a declared maximum requires `VARCHAR(n)` with the same limit enforced in validation/API; `VARCHAR(255)` is not a default. Numeric, timestamp, boolean, and enum values `MUST NOT` be stored as text for comparison, sorting, or joins (`DB177`).
+- `JSONB` `MUST` remain bounded and schema-versioned. Plain `JSON` requires a documented reason to preserve input text; text-stored JSON on new tables, unbounded JSON, and JSON-only storage for filters, sorts, joins, owners, status, amounts, or idempotency keys are forbidden (`DB178`).
+- Every column definition `MUST` declare nullability and default explicitly. Required columns are `NOT NULL` with a deterministic default or bound value; nullable columns carry explicit semantics; nullable unique columns use a partial unique index; empty-string, zero, and `NULL` sentinels `MUST NOT` be mixed for one field. Adding a required column to a populated table uses expand/backfill/validate (`DB179`).
+- Normalizing an existing variant (for example `TEXT` id or timestamp to `BIGINT`/`TIMESTAMPTZ`) `MUST` follow the staged expand/add-column, bounded resumable backfill, dual-write/compatibility window, validated cutover, and contract sequence of `section 13.1.6` and `section 22`. In-place type rewrites on large hot tables, implicit cast shims left permanently in query paths, and type changes without consumer/backup evidence are forbidden. Legacy variant debt `MUST` be inventoried with owner, affected tables, and migration milestone; new tables and columns `MUST NOT` add more (`DB181`).
+- Client-local SQLite tables keep the SQLite type profile of `section 8.3`, but the logical type of each column `MUST` match its API/SDK/PostgreSQL counterpart; SQLite storage classes and bind values are validated and constrained before write.
+
+### 8.5 Field And Type Industry Alignment
+
+| Industry practice | SDKWork rule |
+| --- | --- |
+| Single data dictionary / metadata-governed schema | One canonical field-family type map and schema-registry declaration checked by `db:validate` (`8.4`, `DB171`, `DB181`). |
+| Foreign-key/join key type identity | Exact physical type equality for referenced keys and cross-module subject keys (`8.4`, `DB172`, `DB180`). |
+| Avoid implicit type conversion and type-affinity drift | Bind parameters typed to the column; no column-side casts in predicates; domain/range checks explicit (`8.4`, `10.2`, `DB182`). |
+| Exact numeric storage / avoiding binary floating point for money | Integer minor units or declared `NUMERIC(p,s)` with currency/scale contract (`8.4`, `section 14`, `DB176`). |
+| UTC temporal normalization and explicit business calendar | `TIMESTAMPTZ` for instants, `DATE` plus timezone for business-local dates (`8.4`, `section 15`, `DB173`). |
+| Explicit boolean/enum vocabularies with unknown-value compatibility | Native `BOOLEAN`; one canonical enum representation per enum with lifecycle/unknown handling (`8.4`, `section 12`, `DB174`, `DB175`). |
+| Text normalization and declared collation for identity fields | `TEXT` default, declared limits only, normalization/collation explicit for case-insensitive uniqueness (`8.4`, `section 11`, section 8.2). |
+| Bounded schema-versioned semi-structured data | `JSONB` bounded and versioned; queryable fields promoted to typed columns (`8.4`, `section 13`, `DB178`). |
+
 ## 9. Standard DDL Templates
 
 A standard table DDL `SHOULD` include:
@@ -447,22 +500,99 @@ A standard table DDL `SHOULD` include:
 
 DDL `MUST NOT` hide required columns behind ORM-only defaults that are absent from the actual database contract.
 
-## 10. Index Standard
+## 10. Index And Query Performance Standard
+
+### 10.1 Index Design Rules
 
 Rules:
 
 - Every index `MUST` serve a named query, uniqueness, integrity, lifecycle, or migration purpose.
+- Every `P0`/`P1` query contract `MUST` name the index access path for each declared filter, sort, join, and keyset predicate; a filter or join on a large or high-growth table without a supporting index is a contract violation (`DB185`).
 - Tenant-scoped list indexes `MUST` lead with `tenant_id` unless a documented query plan proves a different order is required.
 - Stable list ordering `SHOULD` include a unique tie-breaker such as `id`.
 - PostgreSQL B-tree is the default for equality, range, and ordered access. GIN, GiST, SP-GiST, BRIN, hash, expression, partial, covering (`INCLUDE`), full-text, vector, or extension-owned indexes `MUST` name the operator/query they accelerate and why B-tree is insufficient.
-- Composite index order `MUST` be derived from equality predicates, range predicates, sort order, selectivity, tenant isolation, and keyset pagination. Copying all filter fields into one wide index is not a design method.
-- Partial indexes `MUST` use predicates that the query can prove, such as `deleted_at IS NULL`; parameterized or mutable predicates that PostgreSQL cannot match reliably are forbidden.
-- Index-only scan assumptions `MUST` account for visibility-map behavior, write amplification, and vacuum health. `INCLUDE` columns `MUST` be justified by measured read benefit.
+- Composite index order `MUST` be derived from equality predicates, range predicates, sort order, selectivity, tenant isolation, and keyset pagination. Copying all filter fields into one wide index is not a design method. The default order is (1) equality/scope columns including `tenant_id`/`organization_id`, (2) one range column, (3) declared sort/keyset columns matching direction and `NULLS` ordering, (4) a unique tie-breaker such as `id`; columns after the first range column cannot serve a later sort (`DB183`).
+- A composite foreign key or scope-bearing reference `MUST` have a supporting index whose leading columns match the reference/join column order (`section 8.4`, `DB180`). Indexing only the single target id while queries and the constraint use `(tenant_id, organization_id, target_id)` is insufficient.
+- Partial indexes `MUST` use predicates that the query can prove, such as `deleted_at IS NULL` or a declared active-state set; parameterized or mutable predicates that PostgreSQL cannot match reliably are forbidden.
+- Expression indexes `MUST` use immutable expressions that match the query expression textually or by an equivalent node; a predicate rewritten with a different function, cast, or casing does not use the index. Expression or partial indexes `SHOULD` lead with the scope columns when the query binds scope.
+- Soft-delete uniqueness `MUST` use owner-inclusive unique indexes with the matching partial predicate, normally `(tenant_id, organization_id, <business key>) WHERE deleted_at IS NULL`; a non-partial unique index that blocks reuse of a deleted key is a defect unless the contract requires tombstone uniqueness.
+- Index-only scan assumptions `MUST` account for visibility-map behavior, write amplification, and vacuum health. `INCLUDE` columns `MUST` be narrow, query-required columns justified by measured read benefit; never include payload, snapshot, or wide metadata columns (`DB183`).
 - JSONB GIN indexes `MUST` select `jsonb_ops` or `jsonb_path_ops` from the actual containment/key query contract. A blanket GIN index on every JSONB column is forbidden.
-- Large-table PostgreSQL indexes `MUST` document online creation, lock impact, statement/lock timeouts, invalid-index cleanup, rollback/forward-fix, and monitoring. Production creation should use `CREATE INDEX CONCURRENTLY` when blocking writes exceeds the declared budget.
-- P0/P1 and high-growth queries `MUST` have representative PostgreSQL `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` evidence before release. Evidence records cardinality assumptions, scanned versus returned rows, execution time, buffer reads, sort/hash spill, and selected index; it `MUST NOT` pin an exact planner node tree as a brittle test.
-- Duplicate, unused, or queryless indexes `SHOULD` enter cleanup review.
-- Index removal `MUST` account for constraint ownership, replica/query consumers, seasonal traffic, and observation-window length. A zero counter after restart is not sufficient removal evidence.
+- BRIN is for declared large append-only/time-correlated tables with measured block-range correlation and range-scan contracts; hash indexes only for declared equality-only access; GiST/SP-GiST for declared range/geometric/full-text needs. No index type is chosen from habit.
+- Queue/outbox/worker claims `SHOULD` use a partial composite index on `(scope..., status, run_at, id)` (or the declared claim order) with `FOR UPDATE SKIP LOCKED`, bounded batch size, and completed/expired visibility filtering, not a separate index on every state column.
+- Redundant indexes `MUST` be removed in the same reviewed change that adds a replacement when the leading column list/operator class is duplicated and neither uniqueness, partial predicate, direction, nor constraint ownership differs. An index whose leading columns are fully covered by another usable index `SHOULD` be treated as a removal candidate (`DB189`).
+- Every index adds INSERT/UPDATE/DELETE, WAL, vacuum, and cache cost. New tables `SHOULD` stay within the declared index budget (normally at most the hot access paths plus uniqueness/FK support); a table exceeding the declared budget requires measured query benefit for each extra index and write-cost evidence (`DB189`).
+- Large-table PostgreSQL indexes `MUST` document online creation, lock impact, statement/lock timeouts, invalid-index cleanup, rollback/forward-fix, and monitoring. Production creation `MUST` use `CREATE INDEX CONCURRENTLY` outside an explicit transaction when a blocking build exceeds the declared write-stall budget; failed concurrent builds leave an invalid index that `MUST` be detected and dropped/recreated.
+- Index removal `MUST` account for constraint ownership, replica/query consumers, seasonal traffic, and observation-window length. A zero counter after restart is not sufficient removal evidence. Primary-key and unique-constraint indexes are owned by their constraint and are not dropped independently (`section 26`, `DB189`).
+
+### 10.2 Sargable Predicates, Query Shape, And Batching
+
+Rules:
+
+- Predicates on indexed columns `MUST` be sargable: the indexed column appears bare on one side of `=`, `<`, `<=`, `>`, `>=`, `BETWEEN`, or an `IN`/`= ANY` list. Functions, casts, arithmetic, `COALESCE`/`CASE`, or concatenation around the column (`col::text`, `CAST(col AS TEXT)`, `LOWER(col)`, `col + 0`, `DATE(col)`) disable index access unless a matching expression index exists and is declared (`DB182`).
+- Bind parameters and literals `MUST` be typed to the column so PostgreSQL does not cast the column. A `TEXT` parameter compared to a `BIGINT`/`TIMESTAMPTZ`/`UUID` column, or `CAST($n AS TEXT)` against a numeric column, is a type-mismatch defect (`section 8.4`, `DB182`).
+- Leading-wildcard search (`LIKE '%term%'`, `ILIKE '%term%'`), regex evaluation, and text casts over large tables are forbidden on `P0`/`P1` paths unless backed by a declared full-text/trigram/prefix index and query contract. Use equality or prefix range for identifiers, and declared `tsvector`/GIN/full-text or trigram matching for search; `LIKE` is not equality.
+- Timestamp range filters `MUST` use half-open typed bounds on the bare column: `created_at >= $1 AND created_at < $2`. `date_trunc`, `::date`, `EXTRACT`, string formatting, or timezone casts on the indexed timestamp column are forbidden on hot paths; use a maintained time-bucket rollup, a generated column, or a matched expression index (`DB182`).
+- Tenant and organization scope predicates `MUST` stay bare and leading: `tenant_id = $1 AND organization_id = $2`. Wrapping scope columns in expressions, `COALESCE`, or string casts breaks scope-first indexes and isolation evidence.
+- `IN` lists, `= ANY($1)` batches, and hydrations `MUST` be bounded by a declared maximum (default 200 identifiers per statement, 500 only with measured plan evidence) and use typed parameter arrays or chunked batches. Dynamic SQL interpolation of an unbounded `IN` list is forbidden (`section 19.2`, `DB187`).
+- Lists/search/summaries `MUST` resolve the bounded page or keyset predicate first and join dimensions/rollups afterward for at most the page cardinality (`section 13.1.4`). Sorting, grouping, windowing, or scanning history before `LIMIT` is forbidden on `P0`/`P1` paths.
+- Queries `MUST` project explicit columns from hot rows; `SELECT *` is forbidden on runtime, list, migration, and CDC paths (`section 34`). Unbounded `COUNT(*)`, `DISTINCT` used to mask duplicate fan-out, `DISTINCT ON` over unbounded sets, window functions over history, and `ORDER BY` on an unindexed large set are forbidden on `P0`/`P1` paths (`DB184`).
+- Pagination `MUST` use keyset/seek predicates matching the declared composite index, for example `(updated_at, id) < ($cursor_updated_at, $cursor_id)` or an equivalent row-value comparison with matching direction and `NULLS` ordering. Deep `OFFSET` on high-growth tables is forbidden (`section 20.5`); `limit + 1` computes `has_more` without a full count, and total counts require a declared bounded, approximate, cached, or asynchronous rollup.
+- N+1 per-row queries are forbidden. Hydrate related rows by bounded page IDs in one batch, use `EXISTS` or a bounded join instead of per-row correlated subqueries/`IN (SELECT ...)`, and avoid `OR` predicates spanning different columns/tables unless an index-backed bitmap/union plan is measured (`DB184`, `DB187`).
+- Sorting and grouping on `P0`/`P1` paths `MUST` match a declared index order or a bounded in-memory set; `ORDER BY random()`/`RANDOM()` on large tables, unindexed `ORDER BY` on high-growth lists, and functions over partitioned/sorted columns are forbidden. Sorting by a payload/JSON field is forbidden (promote it to a typed column or rollup).
+- Nullable columns used in predicates `SHOULD` have an explicit `NULL` semantics contract and matching partial index when `IS NULL`/`IS NOT NULL` is a hot path. `NOT IN` over nullable/large sets, `<>` over most rows, and unbounded negative predicates are forbidden on hot paths.
+- Queues and outbox workers `MUST` claim bounded batches with a matching partial index and `FOR UPDATE SKIP LOCKED`, short transactions, idempotent state transition, and retry backoff; they `MUST NOT` scan all pending history or hold locks across remote work (`DB145`, `DB187`).
+- Bulk inserts/updates/loads/backfills `MUST` use bounded multi-row batches or `COPY`, single-statement upserts (`INSERT ... ON CONFLICT` against a matching unique index/constraint), and keyset-bounded UPDATE/DELETE loops; per-row round trips, unbounded DELETE/UPDATE sweeps, and long-lived transactions are forbidden (`DB143`, `DB187`).
+- JSON predicates over hot tables are forbidden (`section 13.1.3`). When a declared low-volume JSON query is required, it `MUST` match a declared expression or GIN index, be page-bounded, and avoid `CAST(jsonb_col AS TEXT) LIKE ...` full scans.
+- Maintained rollups/materialized views `MUST` have a refresh strategy (`REFRESH MATERIALIZED VIEW CONCURRENTLY` with the required unique index, incremental rollup, or async rebuild), declared freshness, and stable scoped reads; rebuilding an unbounded aggregate per request is forbidden (`section 24`).
+
+### 10.3 Statistics, Maintenance, Bloat, And Write Amplification
+
+Rules:
+
+- Every bulk load, backfill, large migration, or data redistribution `MUST` run `ANALYZE` (or `VACUUM (ANALYZE)`) on affected tables before query traffic depends on the new distribution, and `MUST` validate row counts/checksums (`DB188`).
+- Planner statistics `MUST` stay fresh: production monitors `last_autoanalyze`/`last_autovacuum` and dead-tuple/insert-modify ratios; high-churn or large tables `MUST` have measured per-table autovacuum/analyze thresholds rather than relying only on scaled server defaults (`DB188`, `section 23`).
+- Columns with skewed value distribution, correlated predicates, or high null fraction `SHOULD` use raised `ALTER COLUMN ... SET STATISTICS` and `CREATE STATISTICS` extended statistics when plans misestimate rows. Disabling the planner (`enable_seqscan = off`) or forcing a plan with query hints is not a substitute for statistics/index correctness unless a dated, bounded operational exception exists.
+- Query-plan evidence `MUST` compare estimated versus actual rows and buffers; a large misestimate (default review threshold beyond 10x on representative parameters) requires statistics refresh, extended statistics, predicate/index rewrite, or a documented partition/rollup design (`DB186`).
+- `fillfactor`, HOT update behavior, and per-table autovacuum settings `MUST` be justified by measured update churn, dead tuples, bloat, or HOT ratio. Keep frequently updated columns unindexed where possible so the update remains HOT; tuning without measured bloat/update evidence is forbidden (`section 13.1.5`, `DB189`).
+- Production monitors dead tuples, table/index/TOAST bloat, `last_autovacuum`/`last_analyze`, oldest transaction/xmin age, freeze/wraparound proximity, and transaction-ID consumption. Remediation (`VACUUM (ANALYZE)`, `REINDEX ... CONCURRENTLY`, partition maintenance) `MUST` be bounded, scheduled, and evidenced (`DB161`, `DB189`).
+- Index bloat, invalid indexes, duplicate/prefix-overlapping indexes, and unused indexes `MUST` be reviewed periodically and before adding new indexes; `REINDEX INDEX/TABLE CONCURRENTLY` is preferred over blocking rebuilds on hot tables (`DB189`).
+- Partition pruning `MUST` be verified in plans for every declared partition access path: predicates bind the partition key with typed static/parameter bounds and no function around the key. Partition/shard pruning failure on `P0`/`P1` paths is a plan regression.
+- Prepared statements/connection pooling `MUST` preserve the declared statement lifetime semantics: transaction-pooling proxies require declared unnamed/renamed prepared-statement handling, no session state dependence, and bounded session settings. `statement_timeout`, `lock_timeout`, `idle_in_transaction_session_timeout`, and workload `work_mem`/temp limits `MUST` be set per role (`section 20.6`, `section 32`, `DB143`, `DB147`).
+
+### 10.4 Query Plan Evidence, Budgets, And Regression Gates
+
+Rules:
+
+- Before release, `P0`/`P1` queries and every high-growth list, detail, aggregate, export, queue claim, or search query `MUST` have representative PostgreSQL `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` evidence on production-like cardinality and data distribution. Evidence `MUST` cover empty/typical/skewed-heavy-tenant/max-page parameter sets and both `TENANT` (`organization_id = 0`) and `ORGANIZATION` (positive) scopes where applicable (`DB078`, `DB186`).
+- Plan evidence `MUST` record chosen index/access path, estimated versus actual rows, loops, rows scanned versus returned, shared buffer hits/reads/dirtied, temp files/spill (sort/hash batches), execution time, and any sequential/full-index scan. The evidence is reviewed against declared query budgets; tests `MUST NOT` pin an exact planner node tree as a brittle assertion (`section 13.1.7`).
+- Default budgets for a single repository statement on reference hardware (a stricter contract budget overrides them; a documented dated exception with measured data may widen one):
+  - `P0`: p95 <= 50 ms; `P1`: p95 <= 200 ms; `P2`/`P3`: declared per operation (`PERFORMANCE_SPEC.md` section 3.1).
+  - `P0`/`P1` queries `MUST NOT` use a sequential scan or full unindexed scan on a table/partition larger than the declared bounded-reference size (default 10,000 rows), nor scan rows proportional to table history to return one bounded page.
+  - Rows examined per returned row `SHOULD` stay within 20x for indexed `P0`/`P1` page queries; exceeding it requires a declared explanation, rewrite, or narrower access path.
+  - `P0`/`P1` default-page queries `MUST NOT` spill sort/hash or temp files beyond the declared `work_mem` budget (target zero spill); `P2`/`P3` spill `MUST` be bounded and alerted.
+  - Planner actual/estimated row factor `SHOULD` stay within 10x on representative parameters; larger deviations trigger statistics/index/query review, not a silent waiver.
+- Plan evidence `MUST` be re-run after an index/predicate/join/type/partition/statistics change, a PostgreSQL major-version upgrade, or a material data-distribution change; an old plan does not prove a new access path.
+- Slow-query observability `MUST` use normalized, redacted fingerprints (`pg_stat_statements` or managed equivalent) reviewed for total execution time, mean/p90, calls, rows, and temp/buffer trends. Raw literals, secrets, tenant ids, and payloads `MUST NOT` become labels or logs (`DB142`, `DB147`, `section 35`).
+- Repository SQL contract tests `MUST` assert: explicit column projection (no `SELECT *`), scope predicates, keyset/limit bounds, batch caps, no `OFFSET` on high-growth lists, no function/cast around indexed columns, no N+1 query count growth, and page-before-join shape. Where CI can provision representative seeded PostgreSQL data, a plan smoke test `MAY` fail on explicit red flags (sequential scan on a large table, external spill) without asserting exact node trees (`DB184`–`DB186`).
+- Query/index performance exceptions `MUST` record query, table size distribution, measured plan/buffers, reason, mitigation, owner, expiry, and removal milestone. A permanent unexplained slow query or unbounded scan is non-compliant.
+
+### 10.5 Query Performance Industry Alignment
+
+| Industry practice | SDKWork rule |
+| --- | --- |
+| Sargable predicates and type-matched binds | Bare indexed columns; column-side function/cast/expression forbidden; bind parameters typed to the column (`10.2`, `DB182`). |
+| Composite index column ordering (equality, range, sort, tie-breaker) | Scope/equality first, one range, sort/keyset order, `id` tie-breaker; no wide catch-all index (`10.1`, `DB183`). |
+| Foreign-key/join-column indexing | Every reference/FK column set has a leading supporting index; scope-bearing references include the scope columns (`10.1`, `DB180`). |
+| Partial/expression/covering index discipline | Predicate and expression must be provable by the query; `INCLUDE` is narrow and measured; no blanket GIN (`10.1`, `DB183`). |
+| Keyset/seek pagination and page-before-join execution | Bounded page first, joins/hydration after; no deep `OFFSET`, unbounded `COUNT(*)`, sort/window over history (`10.2`, `DB184`). |
+| N+1 elimination and bounded batching | Batch hydration by page IDs, capped `IN`/array lists, bounded `COPY`/upsert/batch loops (`10.2`, `DB187`). |
+| Planner statistics, extended statistics, and `ANALYZE` after bulk load | Fresh statistics, raised targets/extended stats for skew/correlation, actual-vs-estimated review (`10.3`, `DB188`). |
+| HOT updates, fillfactor, autovacuum, and bloat control | Measured per-table tuning; keep hot columns unindexed; monitor bloat/dead tuples/vacuum freshness (`10.3`, `DB189`). |
+| `EXPLAIN (ANALYZE, BUFFERS)` and `pg_stat_statements` regression practice | Representative plan evidence and normalized redacted slow-query fingerprints as release evidence (`10.4`, `DB186`). |
+| Write amplification and index footprint budgeting | Each index justified by a query/constraint; remove overlapping/unused indexes; include index growth in capacity (`10.1`, `10.3`, `DB189`). |
+| Bounded resource settings and pool governance | Per-role timeouts, `work_mem`/temp limits, prepared-statement/pool semantics, noisy-neighbor isolation (`10.3`, `20.6`, `DB143`, `DB147`, `DB190`). |
+| Partition pruning and maintenance | Typed partition-key bounds, no function on partition key, verified prune plans (`10.3`, `section 23.1`). |
 
 ## 11. Constraints And Referential Integrity
 
@@ -1251,6 +1381,10 @@ Rules:
 - Slow-query/log sampling `MUST` use normalized fingerprints, redact literals/secrets, and retain
   no unbounded raw SQL text. Query-plan regression evidence is required when an index, join, or
   predicate change affects a P0/P1 plan.
+- Bind parameter types `MUST` match column types and predicates `MUST` stay sargable (`section 8.4`,
+  `section 10.2`); column-side casts/functions, leading-wildcard search on hot tables, unindexed
+  filters/sorts, and page queries that scan/sort history before `LIMIT` are query-shape defects,
+  not accepted tuning outcomes.
 
 ## 21. Multi-Language Implementation Contract
 
@@ -1570,6 +1704,26 @@ CI, schema linters, migration tools, or repository audits `SHOULD` implement the
 | DB168 | MUST | `SECURITY DEFINER` functions/procedures/triggers/views use a dedicated least-privilege owner, pinned safe `search_path`, minimal grants with default privileged `PUBLIC` execute revoked, and negative privilege-escalation/search-path-hijack tests; `SECURITY INVOKER` is the default. |
 | DB169 | MUST | Production authoritative PostgreSQL keeps `fsync=on`, logged tables, and a declared `synchronous_commit`/replication policy meeting RPO; `UNLOGGED`/`TEMPORARY` tables are never authoritative business/ledger/audit/outbox/idempotency/security state; weakened durability has dated risk acceptance and recovery plan. |
 | DB170 | MUST | Production clusters enable data page checksums or a documented managed equivalent, record and verify checksums in restore drills, alert on checksum failures, and fail closed for affected relations rather than serve corrupt business data. |
+| DB171 | MUST | Every shared field family (`id`, internal `*_id` subjects/references, `tenant_id`, `organization_id`, `user_id`, `created_at`/`updated_at`/`*_at`, boolean flags, enum/status, money minor units, rates, counters, text, JSONB, binary) has exactly one declared logical and physical type across all tables, modules, migrations, registry/ORM, projections, and API/SDK mappings in the workspace schema; module-local variants are contract violations. |
+| DB172 | MUST | SDKWork `id` and internal reference/subject `*_id` columns use `BIGINT` matching the referenced key exactly; `TEXT`/`VARCHAR`/`UUID`/`INTEGER`/`SMALLINT`/`BIGSERIAL` internal identifiers and opaque-external-id reuse of internal subject names are forbidden; new L2+ `uuid` fields use native `UUID`. |
+| DB173 | MUST | Instants (`created_at`, `updated_at`, `deleted_at`, `archived_at`, `*_at`, expiry/lease) use `TIMESTAMPTZ` UTC; naive `TIMESTAMP`, TEXT, or epoch BIGINT instants are L0/migration debt and forbidden in new or expanded columns. |
+| DB174 | MUST | Boolean flags use `BOOLEAN NOT NULL` with deterministic default; integer/text/char 0/1 or Y/N encodings, boolean-as-tri-state, and parallel `is_deleted` flags replacing `deleted_at` are forbidden. |
+| DB175 | MUST | Each enum/status field uses one canonical physical representation (constrained text/dictionary or integer codes plus dictionary) across the schema with documented values, lifecycle, default, and unknown-value handling; mixed `TEXT`/`VARCHAR`/`INTEGER`/`SMALLINT`/`BOOLEAN` variants for the same enum are forbidden. |
+| DB176 | MUST | Money uses integer minor units `BIGINT` (or documented `NUMERIC(p,0)`) with an explicit currency and documented scale; `REAL`/`DOUBLE PRECISION`/`FLOAT`/PostgreSQL `MONEY`, major-unit storage, bare unbounded numeric for financial writes, and binary floating point for rates/exchange/tax are forbidden; precise values declare `NUMERIC(p,s)`, rounding, and basis. |
+| DB177 | MUST | Free text uses `TEXT`; `VARCHAR(n)` requires a declared business/wire maximum enforced consistently (no habit `VARCHAR(255)`); `CHAR(n)` is only for fixed-width codes; numeric/timestamp/boolean/enum values are not stored as text for query/sort/join. |
+| DB178 | MUST | `JSONB` is bounded, schema-versioned, size-capped, and not the only storage for filter/sort/join/owner/status/amount/idempotency fields; plain `JSON` without text-preservation need, TEXT-stored JSON, and unbounded JSON on hot rows are forbidden. |
+| DB179 | MUST | Every column declares nullability and default explicitly; required columns are `NOT NULL` with deterministic default/bind; nullable unique keys use partial unique indexes; `NULL`/empty-string/zero sentinels are not mixed; adding required columns uses expand/backfill/validate. |
+| DB180 | MUST | Foreign-key and scope-bearing reference columns match the referenced key's exact physical type and have a supporting index whose leading columns match the reference/join column order; mismatched-type joins and unindexed FK/reference lookups are contract violations. |
+| DB181 | SHOULD | Schema contracts, domain modules, and schema-registry entries declare each column's logical/physical type, nullability, default, sensitivity, and canonical field-family class; `db:validate`/schema lint compares baseline, migrations, ORM/registry, and generated API/SDK mappings and fails on new variants; legacy type variants have an inventory, owner, compatibility window, and migration milestone. |
+| DB182 | MUST | Indexed-column predicates are sargable: no function/cast/arithmetic/expression around the column (unless a matched expression index is declared), no leading-wildcard LIKE/regex on hot tables, no column-side type cast, and bind parameters match the column type; timestamp ranges use typed half-open bounds on the bare column. |
+| DB183 | MUST | Composite indexes follow scope/equality columns -> range column -> declared sort/keyset order -> unique tie-breaker; keyset predicates match an index; partial/expression/covering indexes match the exact query predicate/expression with measured benefit; redundant/prefixed/wide-covering indexes are removed rather than accumulated. |
+| DB184 | MUST | `P0`/`P1` queries resolve the bounded page/keyset first before joins/aggregations, project explicit columns (no `SELECT *`), forbid N+1 and per-row queries, cap `IN`/batch lists, avoid unbounded `COUNT(*)`/window/`DISTINCT`/sort/hash over history, avoid `OR`/negative predicates without a measured index plan, and use `limit + 1`/bounded rollups for `has_more`/totals. |
+| DB185 | MUST | `P0`/`P1` and high-growth filters, sorts, joins, and workers bind an index-backed access path; sequential/full-unindexed scans on tables/partitions above the declared bounded-reference size (default 10,000 rows), history-proportional page scans, unindexed sorts, and disk sort/hash spill beyond the declared budget are forbidden. |
+| DB186 | MUST | `P0`/`P1` and high-growth query changes (index, predicate, join, type, partition, statistics, ORM/builder) carry representative production-like `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` evidence over empty/typical/skewed/max parameter sets and both login scopes, reviewed against declared rows/buffers/spill/latency budgets; exact planner node trees are not brittle test assertions, and evidence is re-run after major upgrades/material data changes. |
+| DB187 | MUST | Bulk writes/loads/backfills/imports use bounded multi-row batches or `COPY`, `INSERT ... ON CONFLICT` against a matching unique constraint/index for idempotent upserts, keyset-bounded UPDATE/DELETE loops, and short transactions; per-row round trips and unbounded batch/sweep transactions are forbidden. |
+| DB188 | MUST | Bulk load/backfill/migration runs `ANALYZE` on affected tables and validates counts/checksums; skewed or correlated predicates use raised column statistics and/or extended statistics (`CREATE STATISTICS`); actual/estimated plan deviation beyond the declared factor triggers statistics/index/query review. |
+| DB189 | MUST | Fillfactor/autovacuum/HOT tuning, index creation/removal/reindex, and bloat/vacuum remediation are based on measured bloat/update/IO evidence; index footprint and write amplification are accounted for in capacity; invalid/duplicate/unused indexes and vacuum/analyze freshness are monitored and remediated; large-table maintenance uses online/concurrent strategies. |
+| DB190 | SHOULD | Application queries run with bounded per-role pool size, `statement_timeout`/`lock_timeout`/`idle_in_transaction_session_timeout`, `work_mem`/temp limits, and declared prepared-statement/pooler semantics; `pg_stat_statements`/slow-query fingerprints are normalized and redacted, and regression trends are reviewed before release. |
 
 ### 26.1 Organization Scope Classification
 
@@ -1676,7 +1830,10 @@ New table review:
 - [ ] Commerce payment and sellable data declare tenant-global or organization ownership, snapshot the payment/data/configuration/asset owners and settlement beneficiary, and isolate payment, settlement, refund, and asset/ledger partitions per `PAYMENT_SCOPE_SPEC.md`.
 - [ ] ID generation, UUID/public id, and seed id behavior are documented.
 - [ ] Localized persisted values, when present, are modeled with stable base rows plus translation rows and deterministic locale seed history.
-- [ ] Query shapes, indexes, sort, pagination, and page-size limits are documented.
+- [ ] Query shapes, indexes, sort, pagination, and page-size limits are documented; every filter/sort/join/reference column maps to a declared index access path, with FK/reference leading indexes and no redundant prefix indexes.
+- [ ] Field definitions and types are consistent with section 8.4: canonical physical type per field family, exact FK/join type match, explicit nullability/default, `TIMESTAMPTZ` instants, `BOOLEAN` flags, one enum representation, exact numeric/money representation, bounded `JSONB`, and no legacy type variants in new DDL.
+- [ ] Predicates are sargable (bare indexed columns, typed binds, half-open timestamp bounds, no leading-wildcard search on hot tables), lists resolve the page before joins, and query shapes avoid N+1, unbounded `COUNT(*)`, deep `OFFSET`, and sort/hash spill.
+- [ ] P0/P1 and high-growth query evidence includes representative `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` across parameter skew and both login scopes, reviewed against section 10.4 budgets; bulk load/backfill runs `ANALYZE` and statistics/index maintenance evidence exists.
 - [ ] Large JSONB/TEXT/BYTEA request/response bodies, snapshots, metadata, and provider payloads are classified per section 13.1.1; list/statistics rows keep only typed scalar projections and scoped detail rows hold the payload.
 - [ ] List/search/summary/statistics SQL uses explicit columns, never `SELECT *`, never payload/detail reads or JSON extraction in hot filters/sorts/aggregates, and stays page-bounded before joins.
 - [ ] Detail rows are keyed by parent id plus `tenant_id`/`organization_id` (and owner/user scope when applicable), written atomically with the hot row, retired atomically with retention, and fetched only by a scoped detail endpoint.
@@ -1734,6 +1891,14 @@ Forbidden or migration-only patterns:
 - Operating L2/L3 production without capacity alerts, backup restore drill, composite HA/PITR decision, replication-lag/read replica contract, or executable incident runbooks.
 - Letting one tenant's scan/export/backfill use the shared interactive pool or storage unbounded; purging/deleting tenant data without legal-hold, derived/backup coverage, and completion evidence.
 - Blind `down.sql` execution for lossy migrations or production rollback without data-preservation evidence.
+- Using TEXT/VARCHAR/UUID/INTEGER ids for internal SDKWork `id`/`*_id` columns, mixing `BIGINT` and string/UUID scope columns, storing instants as TEXT/naive `TIMESTAMP`/epoch integers, encoding booleans as 0/1 integer/text, or mixing enum representations across tables in one schema.
+- Leaving `VARCHAR(255)` as a default text type without a declared business/wire maximum, storing numeric/boolean/timestamp/enum values as text for ordering/joins, using floating point for money/rates, or keeping JSON as the only storage for queryable fields.
+- Mismatched FK/reference/join column types, unindexed foreign-key/reference columns, and joins that require casting an indexed column.
+- Predicates with functions/casts/arithmetic around indexed columns (`col::text`, `CAST(col AS TEXT)`, `LOWER(col)`, `created_at::date`, `date_trunc(...)`), implicit text-vs-bigint/timestamptz parameter mismatches, or leading-wildcard `LIKE`/`ILIKE` on large tables without a declared search index.
+- Wide catch-all indexes, redundant prefix/overlapping indexes, blanket GIN indexes, `INCLUDE` of payload/wide columns, expression/partial indexes whose predicate does not match the query, or unmeasured fillfactor/autovacuum tuning.
+- Deep `OFFSET` on fast-growing lists, unbounded `COUNT(*)`/window/`DISTINCT` over history on `P0`/`P1` paths, sort/aggregate-before-`LIMIT`, per-row N+1 hydration, unbounded `IN` lists or batch sweeps, and per-row bulk writes.
+- Claiming query performance from empty/small development data, pinning brittle planner node trees in tests, omitting `ANALYZE` after bulk loads, ignoring actual-vs-estimated plan drift, or keeping a permanent undated performance exception.
+- Dropping a primary-key/unique-constraint index directly, ignoring failed `CONCURRENTLY` invalid indexes, or maintaining an unbounded index footprint without write-amplification and capacity evidence.
 
 ## 29. Adoption Route
 
@@ -2033,6 +2198,7 @@ A compliant SDKWork database design keeps these contracts stable:
 - `status`, `deleted_at`, `archived_at`, and `retention_until` define lifecycle state.
 - `idempotency_key`, `external_event_id`, and `payload_hash` define retry and event consistency.
 - Query contracts, indexes, and pagination prevent unbounded runtime scans.
+- One canonical logical/physical type per shared field family, exact FK/join type equality, sargable predicates, bounded index access paths, fresh statistics, measured maintenance/bloat tuning, and representative query-plan budgets keep performance predictable rather than depending on empty-dataset plans or implicit casts.
 - PostgreSQL-native constraints, transactions, plans, roles, migrations, backup/restore, and observability protect authoritative data.
 - SQLite profile isolation, local security, short transactions, corruption recovery, and explicit sync contracts protect client-local data without pretending it is server authority.
 - Structure evolution, schema registry, drift checks, and review evidence keep the standard enforceable over time.

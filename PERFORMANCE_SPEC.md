@@ -1,7 +1,7 @@
 # Performance And Scalability Standard
 
-- Version: 1.0
-- Scope: API latency, frontend responsiveness, database query budgets, SDK behavior, rate limits, capacity planning
+- Version: 1.1
+- Scope: API latency, frontend responsiveness, database query budgets, canonical field/type query impact, SDK behavior, rate limits, capacity planning
 - Related: `API_SPEC.md`, `PAGINATION_SPEC.md`, `WEB_BACKEND_SPEC.md`, `DATABASE_SPEC.md`, `FRONTEND_SPEC.md`, `OBSERVABILITY_SPEC.md`, `TEST_SPEC.md`
 
 This standard defines minimum performance discipline for reusable modules and shared APIs. Performance requirements must be explicit enough to test, monitor, and preserve across Java/Rust implementations, standalone/cloud deployment profiles, and supported runtime targets.
@@ -70,6 +70,31 @@ Rules:
 - Payload-bearing table performance evidence `MUST` include PostgreSQL `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` plus heap/TOAST/index size and vacuum-freshness observations before and after the change (`DATABASE_SPEC.md` section 13.1.7).
 - Provider adapter calls inside P0/P1 service paths `MUST` be bounded, cached safely, batched, or moved to asynchronous workflows when they cannot meet the operation budget.
 
+### 3.1 Database Query Performance And Type Budgets
+
+These defaults govern a single repository statement on reference production-like hardware; a stricter query contract or measured service SLO overrides them, and any wider budget requires a dated exception with plan evidence and a removal milestone (`DATABASE_SPEC.md` section 10.4).
+
+| Budget dimension | P0 | P1 | P2/P3 |
+| --- | --- | --- | --- |
+| Single statement p95 | <= 50 ms | <= 200 ms | Declared per operation |
+| Access path | PK/unique or covering indexed lookup; no sequential/full unindexed scan | Indexed access for every filter/sort/join; no scan on tables/partitions above declared bounded-reference size (default 10,000 rows) | Declared; bounded batch/progress and cancellation |
+| Rows examined per returned row | Indexed page/shape; default review threshold <= 20x | Default review threshold <= 20x | Declared; analytics/export jobs bounded and monitored |
+| Sort/hash/temp spill | None beyond declared `work_mem` (target zero) | None on default page; declared/alerted if bounded | Bounded, alerted, and justified |
+| Planner estimate vs actual rows | Within default 10x review factor | Within default 10x review factor | Declared; misestimate remediation planned |
+| Bind/query shape | Typed binds matching column type; bare indexed columns; no column-side cast/function; no leading-wildcard search | Same | Same; declared search index for text search |
+| Pagination | Keyset matching an index; `limit + 1` for `has_more`; no `COUNT(*)` history scan; no deep `OFFSET` | Keyset/indexed page; bounded count or rollup; no deep `OFFSET` | Bounded batch/cursor with progress |
+
+Rules:
+
+- Query budgets `MUST` be backed by representative `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` evidence over empty/typical/skewed/max parameter sets and both login scopes, reviewed against `DATABASE_SPEC.md` section 10.4; evidence `MUST` be refreshed after index, predicate, join, type, partition, statistics, or PostgreSQL major-version changes.
+- Every `P0`/`P1` filter, sort, join, and FK/reference lookup `MUST` map to a declared index access path. Composite index order follows scope/equality -> range -> sort/keyset -> unique tie-breaker; foreign-key/reference columns carry a leading supporting index; partial/expression/covering indexes must match the query predicate/expression and measured benefit (`DATABASE_SPEC.md` sections 10.1, 10.2, `DB180`, `DB183`).
+- Query predicates `MUST` be sargable: no function/cast/arithmetic around indexed columns unless a matching expression index is declared; bind parameter types match column types; timestamp ranges use typed half-open bounds; leading-wildcard `LIKE`/`ILIKE` and regex on large tables require a declared full-text/trigram/prefix index (`DATABASE_SPEC.md` section 10.2, `DB182`).
+- Lists, details, summaries, and exports `MUST` resolve the bounded page/keyset first, then join/hydrate only page-scoped rows; N+1 hydration, per-row remote calls, unbounded `COUNT(*)`, window/`DISTINCT` over history, sort/aggregate-before-`LIMIT`, and unbounded `IN`/batch lists are forbidden (`DATABASE_SPEC.md` sections 10.2, 13.1.4, 20.5, `DB184`, `DB185`).
+- Shared field families `MUST` use one canonical logical/physical type across tables/modules, exact FK/join type equality, `TIMESTAMPTZ` instants, native `BOOLEAN` flags, one enum representation per enum, exact numeric/money representation, and bounded `JSONB`; implicit casts between text/numeric/timestamp identifiers are performance and contract defects (`DATABASE_SPEC.md` section 8.4, `DB171`–`DB180`).
+- Bulk loads/backfills/imports `MUST` use bounded batches or `COPY`, matching `ON CONFLICT` upserts, and run `ANALYZE` on affected tables; skewed/correlated predicates use raised statistics or extended statistics; autovacuum/fillfactor/index-maintenance tuning requires measured bloat/update evidence (`DATABASE_SPEC.md` section 10.3, `DB187`–`DB189`).
+- Production slow-query observability `MUST` track normalized, redacted fingerprints (`pg_stat_statements` or managed equivalent), per-role `statement_timeout`/`lock_timeout`/`idle_in_transaction_session_timeout`, `work_mem`/temp limits, and pool saturation; raw literals, tenant identifiers, secrets, and payloads `MUST NOT` appear in metrics or logs (`DATABASE_SPEC.md` sections 10.4, 20.6, `DB142`, `DB147`, `DB190`).
+- Repository SQL contract tests `MUST` assert explicit projections, scope predicates, keyset/limit bounds, batch caps, no `OFFSET` on high-growth lists, no function/cast around indexed columns, no N+1 call growth, and page-before-join shape; representative seeded PostgreSQL plan smoke tests `MAY` assert explicit red flags (sequential scan on a large table, external spill) without pinning exact planner node trees (`DATABASE_SPEC.md` section 10.4).
+
 ## 4. Frontend Budgets
 
 Rules:
@@ -134,6 +159,10 @@ Rules:
 - [ ] High-volume list/statistics queries read narrow hot-row scalar columns; large request/response/snapshot/metadata payloads are isolated in scoped detail tables and fetched only through bounded detail reads (`DATABASE_SPEC.md` section 13.1).
 - [ ] Expected latency and timeout behavior are documented.
 - [ ] Database access path and tenant index strategy are clear.
+- [ ] Field definitions follow the canonical field-family type map (`DATABASE_SPEC.md` section 8.4): one physical type per shared field family, exact FK/join type match, `TIMESTAMPTZ` instants, `BOOLEAN` flags, one enum representation, exact money/rate numeric types, `TEXT`/bounded `VARCHAR`, bounded `JSONB`.
+- [ ] P0/P1 queries are sargable (bare indexed columns, typed binds, half-open timestamp bounds, no leading-wildcard search without a declared index), page-bounded before joins, free of N+1/deep `OFFSET`/unbounded `COUNT(*)`, and backed by declared composite/FK/partial/covering index access paths.
+- [ ] Representative `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` evidence covers empty/typical/skewed/max parameters and both login scopes, satisfies section 3.1 budgets, and is refreshed after schema/statistics/data-distribution/PostgreSQL-major changes.
+- [ ] Bulk loads/backfills run `ANALYZE`, use bounded batches/`COPY`/matching `ON CONFLICT` upserts, and autovacuum/fillfactor/index-maintenance tuning has measured bloat/update evidence.
 - [ ] Web backend service/repository implementation enforces the same performance class, pagination, query bounds, and tenant/data-scope predicates as the API contract.
 - [ ] No list/search path performs in-process full collect + slice (`PAGINATION_SPEC.md`).
 - [ ] Frontend handles large lists and does not block the main thread.

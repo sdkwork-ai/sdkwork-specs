@@ -1,8 +1,8 @@
 # SDKWork Database Framework Standard
 
-- Version: 2.0
+- Version: 2.1
 - Status: active
-- Scope: application database lifecycle, standardized `database/` asset layout, migration and seed governance, schema drift observation, lifecycle SPI hosted in `sdkwork-database`, bootstrap and upgrade orchestration, locale-aware initialization data
+- Scope: application database lifecycle, standardized `database/` asset layout, field/type consistency validation, migration and seed governance, schema drift observation, lifecycle SPI hosted in `sdkwork-database`, bootstrap and upgrade orchestration, locale-aware initialization data
 - Related: `DATABASE_SPEC.md`, `DATABASE_SPEC_PROCESS_SHARED_POOL.md`, `SCHEMA_REGISTRY_SPEC.md`, `SDKWORK_WORKSPACE_SPEC.md`, `MIGRATION_SPEC.md`, `CONFIG_SPEC.md`, `ENVIRONMENT_SPEC.md`, `PNPM_SCRIPT_SPEC.md`, `WEB_BACKEND_SPEC.md`, `API_SPEC.md`, `SECURITY_SPEC.md`, `OBSERVABILITY_SPEC.md`, `I18N_SPEC.md`, `TEST_SPEC.md`, `QUALITY_GATE_SPEC.md`, `RELEASE_SPEC.md`, `GOVERNANCE_SPEC.md`, `DOCUMENTATION_SPEC.md`
 - Detail implementation profile: `../sdkwork-database/specs/DATABASE_FRAMEWORK_STANDARD.md` (L1 framework repository authoritative for crate APIs, SPI trait signatures, CLI commands, and verification harnesses)
 
@@ -519,7 +519,7 @@ Rules:
 - `database_role` `MUST` exactly match `database.manifest.json#databaseRole`.
 - `engines` `MUST` contain only `postgres` for `authoritative-server` and only `sqlite` for `client-local`.
 - `contract_version` `MUST` be a valid semantic version and `MUST` exactly match `database.manifest.json#contractVersion`.
-- Table definitions `MUST` follow `DATABASE_SPEC.md` sections 4–21.
+- Table definitions `MUST` follow `DATABASE_SPEC.md` sections 4–21 and the canonical field/type rules of `DATABASE_SPEC.md` section 8.4. Each column contract entry `MUST` declare its logical type, PostgreSQL physical type, nullability, default, and canonical field-family class so the schema registry, baseline DDL, migrations, ORM mappings, and generated API/SDK types can be compared.
 - Contract is the semantic source of truth. Migrations `MUST` implement contract evolution.
 
 ### 6.2.1 `organization_id` Column Contract
@@ -554,7 +554,41 @@ rules on every authoritative baseline and migration:
   and the consumer-organization or fallback rule from `DATABASE_SPEC.md` section
   16.4; an undeclared widening is a contract violation (DB102).
 
-### 6.3 Registry Files
+#### 6.2.2 Field Type, Reference, And Query Access-Path Contract
+
+`db:validate` and the database module contract checker `MUST` validate authoritative
+baseline and migration DDL against `DATABASE_SPEC.md` sections 8.4 and 10 (DB171–DB190):
+
+- **Canonical field-family types.** Shared columns (`id`, internal `*_id` subject/reference
+  columns, `tenant_id`, `organization_id`, `user_id`, `owner_id`, actor columns, `*_at`
+  instants, boolean flags, enum/status fields, money/rate/count fields, `uuid`, text,
+  `JSONB`, binary/digest) `MUST` use the single canonical logical/physical type declared in
+  the schema contract/workspace field dictionary. A new table, column, or migration that
+  introduces a `TEXT`/`VARCHAR`/`UUID`/`INTEGER` internal `id` or scope column, a naive
+  `TIMESTAMP`/TEXT instant, an integer/text boolean, a mixed enum representation, a
+  floating-point money/rate column, a habitual `VARCHAR(255)`, or a plain `JSON` column
+  fails validation unless the schema registry records a dated L0 exception with owner,
+  affected columns, compatibility window, and normalization migration. Existing variant debt
+  is inventoried, not silently accepted as an alternative type.
+- **Reference/join type identity.** Every foreign-key/reference column set `MUST` have the
+  exact physical type of the referenced primary/unique key columns and a supporting index
+  whose leading columns match the reference/join column order (scope columns included when
+  they are part of the constraint/join). Mismatched types or unindexed FK/reference columns
+  fail `db:validate` for new/changed tables and appear in migration-debt reports for legacy
+  tables.
+- **Query/index contract evidence.** Each P0/P1 table/list contract declares its query
+  access paths (filter, sort, join, keyset, queue claim) and the supporting composite/partial/
+  covering index. A repository query over a high-growth table with a filter/sort/join
+  lacking an index, a column-side cast/function, a leading-wildcard search without a
+  declared search index, or a deep `OFFSET`/unbounded `COUNT(*)`/N+1 shape fails the
+  performance review gate and requires `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` evidence
+  against `DATABASE_SPEC.md` section 10.4 budgets.
+- **Plan and maintenance evidence.** `database/` release evidence includes representative
+  plans across parameter skew and both login scopes, plus `ANALYZE`/statistics freshness and
+  autovacuum/fillfactor/index-maintenance evidence for bulk loads or hot/churn changes.
+  Plan evidence is reviewed, never pinned as an exact planner node tree.
+
+## 6.3 Registry Files
 
 `prefix-registry.json` and `table-registry.json` `MUST` list owned prefixes/tables, owner team, compliance level, and lifecycle status (`active`, `deprecated`, `legacy-compat`).
 
@@ -1111,17 +1145,20 @@ Every `db:*` command `MUST` operate on the application root that declares it. A 
 | drift clean | Fresh bootstrap yields zero error-level drift |
 | checksum immutability | Changed applied migration fails CI |
 | PostgreSQL repository/concurrency | Constraints, isolation, SQLSTATE mapping, tenant denial, idempotency, and transaction retry on real PostgreSQL |
-| PostgreSQL plan evidence | Representative P0/P1 plans and buffers satisfy declared budgets |
+| PostgreSQL plan evidence | Representative P0/P1/HIGH-growth `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` across empty/typical/skewed/max parameter sets and both login scopes satisfies `DATABASE_SPEC.md` section 10.4 budgets; re-run after index/predicate/type/partition/statistics or major-version changes |
+| Field/type consistency lint | Canonical field-family type check over baseline, migrations, schema contract/registry, and ORM/API mappings; exact FK/reference type match and supporting index; no new legacy variants (`DB171`–`DB181`) |
+| Query/index contract lint | Every declared P0/P1 filter/sort/join/keyset/queue access path maps to a supporting index; no column-side cast/function, leading-wildcard hot scan, deep `OFFSET`, unbounded `COUNT(*)`, N+1, or unbounded batch shape (`DATABASE_SPEC.md` section 10.2, `DB182`–`DB187`) |
+| Statistics/maintenance evidence | Bulk load/backfill/migration runs `ANALYZE`; skewed/correlated predicates reviewed with extended statistics; measured autovacuum/fillfactor/bloat/index-maintenance evidence where tuned (`DB188`–`DB189`) |
 | client-local SQLite contract | Required only when a `client-local` module exists; verifies PRAGMAs, schema migration, isolation, purge, corruption/disk-full recovery, and sync/conflict behavior |
 
 ### 13.2 Gate Matrix
 
 | Gate | Requirement |
 | --- | --- |
-| Merge | `db:validate` passes; authoritative changes pass PostgreSQL migration/repository tests; optional client-local changes pass their separate SQLite tests |
-| Staging deploy | PostgreSQL `db:migrate`, `db:seed`, `db:drift:check`; migration lock/backfill observation active |
-| Release | PostgreSQL drift and query-plan evidence archived; MAJOR contract changes linked to migration plan; client-local sync evidence attached when applicable |
-| Production | PostgreSQL has no error-level drift or pending migrations; backup/restore readiness and connection budget are current |
+| Merge | `db:validate` passes (including canonical field/type consistency, FK/reference type/index integrity, and query/index contract lint); authoritative changes pass PostgreSQL migration/repository tests; optional client-local changes pass their separate SQLite tests |
+| Staging deploy | PostgreSQL `db:migrate`, `db:seed`, `db:drift:check`; migration lock/backfill observation active; bulk loads/backfills have `ANALYZE` and statistics evidence |
+| Release | PostgreSQL drift, type/query lint, and representative query-plan evidence archived against `DATABASE_SPEC.md` section 10.4 budgets; MAJOR contract changes linked to migration plan; client-local sync evidence attached when applicable |
+| Production | PostgreSQL has no error-level drift, pending migrations, or unindexed/mismatched-type regression; backup/restore readiness and connection budget are current |
 
 ### 13.3 Documentation
 
@@ -1140,6 +1177,7 @@ Rules:
 - Process-shared pools `MUST` apply workload session guards (`statement_timeout`, `lock_timeout`, `idle_in_transaction_session_timeout`) and emit pool saturation/acquire/health/readiness metrics per `DATABASE_SPEC.md` sections 17, 20.6, and 35.1 (`DATABASE_SPEC_PROCESS_SHARED_POOL.md`).
 - Database lifecycle diagnostics and ops surfaces `MUST` keep tenant data, secrets, payloads, and raw SQL literals redacted; support least-privilege, time-bound, audited database/break-glass access per `DATABASE_SPEC.md` sections 19.1 and 35.1.
 - Database lifecycle/bootstrap, migration, raw SQL, and routine/extension setup `MUST` follow `DATABASE_SPEC.md` section 19.2: bind-parameter SQL and identifier allow-lists, approved network authentication, hardened `SECURITY DEFINER` objects, durable logged settings, and enabled page checksums.
+- Field definitions, reference types, indexes, and query shapes `MUST` follow `DATABASE_SPEC.md` sections 8.4 and 10: one canonical physical type per shared field family (DB171–DB181), sargable predicates with matching bind types (DB182), indexed access paths for every P0/P1 filter/sort/join/reference and FK/reference index coverage (DB183–DB186), and bounded batch/statistics/maintenance evidence for bulk and hot-table work (DB187–DB190).
 
 ## 15. Legacy Adoption
 
@@ -1199,6 +1237,8 @@ Application database lifecycle is compliant when:
 - [ ] Standard `db:*` commands exist at application root
 - [ ] Contract tests and release gates are wired in CI
 - [ ] PostgreSQL authoritative tests run against real PostgreSQL and include transaction, constraint, isolation, migration, plan, and recovery evidence
+- [ ] Field/type consistency lint confirms canonical field-family types, exact FK/reference type match, supporting FK/reference indexes, no new legacy type variants, and schema contract/registry/ORM/API alignment (`DB171`–`DB181`)
+- [ ] Query/index contract lint and representative `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` evidence satisfy `DATABASE_SPEC.md` section 10.4 budgets; sargable predicates, type-matched binds, page-before-join, bounded pagination/batches, `ANALYZE`, statistics, and maintenance evidence are present (`DB182`–`DB190`)
 - [ ] Commercial database readiness evidence covers bind-parameter/identifier SQL safety, network authentication/routine hardening, durable storage/checksum integrity, encryption/key/secret protection, non-production masking, capacity/alert thresholds, partition/archive/retention/offboarding where applicable, reconciliation, HA/failover/read-replica policy, backup/PITR/restore drill RPO/RTO, redacted observability metrics/alerts, executable runbooks, and approved production change control per `DATABASE_SPEC.md` sections 19.1, 19.2, 20.6, 22.1, 23.1, 24.1, 33.6, and 35.1
 - [ ] Any SQLite module is owned by a client/native module, declares `databaseRole=client-local`, and passes separate local-data/sync/security gates
 

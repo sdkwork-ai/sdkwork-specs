@@ -1,7 +1,7 @@
 # Migration Standard
 
-- Version: 1.0
-- Scope: API migration, database migration, SDK migration, config migration, package migration, route migration, compatibility windows, rollback
+- Version: 1.1
+- Scope: API migration, database migration, canonical field/type normalization, SDK migration, config migration, package migration, route migration, compatibility windows, rollback
 - Related: `RPC_SPEC.md`, `RPC_SDK_WORKSPACE_SPEC.md`, `RPC_FRAMEWORK_SPEC.md`, `DISCOVERY_SPEC.md`, `SDK_SPEC.md`, `SDK_WORKSPACE_GENERATION_SPEC.md`, `API_SPEC.md`, `PAGINATION_SPEC.md`, `DATABASE_SPEC.md`, `CONFIG_SPEC.md`, `ENVIRONMENT_SPEC.md`, `APPLICATION_SPEC.md`, `COMPONENT_SPEC.md`, `TEST_SPEC.md`, `DOCUMENTATION_SPEC.md`
 
 This standard defines how SDKWork changes existing contracts without breaking consumers unexpectedly.
@@ -161,6 +161,22 @@ Rules:
 - Backfills must be idempotent and resumable.
 - Tenant isolation, indexing, query shape, and audit requirements must be tested when data moves.
 - Destructive data migrations require explicit owner approval, consumer/dependency evidence, a verified pre-change backup/restore point, and rollback or forward-fix plan; unreviewed ad hoc data correction inside a schema migration is forbidden.
+
+### 5.1 Field And Type Normalization Migration
+
+Existing schema variants inventoried under `DATABASE_SPEC.md` section 8.4 (TEXT/VARCHAR/UUID internal ids or tenant/organization scope, TEXT/naive `TIMESTAMP`/epoch instants, integer/text booleans, mixed enum representations, floating-point money/rates, unbounded `JSON`, ambiguous text numerics, or mismatched FK/reference types) are L0 migration debt. They `MUST` converge on the canonical physical type by design, not accumulate per-module aliases.
+
+Rules:
+
+- Normalization `MUST` start with a schema-contract/registry inventory naming every affected table/column, current and target physical/logical type, semantic mapping, owner, compatibility window, and removal milestone (`DB171`, `DB181`).
+- A physical type change `MUST` use the staged expand/add-column (or side-table), bounded resumable backfill, dual-write/compatibility-read, validated read cutover, and contract sequence of `DATABASE_SPEC.md` sections 13.1.6 and 22. Because PostgreSQL type rewriting locks and rewrites tables, in-place type casts on large/hot tables are forbidden; a new canonical column plus dual-write/backfill is the default.
+- Backfill `MUST` convert values deterministically with declared timezone/scale/rounding/enum mapping, quarantine unparseable or ambiguous rows rather than defaulting them, verify counts/checksums/orphans, and run `ANALYZE` on affected tables before cutover.
+- The compatibility window `MUST` keep old and new readers/writers/SDKs/CDC/search/export consumers working; query paths `MUST NOT` keep permanent implicit-cast shims or column-side casts to bridge old/new types. Cutover `MUST` require evidence that no writer, reader, index, constraint, or generated mapping still depends on the legacy physical type.
+- Foreign-key/reference type normalization `MUST` migrate parent and child columns in lock-step: validate type equality, backfill both sides, recreate matching composite/leading indexes, validate the new constraint, and only then drop the old columns/indexes in a reviewed forward migration.
+- Enum/status normalization `MUST` map each legacy code/value explicitly to the canonical representation, document retired/unknown-value handling, and keep API/SDK serialization compatible during the window. Boolean normalization `MUST` map only unambiguous stored values; tri-state or unknown flags require a declared state column before backfilling.
+- Money/rate normalization `MUST` preserve exact value semantics (minor-unit exponent, precision/scale, rounding boundary) with before/after checksum and sampled reconciliation; never convert through binary floating point.
+- Post-migration verification `MUST` run `db:validate` field/type consistency and query/index contract lint, `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` on affected P0/P1 paths, drift check, and readiness checks. A type normalization release `MUST` block when legacy variants still appear in new DDL or when cast-dependent queries remain on hot paths.
+- New tables/columns and new consumers `MUST NOT` introduce additional type variants (`DATABASE_SPEC.md` section 8.4); a legacy variant that blocks join/index use must be normalized before a new module joins it.
 
 ## 6. Config And Release Migration
 
