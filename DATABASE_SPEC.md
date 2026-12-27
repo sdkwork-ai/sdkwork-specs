@@ -1,7 +1,7 @@
 # SDKWork Database Contract Standard
 
-- Version: 3.4
-- Scope: PostgreSQL-first authoritative server persistence, SQLite client-local persistence, relational database contracts, schema registry inputs, table naming, logical data types, large payload/snapshot separation for high-volume list and statistics tables, tenant and subject isolation, multi-tenant organization data ownership and CRUD scope, sellable/product/goods ownership, tenant-shared assets, indexes, transactions, schema evolution, repository access, lifecycle orchestration, and database readiness for SDKWork-owned systems
+- Version: 3.5
+- Scope: PostgreSQL-first authoritative server persistence, SQLite client-local persistence, relational database contracts, schema registry inputs, table naming, logical data types, large payload/snapshot separation for high-volume list and statistics tables, tenant and subject isolation, multi-tenant organization data ownership and CRUD scope, sellable/product/goods ownership, tenant-shared assets, encryption/key protection, capacity/partitioning/retention/offboarding, reconciliation, HA/replication/failover, backup/PITR/restore, indexes, transactions, schema evolution, online production DDL, repository access, lifecycle orchestration, high availability, operational observability, and database readiness for commercially deliverable SDKWork-owned systems
 - Related: `API_SPEC.md`, `PAGINATION_SPEC.md`, `SUBJECT_ID_SPEC.md`, `DATABASE_FRAMEWORK_SPEC.md`, `DATABASE_SPEC_PROCESS_SHARED_POOL.md`, `SCHEMA_REGISTRY_SPEC.md`, `PAYMENT_SCOPE_SPEC.md`, `APPLICATION_FACTORY_DEPLOYMENT_SPEC.md`, `MIGRATION_SPEC.md`, `SECURITY_SPEC.md`, `PRIVACY_SPEC.md`, `WEB_BACKEND_SPEC.md`, `RUST_CODE_SPEC.md`, `TEST_SPEC.md`
 - Canonical location: `DATABASE_SPEC.md` in the `sdkwork-specs` standards root
 
@@ -674,6 +674,23 @@ Rules:
   for moving a column is a design rule; measured evidence may justify a stricter bound but never a
   weaker one without an approved, dated exception.
 
+#### 13.1.8 Industry Practice Alignment
+
+The following established database-performance practices are normative in SDKWork form:
+
+| Industry practice | SDKWork rule |
+| --- | --- |
+| PostgreSQL TOAST/out-of-line storage and wide-row pressure | TOAST is allocation behavior, not query isolation; hot rows keep typed scalars active, and large bodies/snapshots move to `*_detail`/`*_payload` rows (`13.1.2`). |
+| Vertical partitioning / problem-oriented table splitting | One cohesive payload side row per aggregate, keyed by parent identity and scoped by tenant/organization; no per-key EAV fragmentation (`13.1.2`). |
+| Projection pushdown / covering-read design | Lists and statistics project explicit narrow columns; no `SELECT *`, no payload columns, and no wide covering indexes (`13.1.4`, `20.5`). |
+| Denormalized query columns over JSON extraction | Every filter/sort/join/aggregate/report field is a typed scalar column populated at write/backfill; runtime JSON extraction on the hot path is forbidden (`13.1.3`). |
+| Keyset pagination and page-before-join execution | Resolve bounded page IDs first, then join dimensions/rollups for at most the page; never sort/aggregate history before `LIMIT` (`13.1.4`, `20.5`). |
+| HOT updates, fillfactor, and autovacuum/WAL control | Scalar-only settlement/status transitions update only the hot row and never rewrite payload rows; tuning is measured and documented, not presumed (`13.1.5`, `13.1.7`). |
+| Online expand/backfill/dual-write/read-cutover/contract migrations | Payload separation always follows the staged sequence; bounded resumable backfill; no permanent legacy-column read fallback (`13.1.6`). |
+| Hot/cold lifecycle and retention isolation | Hot/list rows and payload detail rows share scope and atomic deletion; cold/archive retention keeps full payloads with explicit read paths (`23`). |
+| Query-plan and storage observability | Representative PostgreSQL `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)`, heap/TOAST/index size, bloat, vacuum freshness, and `pg_stat_statements` evidence back release claims (`13.1.7`, `35`). |
+| Contract tests pinning SQL shape, not planner trees | Repository SQL contract tests assert projection exclusion, page-bounded join, scope binding, transactional detail writes, and retention cleanup; plan evidence is reviewed rather than pinned to exact node trees (`13.1.7`, `TEST_SPEC.md`). |
+
 ## 14. Money, Measurement, And Precision
 
 Rules:
@@ -1069,6 +1086,12 @@ Rules:
 - Queue claimers `MAY` use `FOR UPDATE SKIP LOCKED` when at-least-once processing, lease expiry, retry, poison-message, fairness, and reconciliation semantics are declared. `SKIP LOCKED` is not a general consistency shortcut.
 - PostgreSQL advisory locks `MAY` coordinate rare coarse-grained operations only when lock-key derivation, session/transaction scope, collision analysis, timeout, and crash release are documented. Durable business invariants still require durable state or constraints.
 - Read-replica use `MUST` declare read-after-write behavior, acceptable lag, stale authorization risk, failover behavior, and primary-read escalation. Security, entitlement, and immediate post-write reads `MUST` use the primary unless the contract proves a safe alternative.
+- Every application connection `MUST` apply bounded session guards: `statement_timeout`, `lock_timeout`, and `idle_in_transaction_session_timeout`. The values are workload-classified (interactive, batch, migration, maintenance) and `MUST NOT` be disabled for ordinary request paths.
+- A transaction `MUST` be bounded in work and duration. Bulk updates/deletes `MUST` use deterministic batches (normally <= 1,000 rows or a measured equivalent), commit between batches, and remain idempotent/resumable; one transaction `MUST NOT` update or delete an unbounded tenant history.
+- Cross-module or cross-service writes `MUST NOT` use distributed transactions/two-phase commit. Use a single-owner transaction plus an outbox/inbox, idempotent command, or saga with compensation and reconciliation (`EVENT_SPEC.md`).
+- Lock acquisition order across tables and aggregate rows `MUST` be deterministic for multi-statement writes. `SELECT ... FOR UPDATE`/`SKIP LOCKED` is used only for a declared concurrency protocol, never as a substitute for constraints or idempotency.
+- Long-running maintenance, backfill, vacuum, index build, or export work `MUST` run through an explicit job/worker with progress, cancellation, bounded resource settings, and alerting; it `MUST NOT` run inside a request transaction.
+- A hopeless or stuck transaction `MUST` be terminated through the operational connection-control procedure, and the resulting retry `MUST` prove idempotency before resuming partial side effects.
 
 ## 18. Logs, Audit, And Ledger
 
@@ -1088,6 +1111,36 @@ Rules:
 - Data export paths `SHOULD` log actor, target, scope, reason, expiration, and destination.
 - Data residency and cross-border synchronization `MUST` be reviewed for regulated data.
 - Privacy deletion and retention workflows `MUST` document hard delete, anonymization, archive, and legal hold behavior.
+- Database storage and backups `MUST` enforce encryption at rest (encrypted volume/managed encryption), TLS in transit for production connections, and encrypted backup artifacts whose keys are separated from the database credentials and access-controlled.
+- Secret material — passwords, API keys, access/refresh tokens, private keys, verification codes, payment credentials, and provider secrets — `MUST NOT` be stored as recoverable plaintext in columns, JSON, indexes, audit rows, query hints, or backups. Store a salted modern password hash or encrypt/tokenize through the approved secret/crypto service with envelope encryption, authenticated encryption (AEAD), versioned key identifier, rotation, and revocation procedure.
+- Searchable sensitive values `MUST` use a keyed HMAC/deterministic token or dedicated lookup column instead of reversible encryption or unsalted hashing; raw equality lookups on plaintext sensitive values are forbidden where the risk classification requires protection.
+- Column-level encryption, tokenization, masking, or an approved secret store `MUST` be declared for `sensitive`/`regulated` columns where disk encryption alone does not meet the threat model (`SECURITY_SPEC.md`, `PRIVACY_SPEC.md`). Key rotation `MUST` be versioned and tested without exposing plaintext in logs or query text.
+- Non-production databases, restore drills, analytics copies, and exported datasets `MUST NOT` receive raw production personal/sensitive data. Use synthetic or irreversibly masked/anonymized data; if a temporary break-glass production copy is unavoidable, record owner, purpose, scope minimization, encryption, access audit, expiry, and verified deletion.
+- Privileged database access (DBA, support, break-glass, replication, backup) `MUST` be time-bound, least-privilege, audited, and separated from normal application credentials. Direct ad hoc PII queries or table dumps are forbidden outside an approved, audited operational procedure.
+- Error messages, SQL logs, slow-query text, plan dumps, and observability labels `MUST` redact secrets, tokens, raw payloads, and personal data; normalized query fingerprints replace literal values where `pg_stat_statements` or equivalents are collected.
+
+### 19.1 Commercial Data Protection And Privacy Operations
+
+The following database-level controls close the commercial delivery gap in `PRIVACY_SPEC.md`
+and `SECURITY_SPEC.md`:
+
+- Data classification (`public`, `internal`, `tenant`, `personal`, `sensitive`, `regulated`) `MUST`
+  be attached to L2/L3 tables/columns in the schema registry or data contract, and drives
+  encryption, masking, export, retention, and non-production handling.
+- Encryption/key inventory `MUST` name the key owner, algorithm/profile, key rotation period,
+  envelope/key version column or metadata, KMS/HSM/secret-store integration, backup restoration
+  path after key loss, and tenant crypto-shredding procedure when tenant-level cryptographic
+  deletion is offered.
+- Tenant export/offboarding/deletion `MUST` include a manifest of the tenant's rows across
+  primary tables, search/cache/projection stores, object storage, events, backups, and legal-hold
+  exceptions. Deletion is verifiable (counts/checksums/tombstones) and does not leave recoverable
+  copies in backups beyond the declared backup retention boundary.
+- Legal hold `MUST` override ordinary retention purge and deletion jobs while preserving audit
+  and access restrictions; release of legal hold `MUST` be an audited operation with a re-run of
+  the normal retention workflow.
+- Every row-level security, column masking, encryption, or redaction control `MUST` have negative
+  tests proving the protected data cannot be read through detail views, search projections,
+  exports, SQL errors, or non-production copies.
 
 ## 20. API And SDK Contract
 
@@ -1145,6 +1198,29 @@ Rules:
 - Default list/search responses `MUST NOT` embed large request/response bodies or snapshot JSON; full payloads require a declared detail/subresource read (`section 13.1`). List/statistics SQL `MUST` follow the narrow-projection and page-before-join rules of `section 13.1.4`.
 - Cross-layer pagination authority is `PAGINATION_SPEC.md`.
 
+### 20.6 Query Cost, Batch, And Resource Governance
+
+Rules:
+
+- Every user-facing query `MUST` be either a primary/unique-key lookup or an indexed bounded
+  range/list query with `LIMIT`/keyset pagination. Full-table scans are allowed only for bounded
+  reference tables or explicitly declared background analytics/export jobs with progress and
+  cancellation.
+- `OFFSET` must not be used for deep pagination on high-growth tables; `COUNT(*)`/window
+  aggregates on unbounded historical sets are forbidden on P0/P1 request paths (`PERFORMANCE_SPEC.md`).
+- N+1 per-row queries are forbidden; batch/hydrate related rows by bounded IDs/in lists with
+  page-scoped queries. Result-set size, response bytes, export size, and streaming cursor counts
+  `MUST` have explicit maxima.
+- Bulk statements and migrations `MUST` cap rows per statement/transaction, avoid unbounded
+  `DELETE ... WHERE` sweeps, and run with declared progress/rate limits.
+- Workload resource settings (`statement_timeout`, `lock_timeout`, `work_mem`, temp-file limit,
+  parallel workers) `MUST` be classified per role/workload so one report or batch job cannot
+  consume the interactive pool or disk/WAL capacity. Spill to temporary disk is bounded and
+  alerted.
+- Slow-query/log sampling `MUST` use normalized fingerprints, redact literals/secrets, and retain
+  no unbounded raw SQL text. Query-plan regression evidence is required when an index, join, or
+  predicate change affects a P0/P1 plan.
+
 ## 21. Multi-Language Implementation Contract
 
 Rules:
@@ -1175,6 +1251,42 @@ Rules:
 - Large payload/snapshot separation `MUST` follow the staged expand, backfill, dual-write, read-cutover, and contract sequence of `section 13.1.6`; dropping the legacy wide column requires verified reader/writer/data-consumer migration evidence.
 - SQLite client-local migrations own a separate history and may rebuild tables when SQLite requires it, but they `MUST` preserve user-local data atomically, verify free disk space, support interrupted-upgrade recovery, and never be derived blindly from PostgreSQL migrations.
 
+### 22.1 Online Production Schema Change Gates
+
+Rules:
+
+- Production schema changes `MUST` be applied by the approved migration lifecycle as a singleton
+  elected migrator (section 33 / `DATABASE_FRAMEWORK_SPEC.md`); checksum-immutable applied
+  migrations, a deployed baseline, the schema registry, the table registry, and module manifests
+  `MUST` describe the same end state. Startup/readiness `MUST` fail closed on pending migrations,
+  checksum mismatch, drift, or a missing current-schema object.
+- Application rollout order `MUST` be compatible with the old and new schema during the
+  compatibility window: add nullable/default-safe columns and new tables before code requires
+  them; deploy compatible writers/readers; backfill/validate; cut over reads; contract old columns
+  only in a later reviewed release. A release `MUST NOT` depend on a migration that has not
+  already been applied to its target environment.
+- Every non-trivial migration `MUST` declare and test: transaction mode, lock mode, lock timeout,
+  statement timeout, estimated table/index size, rewrite/backfill strategy, WAL/replication
+  impact, progress/cancellation behavior, observability query/metric, and recovery or forward-fix
+  steps (`DATABASE_FRAMEWORK_SPEC.md` section 7.2).
+- Large-table index creation `MUST` use `CREATE INDEX CONCURRENTLY` (outside an explicit
+  transaction when PostgreSQL requires it) when a blocking build exceeds the availability
+  budget; the migration `MUST` define invalid-index detection/cleanup and verify `indisvalid`.
+  Constraint additions on large tables `SHOULD` use `NOT VALID` followed by bounded `VALIDATE
+  CONSTRAINT` with a timeout and progress evidence; type rewrites/column renames/drops require
+  additive expand-contract columns and compatibility views/adapters, never an unbounded online
+  rewrite.
+- Destructive DDL — `DROP TABLE`, `DROP COLUMN`, `TRUNCATE`, destructive type change, narrowing
+  constraint, or bulk delete — `MUST` have explicit owner approval, consumer/dependency evidence,
+  verified pre-change backup/restore point, and a forward-fix/recovery plan. A migration
+  `MUST NOT` silently correct business rows while pretending to be a schema-only change; bounded
+  data repairs require their own idempotent backfill migration, validation, and reconciliation.
+- Pre-release verification `MUST` replay the exact up path (and down only when permitted) on a
+  production-like schema and data volume, verify row counts/checksums/invariants/orphan checks,
+  prove the previous compatible application can still read/write during the window, and capture
+  the migration lock/timeout/WAL evidence. Post-migration `MUST` run drift check, health/readiness
+  probe, and data-quality reconciliation before declaring success.
+
 ## 23. Data Lifecycle
 
 Rules:
@@ -1188,6 +1300,40 @@ Rules:
 - High-write or high-churn PostgreSQL tables `MUST` monitor dead tuples, autovacuum/analyze recency, transaction-id age, long-running transactions, bloat indicators, and replication/WAL pressure. Per-table autovacuum or fillfactor tuning requires measured evidence and rollback.
 - Partitioning `MUST` solve a declared retention, pruning, maintenance, or size problem. It `MUST` define partition key, uniqueness implications, partition creation, default-partition handling, retention detach/drop, global query behavior, and recovery. Partitioning by tenant by default is forbidden.
 
+### 23.1 Capacity, Partitioning, Archival, And Tenant Offboarding
+
+Rules:
+
+- Every L2/L3 data owner `MUST` maintain a capacity model with expected tenant/user count, rows
+  per tenant, growth rate, row width, heap/index/TOAST sizes, WAL/temp-disk write rate, physical
+  I/O, connection count, and growth horizon (at least 12 months or the next expansion lead time).
+  Alert thresholds `MUST` fire before exhaustion: at minimum storage/WAL/temp/connection headroom
+  follows the `OPERATIONS_SPEC.md` baseline (<20% warn / <10% page for disk) and the owner declares
+  page thresholds for pool saturation, WAL retention, temp spill, and IO latency.
+- Partitioning or a documented equivalent is required for a hot table when it exceeds roughly
+  50 million rows or 100 GiB (heap + indexes + TOAST), or when retention deletion/autovacuum/WAL
+  churn threatens the SLO. The partition key `MUST` come from the dominant time/tenant/scope query
+  and retention predicate; every primary/unique key on a partitioned table `MUST` include the
+  partition key or use an equivalent globally unique identity strategy; a default partition must
+  be monitored/alarmed (sustained non-empty default partition is a defect); partition
+  creation/detach/drop, replica/backup restoration, and query pruning `MUST` be tested. Partition
+  by tenant is not a default and requires an approved isolation/capacity design.
+- Hot/cold archival `MUST` be explicit: archive-before-delete, retention/legal-hold checks,
+  count/checksum verification, bounded idempotent batches with dry-run and audit, active ingestion
+  isolation, and a declared read/restore path for archived records. A purge job `MUST NOT` silently
+  delete rows that are legal-hold protected or still referenced by active work, and it `MUST NOT`
+  run one unbounded transaction over a large table.
+- Tenant offboarding `MUST` provide an audited export and verified deletion/anonymization path
+  covering the tenant's primary and detail rows, derived/read-model/search/cache/object data,
+  events/outbox/inbox, and backup expiration. The contract `MUST` state legal-hold exceptions,
+  retention boundary, hard-delete versus anonymization behavior, completion evidence (rows/bytes
+  checks/tombstone), and residual backup expiry. A tenant delete `MUST` be bounded and unable to
+  widen beyond the verified `tenant_id`.
+- Noisy-neighbor controls `MUST` exist for multi-tenant production: per-tenant/per-org quotas,
+  rate limits, statement/lock timeouts, connection-pool reservations, and batch job isolation so
+  one tenant's scan, export, or backfill cannot starve other tenants' online traffic. Background
+  work uses dedicated worker pool/connection budgets and bounded concurrency.
+
 ## 24. Derived Data And Read Models
 
 Rules:
@@ -1196,6 +1342,18 @@ Rules:
 - Read models `MUST` be rebuildable or have a documented recovery strategy.
 - Search and cache mirrors `MUST` preserve permission and tenant filtering semantics.
 - Data lineage `SHOULD` cover warehouse, lakehouse, CDC, topics, search indexes, caches, and reports.
+- Every owner of projections, outbox/inbox consumers, external-provider mirrors, derived aggregates,
+  and read models `MUST` define reconciliation: source versus derived counts/checksums, orphan and
+  duplicate checks, idempotency-key coverage, freshness/lag measurement, failure/backlog alerts,
+  and a bounded idempotent repair procedure. Repair jobs `MUST` be dry-runnable, tenant/owner
+  scoped, audited, and preserved as observable evidence.
+- Cross-module or cross-service lineage without a database foreign key `MUST` have a periodic
+  integrity reconciliation and repair path; financial ledger, usage, settlement, entitlement, and
+  payment facts `MUST` never be silently rewritten by a repair job — corrections use explicit
+  reversal/adjustment records and audit.
+- Event/outbox delivery `MUST` define at-least-once dedupe/inbox behavior, poison-message/dead-letter
+  handling, bounded retry/backoff, replay safety, and reconciliation for missing or duplicated
+  deliveries. Derived data `MUST NOT` become authoritative because a rebuild or repair ran.
 
 ## 25. Non-Relational Database Adaptation
 
@@ -1667,6 +1825,48 @@ Rules:
 - `test` server profile `MUST` use an isolated PostgreSQL workspace database or schema for contract/integration evidence. SQLite test databases are allowed only for client-local contracts.
 - Desktop/tablet/mobile client profiles `MAY` use SQLite only for their client-local database role; selecting a desktop runtime target does not authorize a colocated backend service to use SQLite.
 
+### 33.6 High Availability, Replication, Failover, And Disaster Recovery
+
+Rules:
+
+- Production authoritative databases `MUST` declare their HA topology (single instance, managed
+  HA, primary/standby, sync/async replication), failure domains, maintenance/upgrade procedure,
+  and failover owner. L2 production `MUST` have an automated or runbook-tested restore path and a
+  pre-release backup; L3 production `MUST` use HA or a managed equivalent with tested failover and
+  continuous WAL archiving/point-in-time recovery unless a dated, signed risk exception is recorded.
+- RPO and RTO `MUST` be declared per data class/environment at least at the `OPERATIONS_SPEC.md`
+  baseline (production backup age <= 26 h alert, RTO <= 4 h and quarterly restore drill) and
+  tighter where a customer/regulatory contract requires. Backup scope `MUST` include schema,
+  roles/privileges, extensions, sequences, seed/version state, and data; backup artifacts `MUST` be
+  encrypted, access-audited, checksummed, and retained per policy/legal hold. A successful dump
+  without a verified restore is not recovery evidence.
+- Point-in-time restore/backup restore `MUST` be rehearsed on a schedule (at least quarterly for
+  L3, before major schema/platform upgrades, and after backup/HA configuration changes) into an
+  isolated environment. The drill `MUST` verify restore duration/RPO/RTO, checksum/count and
+  tenant/organization scope, roles/search_path/RLS/extensions, key availability, and redacted
+  access. Restoration into production is a destructive operation requiring explicit approval.
+- Read replicas `MAY` serve only declared read-only/analytics/traffic paths with a measured lag
+  budget and lag alert. Authentication, authorization/permission, entitlement, settlement,
+  read-after-write, and immediate post-mutation reads `MUST` use the primary or prove a safe
+  contract. Replica schema must match the migrated primary; DDL/migrations run on the primary
+  only; schema drift or replication break triggers fail-closed readiness for the replica path.
+- Failover/switchover `MUST` fence or demote the old primary before a new primary accepts writes
+  to prevent split-brain, preserve the approved ID provider (no sequence/rowid allocation),
+  reconnect pools with bounded retry/backoff, fail in-flight transactions safely, and validate
+  schema/extension/role/sequence/backup state before reopening traffic. The runbook `MUST` cover
+  `pg_isready`/readiness, replication lag, WAL archive continuity, connection-pool recovery,
+  rollback/protected-switchover, and post-failover data reconciliation.
+- Replication and backup topology `MUST` respect data residency/region contracts (`PRIVACY_SPEC.md`,
+  `REGION_SPEC.md`): primary, replica, backup, WAL archive, and support access regions `MUST` be
+  documented; cross-region replication/access requires explicit approval, encryption in transit,
+  and residency/legal review. Key management `MUST` remain available to restore encrypted backups
+  in the disaster-recovery region.
+- Monitoring `MUST` cover replication lag, WAL archive success/age, backup age/last verified
+  restore, failover readiness, disk/IO/PITR retention, connection saturation, and database
+  availability with pageable production alerts (`OPERATIONS_SPEC.md`). Failover and restore drills
+  `MUST` record owner, date, RPO/RTO achieved, failures, and corrective actions.
+
+
 ## 34. Repository Standard
 
 Repositories are the persistence boundary. They translate domain query contracts into bounded database operations and must not become business-service or API-controller substitutes.
@@ -1702,6 +1902,42 @@ Rules:
 - Application roots with relational databases `MUST` provide the standard `database/` asset structure required by `DATABASE_FRAMEWORK_SPEC.md`.
 - Lifecycle orchestration `MUST` use `sdkwork-database` or an approved compatible adapter; applications must not maintain a competing lifecycle engine.
 - The executable L1 framework profile is defined by `../sdkwork-database/specs/DATABASE_FRAMEWORK_STANDARD.md`.
+
+### 35.1 Commercial Database Operations: Monitoring, Alerts, Runbooks, And Change Control
+
+Rules:
+
+- Every production PostgreSQL deployment `MUST` expose and alert on: database availability and
+  readiness, connection pool active/idle/saturation and acquire timeout, transaction/statement
+  rate and rollback/error rate, slow queries and temporary-file spill, lock waits/deadlocks/lock
+  timeouts, replication lag and WAL archive failure/age, backup age and last successful verified
+  restore, failover readiness, disk/WAL/temp/log capacity, heap/index/TOAST bloat, autovacuum/
+  `ANALYZE` freshness, oldest transaction/transaction-ID wraparound age, and migration/drift/
+  schema-error status. Metrics and log labels `MUST NOT` contain raw SQL, secrets, tenant
+  identifiers beyond approved policy, or personal payloads.
+- Production `MUST` have executable runbooks covering: backup/restore/PITR and restore drill,
+  primary failover/switchover, migration failure/checksum mismatch/partial backfill, disk or
+  connection-pool exhaustion, long transaction/lock storm/deadlock, transaction-ID wraparound,
+  replication lag/WAL archive loss, compulsory bloat/autovacuum remediation, tenant
+  export/offboarding/legal hold, encryption-key rotation/compromise, and break-glass access.
+  Runbooks `MUST` state authorization, exact diagnostics, bounded commands, rollback/forward-fix
+  boundaries, and evidence capture.
+- Production schema/privilege/configuration changes `MUST` go through the approved migration and
+  change-control path with owner review, backup/pre-change evidence, drift check, and post-change
+  reconciliation. Ad hoc direct DDL, privilege grants, `DELETE`, `UPDATE`, or manual backup/restore
+  commands are forbidden outside an incident with incident ID, authorized operator, bounded command,
+  audit, and post-incident reconciliation into migrations/contracts. Break-glass credentials are
+  time-bound, audited, rotated after use, and never shared as ordinary service credentials.
+- Pre-release commercial readiness `MUST` produce evidence for: real PostgreSQL migration/
+  repository/isolation/concurrency/recovery tests, `EXPLAIN (ANALYZE, BUFFERS)` for P0/P1 query
+  paths, backup + verified restore drill with measured RPO/RTO, failover or declared HA risk
+  exception, load/capacity forecast with alert thresholds, security/encryption/key-access review,
+  retention/legal-hold/tenant-offboarding verification, and zero error-level production drift.
+  Missing or stale evidence blocks claim of L2/L3/commercial readiness.
+- Commercial operations `MUST` periodically review capacity, bloat/autovacuum health, index
+  usefulness (duplicate/unused/index-only-scan evidence), slow-query trends from
+  `pg_stat_statements` or managed equivalent, backup/restore drills, and security/privilege
+  reviews; review cadence and owners `MUST` be documented in the repository/operations plan.
 
 ## 36. Summary
 
