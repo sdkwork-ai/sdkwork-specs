@@ -1,7 +1,7 @@
 # SDKWork Database Contract Standard
 
-- Version: 3.3
-- Scope: PostgreSQL-first authoritative server persistence, SQLite client-local persistence, relational database contracts, schema registry inputs, table naming, logical data types, tenant and subject isolation, multi-tenant organization data ownership and CRUD scope, sellable/product/goods ownership, tenant-shared assets, indexes, transactions, schema evolution, repository access, lifecycle orchestration, and database readiness for SDKWork-owned systems
+- Version: 3.4
+- Scope: PostgreSQL-first authoritative server persistence, SQLite client-local persistence, relational database contracts, schema registry inputs, table naming, logical data types, large payload/snapshot separation for high-volume list and statistics tables, tenant and subject isolation, multi-tenant organization data ownership and CRUD scope, sellable/product/goods ownership, tenant-shared assets, indexes, transactions, schema evolution, repository access, lifecycle orchestration, and database readiness for SDKWork-owned systems
 - Related: `API_SPEC.md`, `PAGINATION_SPEC.md`, `SUBJECT_ID_SPEC.md`, `DATABASE_FRAMEWORK_SPEC.md`, `DATABASE_SPEC_PROCESS_SHARED_POOL.md`, `SCHEMA_REGISTRY_SPEC.md`, `PAYMENT_SCOPE_SPEC.md`, `APPLICATION_FACTORY_DEPLOYMENT_SPEC.md`, `MIGRATION_SPEC.md`, `SECURITY_SPEC.md`, `PRIVACY_SPEC.md`, `WEB_BACKEND_SPEC.md`, `RUST_CODE_SPEC.md`, `TEST_SPEC.md`
 - Canonical location: `DATABASE_SPEC.md` in the `sdkwork-specs` standards root
 
@@ -63,6 +63,7 @@ This standard does not require one ORM, one language, one schema migration tool,
 10. Tool-checkable rules: schema linters, repository tests, OpenAPI generation, SDK generation, CI, and drift checks should validate the standard.
 11. Legacy is migration-only: L0 compatibility is not an alternate standard for new or pre-launch applications.
 12. One workspace, one schema: every deployed SDKWork application has exactly one active authoritative schema, and compatibility is delivered by migrations rather than request-time schema branching.
+13. Hot rows stay narrow: large request/response bodies, snapshots, metadata, and other wide values live in scoped detail tables; list and statistics queries read typed scalar columns and bounded page rows, never detoasting or parsing payloads.
 
 ### 3.1 Storage Authority And Engine Policy
 
@@ -495,6 +496,183 @@ Rules:
 - Generated DTOs and OpenAPI schemas `SHOULD` represent stable JSON shapes.
 - PostgreSQL production JSON uses `JSONB` by default and `MUST` be bound as a typed parameter. Dynamic JSON-path fragments, operators, or keys derived from user input require an allow-list and parameterized values.
 - Frequently filtered or joined JSON properties `MUST` graduate to first-class columns or generated columns when query plans, integrity, or statistics require it.
+- Large JSONB/TEXT/BYTEA request, response, snapshot, or metadata values on high-volume fact, log, trace, usage, event, or runtime tables `MUST` follow section 13.1 large-payload separation; TOAST storage is an engine implementation detail, not permission to leave payload columns on the hot list/statistics row.
+
+### 13.1 Large Payload, Snapshot, And High-Volume Detail Separation
+
+PostgreSQL stores variable-length values inline until they cross the TOAST threshold and may
+compress or move them out of line. TOAST protects ordinary row width, but it does not prevent a
+query from detoasting, decompressing, transferring, or parsing a payload; nor does it remove wide
+rows from heap, WAL, autovacuum, or cache pressure. High-volume product tables therefore `MUST`
+separate large payloads and snapshots from hot rows by design, not rely on TOAST as the schema
+architecture.
+
+#### 13.1.1 Classification And Trigger
+
+A column is a **large payload/snapshot column** when one or more apply:
+
+- it is logical `json`, `text`, `binary`, or an unbounded array/object that can exceed
+  approximately 2 KiB in normal production rows;
+- it stores request input, response output, provider payload, prompt/message/transcript content,
+  rendering/export document, tool payload, error body, or attachment content;
+- it stores an immutable policy, pricing, tax, attribution, routing, permission, or provider
+  snapshot;
+- it stores free-form metadata used as an extension bag rather than a small bounded envelope; or
+- it is not required by the primary list projection, list filter, sort key, join key, aggregate,
+  or integrity check of the owning table.
+
+Every L2/L3 high-volume fact, event, usage, request-trace, request-log, runtime-invocation, chat,
+message, notification, job, audit, and webhook table `MUST` classify its columns against these
+triggers in the module contract/schema registry. A table containing a large payload column `MUST`
+either isolate it as described below or document the resolved row-width/payload bound and measured
+query-plan evidence proving the hot path never detoasts or parses it. Tables with no such column are
+unaffected.
+
+#### 13.1.2 Physical Model
+
+Rules:
+
+- The **hot row** keeps identity, tenant/organization/subject scope, lifecycle status, timestamps,
+  idempotency/fingerprint fields, constraints, and every **typed scalar** needed by list, search,
+  sort, join, aggregation, statistics, or integrity checks.
+- Large payload/snapshot columns `MUST` live in a dedicated **detail side table** (for example
+  `<hot>_detail` or `<hot>_payload`) or a normalized child table when multiple rows naturally
+  exist. One aggregate `MUST` use one cohesive side row; splitting each JSON key into its own
+  table or EAV column table is forbidden unless a separate multi-row domain relationship requires
+  it.
+- A 1:1 side table `MUST` key on the parent identity (`<parent>_id` primary key, or the parent's
+  composite scoped key) and carry `tenant_id` and `organization_id` (`NOT NULL`, sentinel `0`),
+  plus `user_id`/owner scope when the parent is user-scoped. It `MUST` enforce the same scope
+  `CHECK` and tenant/organization isolation rules as the parent (`section 16`).
+- The side table and hot row `MUST` share one lifecycle. A local same-module aggregate `SHOULD`
+  declare a foreign key with `ON DELETE CASCADE`; where cross-module or table-ownership rules
+  prevent a foreign key, deletion and retention `MUST` remove both rows in one atomic statement or
+  one transaction and `MUST` not leave orphan detail rows.
+- Detail tables `SHOULD` define only the primary-key lookup plus declared scope/list access
+  indexes. They `MUST NOT` index the whole payload with a blanket GIN/B-tree index; a JSONB GIN or
+  expression index is allowed only for a named query contract with measured selectivity and
+  bounded query cost (`section 10`).
+- List and statistics queries `MUST NOT` join the 1:1 detail table. Only the single-record detail
+  endpoint, exact audit/export path, or a page-bounded explicit detail read may join it by parent
+  key and scope.
+- Detail payloads carry schema/version and bounded-size rules. A payload column `MUST` have a
+  declared maximum UTF-8 byte budget enforced before JSON parsing on the write boundary; invalid
+  or oversized payloads fail closed rather than being parsed, truncated silently, or stored as
+  unbounded poison data.
+
+#### 13.1.3 Scalar Promotion And Snapshot Discipline
+
+A snapshot is an audit/evidence copy, not a query index. Rules:
+
+- Every field used by list filtering, search, sorting, joining, grouping, aggregation, statistics,
+  or reporting `MUST` be a first-class typed scalar column (or a maintained rollup/read model with
+  declared freshness/rebuild). Extracting it from JSON in ordinary runtime SQL — for example
+  `snapshot #>> '{...}'`, `metadata ->> 'key'`, or `jsonb_extract_path_text(...)` in a hot
+  `SELECT`, `WHERE`, `JOIN`, `GROUP BY`, or `ORDER BY` — is forbidden on list and statistics paths.
+- When a snapshot already exists and its fields are needed, add typed scalar columns to the hot
+  row and populate them at write time from the same validated domain value as the snapshot.
+  `MUST` backfill existing rows from the snapshot in a deterministic migration, validate parsed
+  values, and quarantine or fail closed on unparseable historical values instead of silently
+  defaulting.
+- Scalar projections `MUST` remain consistent with the snapshot on insert and idempotent replay.
+  A replay or conflict check that compares a snapshot `MUST` also validate derived scalar
+  columns or prove they are deterministically derived from the same immutable command.
+- A snapshot column remains bounded and schema-versioned in the detail table; it `MUST NOT` be
+  used as the sole storage for identity, tenant/owner, status, money, idempotency, lifecycle, or
+  high-frequency query fields (`section 13`, `DB040`).
+
+#### 13.1.4 Read-Path Rules
+
+Rules:
+
+- List, search, summary, reporting, and statistics queries `MUST` project explicit columns from
+  hot rows (or an approved maintained read model). `SELECT *` on a payload-bearing table is
+  forbidden.
+- Resolve the bounded keyset/page before joins. The page query `MUST` join parent rows and only
+  then join dimensions/usage/rollups for at most the page cardinality; it `MUST NOT` sort,
+  aggregate, or scan the history of wide rows before `LIMIT`.
+- The list SQL `MUST NOT` select, filter, sort, group, aggregate, or compute `length()`/hash/JSON
+  extraction over a large payload column. It `MUST NOT` depend on TOAST out-of-line storage to
+  hide the cost. If a legacy API requires a payload preview in a list, the contract `MUST` declare
+  it explicitly, bound its byte length, and provide measured query-plan evidence; the default
+  optimization is a separate detail/subresource read.
+- A detail endpoint `MUST` fetch one record by primary key plus resolved tenant/organization (and
+  user/owner) scope; it `MUST NOT` widen a detail lookup to a list scan. The detail join `MUST`
+  carry the exact scope predicates, not only the parent id.
+- Administration panels and dashboards share the same rule: summary cards, tables, and exports
+  read scalar columns or maintained aggregates, never the payload side table.
+- A read path `MUST` fail closed or expose an explicit unavailable state when a required side
+  table or scalar projection is missing; it `MUST NOT` silently fall back to parsing a legacy main
+  payload column after the compatibility window, because that fallback reintroduces the scan the
+  separation was designed to remove.
+
+#### 13.1.5 Write And Lifecycle Rules
+
+Rules:
+
+- Create/update/complete operations `MUST` write the hot row and its detail row in the same
+  database transaction. Detail failure rolls back the main write; no operation leaves a main row
+  without its required detail row.
+- Status, settlement, counter, and other scalar-only transitions `MUST` update the hot row only.
+  They `MUST NOT` rewrite the payload/detail row, which preserves HOT-update opportunity, avoids
+  unnecessary TOAST rewrites, and keeps autovacuum/WAL cost proportional to the changed facts.
+- Upserts and idempotent replay `MUST` use the same conflict identity for both rows, keep detail
+  updates deterministic, and preserve the immutable snapshot/payload once the aggregate is
+  settled or frozen unless an explicit audited adjustment path exists.
+- Retention, soft-delete purge, and legal-hold cleanup `MUST` cover the hot row and side table
+  atomically or through a verified same-transaction batch/Cascade. Batch deletion `SHOULD` use a
+  single bounded CTE/statement per batch instead of scanning the same predicate twice.
+- Column ordering, fillfactor, autovacuum thresholds, or partial indexes tuned for a hot table
+  `SHOULD` be based on measured bloat/update evidence; they `MUST NOT` be added as undocumented
+  defaults. Monitoring `MUST` track heap, TOAST, index bloat, dead tuples, and vacuum freshness
+  for the hot and detail tables.
+
+#### 13.1.6 Expand, Backfill, Read Cutover, And Contract
+
+Payload separation is a schema evolution, not an in-place column shuffle. The required sequence:
+
+1. **Expand**: create the scoped detail table and add nullable/default-safe scalar columns; keep
+   legacy payload columns and existing readers working. Author the schema-registry, baseline, and
+   migration metadata together.
+2. **Backfill**: copy existing payloads/snapshots into detail rows and derive scalar projections in
+   deterministic, resumable, bounded chunks; validate row counts, checksums, scope columns, and
+   parse failures. Backfill must tolerate retries and must not use one unbounded transaction on
+   large tables.
+3. **Dual-write**: write hot row, scalar projections, and detail row in the same transaction during
+   the compatibility window. Keep replay/idempotency tests proving both copies agree.
+4. **Read cutover**: switch list/statistics projections to typed scalars and detail endpoints to
+   the detail table; remove `SELECT *`, JSON extraction, and detail joins from hot list/stat SQL;
+   readiness must fail closed when required tables/columns are absent.
+5. **Contract**: after the declared compatibility window and verification that no writer, reader,
+   CDC consumer, warehouse export, or index uses the legacy payload column, drop the legacy large
+   columns and obsolete indexes in a reviewed forward migration. Never retain the legacy wide
+   column on the hot table as a permanent runtime fallback.
+
+Compatibility reads of legacy columns are allowed only in bounded migration/repair tooling or a
+declared temporary rollout path with a removal milestone. A runtime read path that still parses
+the legacy main-table payload after cutover is non-compliant.
+
+#### 13.1.7 Performance Evidence And Tests
+
+Rules:
+
+- The design record `MUST` include expected row width, payload size distribution and hard byte
+  budget, write/update rate, retention, and list/statistics p95 budget. High-volume tables `MUST`
+  record heap/index/TOAST growth expectations and the expected impact of detail-row write
+  amplification.
+- Before release, representative PostgreSQL evidence `MUST` include `EXPLAIN (ANALYZE, BUFFERS,
+  FORMAT JSON)` for default list, detail, summary, and statistics queries showing bounded rows
+  scanned, no payload detoast/parse in list/stat plans, acceptable buffer reads, and no sort/hash
+  spill beyond the declared budget. Record heap/TOAST/index sizes and vacuum freshness before and
+  after the change; exact planner node shapes are not pinned as brittle tests.
+- Repository SQL contract tests `MUST` assert the generated list/statistics SQL does not project
+  or filter on payload/snapshot columns, does not `SELECT *` from payload-bearing tables, joins
+  detail rows only for page-bounded detail reads with tenant/organization scope, and writes/updates
+  detail rows transactionally. Tests `MUST` cover both `TENANT` (`organization_id = 0`) and
+  `ORGANIZATION` (positive org) detail isolation, idempotent replay, and retention cleanup.
+- Payload-size, missing-detail, and over-budget cases `MUST` have fail-closed tests. The threshold
+  for moving a column is a design rule; measured evidence may justify a stricter bound but never a
+  weaker one without an approved, dated exception.
 
 ## 14. Money, Measurement, And Precision
 
@@ -964,6 +1142,7 @@ Rules:
 - Repository `find_all` followed by service `skip`/`take`/`slice` is forbidden.
 - Projection/read-model lists `MUST` use incrementally maintained sorted indexes; rebuilding an unbounded collection per request and slicing it is forbidden.
 - Query-shape changes require schema/index review because they affect API, SDK, and runtime cost.
+- Default list/search responses `MUST NOT` embed large request/response bodies or snapshot JSON; full payloads require a declared detail/subresource read (`section 13.1`). List/statistics SQL `MUST` follow the narrow-projection and page-before-join rules of `section 13.1.4`.
 - Cross-layer pagination authority is `PAGINATION_SPEC.md`.
 
 ## 21. Multi-Language Implementation Contract
@@ -993,6 +1172,7 @@ Rules:
 - Large backfills `MUST` run outside one unbounded schema transaction, process deterministic resumable chunks, rate-limit load, record progress, tolerate retries, and validate counts/checksums before cutover.
 - Column renames and type changes on live contracts `MUST` use additive columns or compatibility views/adapters until all writers, readers, SDKs, CDC, reports, search, and exports migrate.
 - PostgreSQL enum types `MAY` be used only when their evolution constraints fit the domain. Frequently changing public enums `SHOULD` use constrained text plus a registry/dictionary rather than requiring unsafe enum surgery.
+- Large payload/snapshot separation `MUST` follow the staged expand, backfill, dual-write, read-cutover, and contract sequence of `section 13.1.6`; dropping the legacy wide column requires verified reader/writer/data-consumer migration evidence.
 - SQLite client-local migrations own a separate history and may rebuild tables when SQLite requires it, but they `MUST` preserve user-local data atomically, verify free disk space, support interrupted-upgrade recovery, and never be derived blindly from PostgreSQL migrations.
 
 ## 23. Data Lifecycle
@@ -1001,7 +1181,8 @@ Rules:
 
 - Stateful resources `MUST` document state machine, valid transitions, terminal states, and audit behavior.
 - Archive, TTL, purge, legal hold, anonymization, and export flows `MUST` document ownership and scheduling.
-- Cold/hot separation `MUST` define query entry points so applications do not assume the hot table contains full history.
+- Hot/detail payload tables `MUST` share retention and purge ownership; deletion removes both rows atomically or in a verified same-transaction batch, and retention jobs `MUST NOT` leave orphaned detail payloads.
+- Cold/hot separation `MUST` define query entry points so applications do not assume the hot table contains full history. Hot rows keep narrow list/statistics projections; archive/cold stores retain full payload snapshots with declared restore/read paths.
 - Backups and recovery objectives `SHOULD` be documented for L2 and `MUST` be documented for L3.
 - PostgreSQL L2/L3 owners `MUST` define backup method, retention, encryption, restore target, point-in-time recovery coverage where required, RPO, RTO, and a scheduled restore exercise. A successful backup job without a verified restore is not recovery evidence.
 - High-write or high-churn PostgreSQL tables `MUST` monitor dead tuples, autovacuum/analyze recency, transaction-id age, long-running transactions, bloat indicators, and replication/WAL pressure. Per-table autovacuum or fillfactor tuning requires measured evidence and rollback.
@@ -1152,6 +1333,16 @@ CI, schema linters, migration tools, or repository audits `SHOULD` implement the
 | DB119 | MUST | Scope propagates to uniqueness, idempotency, provider/webhook lookup, worker partition, cache, queue, search/vector index, object-storage, export, audit, and lock keys with both `tenant_id` and `organization_id`; an unset owner is never translated to `0` or all organizations. |
 | DB120 | MUST | Each module contract/table registry classifies organization-scope tables and declares fallback, catalog, and tenant-shared contracts; static gates pass with zero unresolved violations and tests cover both login scopes, negative cross-scope CRUD, product/goods ownership, tenant plan purchase, tenant-shared grant consumption, and worker/retry propagation. |
 | DB121 | MUST | Legacy migration/backfill classifies every scope-bearing table, derives owner from explicit evidence or quarantines ambiguous rows, never guesses `0`/default/first organization/creator, backfills idempotently before adding `NOT NULL`/composite constraints, and leaves historical order/payment/asset snapshots on their recorded owner. |
+| DB128 | MUST | L2/L3 high-volume fact, log, trace, usage, event, request, runtime, message, or audit tables classify large JSONB/TEXT/BYTEA payload/snapshot columns by `DATABASE_SPEC.md` section 13.1.1 and separate them into scoped detail/payload tables; relying on TOAST to keep them on the hot row is non-compliant. |
+| DB129 | MUST | Fields used in list search, filter, sort, join, group, aggregate, statistics, or integrity checks are typed scalar columns on the hot row (or a declared maintained read model); parsing snapshot/metadata JSON in ordinary hot-path SQL is forbidden. |
+| DB130 | MUST | List, search, summary, reporting, and statistics queries project explicit hot-row columns, never `SELECT *` and never payload/detail columns or detail joins; only page-bounded single-record detail/subresource reads join the detail table. |
+| DB131 | MUST | 1:1 payload/snapshot detail tables key on the parent identity and carry `NOT NULL` `tenant_id`, `organization_id` (plus owner/user scope where applicable), scope checks, and exact tenant/organization predicates on every detail read/write/delete. |
+| DB132 | MUST | Create/update/complete writes hot row, scalar projections, and required detail row in one database transaction; replay/idempotency checks keep them consistent, and scalar-only transitions do not rewrite the payload detail row. |
+| DB133 | MUST | Retention, purge, legal-hold, and delete operations cover both hot row and detail payload atomically or in a verified same-transaction bounded batch; orphan detail rows are a contract violation. |
+| DB134 | MUST | Large-field refactors use expand (side table + scalar columns) -> bounded resumable validated backfill -> same-transaction dual-write -> read cutover -> reviewed contract drop; permanent runtime fallback to legacy payload columns after cutover is forbidden. |
+| DB135 | MUST | Payload columns declare a maximum byte budget enforced before JSON parsing and fail closed when exceeded; missing required detail tables/scalars fail readiness or the detail read closed rather than falling back to an unbounded legacy scan. |
+| DB136 | SHOULD | Payload detail tables keep minimal parent-key and declared scope indexes; no blanket GIN/expression index or full-payload index; fillfactor/autovacuum/TOAST tuning requires measured bloat and update evidence. |
+| DB137 | MUST | High-volume list/detail/statistics query changes include representative PostgreSQL `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` and heap/TOAST/index size evidence, plus repository SQL contract tests proving no payload projection, page-bounded joins, scope binding, transactional detail writes, and retention cleanup. |
 
 ### 26.1 Organization Scope Classification
 
@@ -1259,6 +1450,10 @@ New table review:
 - [ ] ID generation, UUID/public id, and seed id behavior are documented.
 - [ ] Localized persisted values, when present, are modeled with stable base rows plus translation rows and deterministic locale seed history.
 - [ ] Query shapes, indexes, sort, pagination, and page-size limits are documented.
+- [ ] Large JSONB/TEXT/BYTEA request/response bodies, snapshots, metadata, and provider payloads are classified per section 13.1.1; list/statistics rows keep only typed scalar projections and scoped detail rows hold the payload.
+- [ ] List/search/summary/statistics SQL uses explicit columns, never `SELECT *`, never payload/detail reads or JSON extraction in hot filters/sorts/aggregates, and stays page-bounded before joins.
+- [ ] Detail rows are keyed by parent id plus `tenant_id`/`organization_id` (and owner/user scope when applicable), written atomically with the hot row, retired atomically with retention, and fetched only by a scoped detail endpoint.
+- [ ] Large-field refactors have expand/backfill/dual-write/read-cutover/contract evidence, bounded payload byte limits, fail-closed missing-detail behavior, and PostgreSQL `EXPLAIN (ANALYZE, BUFFERS)` plus heap/TOAST/index size evidence.
 - [ ] API/SDK serialization for `int64`, decimal, instant, enum, and JSON is safe.
 - [ ] Sensitive fields, retention, export, deletion, and audit behavior are documented.
 - [ ] Migration, backfill, rollback/forward-fix, and drift checks are ready.
@@ -1294,6 +1489,12 @@ Forbidden or migration-only patterns:
 - Giving an organization login direct access to a tenant-owned purchased asset/subscription/Token Plan without a typed tenant-shared grant and usage ledger.
 - Storing a tenant-shared asset grant or usage attribution only inside a JSON column, or omitting the consumer organization from a shared usage row.
 - Unique, idempotency, webhook, cache, queue, search, object-storage, or worker keys that omit `tenant_id` or `organization_id` and therefore collide across scopes.
+- Leaving request/response bodies, provider payloads, transcripts, or JSON snapshots on high-volume list/statistics rows and relying on TOAST to hide the cost.
+- Parsing snapshot/metadata JSON (`#>>`, `->>`, `jsonb_extract_path_text`) in ordinary list filters, joins, sorts, groups, or aggregates instead of querying typed scalar columns.
+- `SELECT *` or detail-table joins on a default list/summary/statistics query, or a list API that embeds full payloads by default.
+- Splitting every JSON key into its own table/EAV row, or creating a detail table without tenant/organization scope, parent-key identity, atomic write/lifecycle, or scoped detail lookup.
+- Keeping a permanent runtime fallback that reads the legacy wide column after read cutover, or dropping the legacy column without migration/consumer evidence.
+- Indexing full payload JSONB with a blanket GIN/B-tree index or applying fillfactor/autovacuum/TOAST tuning without measured bloat and update evidence.
 - Blind `down.sql` execution for lossy migrations or production rollback without data-preservation evidence.
 
 ## 29. Adoption Route
@@ -1518,3 +1719,4 @@ A compliant SDKWork database design keeps these contracts stable:
 - PostgreSQL-native constraints, transactions, plans, roles, migrations, backup/restore, and observability protect authoritative data.
 - SQLite profile isolation, local security, short transactions, corruption recovery, and explicit sync contracts protect client-local data without pretending it is server authority.
 - Structure evolution, schema registry, drift checks, and review evidence keep the standard enforceable over time.
+- Hot rows stay narrow: large request/response bodies, snapshots, and metadata move to scoped detail rows; lists and statistics read typed scalars and page-bounded rows; expand/backfill/dual-write/read-cutover/contract evidence proves the old wide columns are no longer on any runtime path.

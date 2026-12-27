@@ -609,6 +609,19 @@ node ../sdkwork-specs/tools/bootstrap-database-module.mjs --repo <repo-name>
 - P0/P1 or high-growth query tests `MUST` capture representative `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` evidence and assert declared budgets such as maximum scanned-to-returned ratio, execution time class, and spill prohibition. They `MUST NOT` pin an exact planner node tree.
 - PostgreSQL operational tests `MUST` verify runtime/migrator privilege separation, fixed safe `search_path`, required extensions, supported server versions, backup/restore procedure, readiness on pending migrations, and bounded pool/reconnect behavior.
 
+### Large Payload Separation Tests
+
+Large-payload separation tests make `DATABASE_SPEC.md` section 13.1 and DB128–DB137 executable.
+
+Rules:
+
+- Repositories with high-volume usage, request-log, request-trace, runtime-invocation, event, audit, message, or notification tables `MUST` publish repository SQL contract tests proving list, search, summary, dashboard, and statistics statements project explicit hot-row scalar columns, contain no `SELECT *`, do not join payload/detail tables, and do not extract snapshot/metadata JSON in ordinary filters, joins, sorts, groups, or aggregates.
+- SQL contract tests `MUST` prove detail reads join the side table only by parent identity plus resolved `tenant_id` and `organization_id` (and owner/user scope where applicable), and that the side table carries `NOT NULL` scope columns and scope checks.
+- Write-path tests `MUST` prove create/update/complete operations write the hot row, typed scalar projections, and required detail row in one transaction; reply/idempotent replay keeps projections and payload consistent; scalar-only settlement/status updates do not rewrite the detail payload; and missing detail rows fail closed rather than falling back to the legacy wide column.
+- Lifecycle tests `MUST` prove retention/purge/legal-hold deletion removes hot and detail rows atomically or in one verified bounded transaction batch with no orphan details, and payload byte budgets reject oversized or unparseable values before JSON parsing.
+- Migration tests `MUST` prove expand, resumable bounded backfill with row-count/checksum/scope/parse validation, same-transaction dual-write, read cutover, and reviewed contract drop; after cutover no production SQL reads the legacy payload column, and readiness fails closed when required detail tables/scalars are absent.
+- Performance evidence tests or review artifacts `MUST` include representative PostgreSQL `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` for default list/detail/summary/statistics paths plus heap/TOAST/index size and vacuum-freshness observations before and after separation. Assertions verify bounded rows scanned, no payload detoast/parse in list/stat plans, acceptable shared-buffer reads, and no unexplained spill; exact plan-node trees are not pinned.
+
 ### Organization Isolation Tests
 
 Organization-isolation tests make `DATABASE_SPEC.md` section 16 and `SECURITY_SPEC.md` section 2 executable.

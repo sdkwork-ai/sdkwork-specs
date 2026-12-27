@@ -64,6 +64,9 @@ Rules:
 - Repository methods used by P0/P1 operations `MUST` have bounded query shapes: explicit limit, indexed filter/sort path, and tenant/data-scope predicates where applicable.
 - Repository methods `MUST NOT` perform authorization-blind broad reads and rely on service code to filter large result sets in memory.
 - Repository list methods `MUST NOT` load unbounded result sets and paginate with `skip`/`take`/`slice` in service code; see `PAGINATION_SPEC.md`.
+- High-volume list and statistics queries `MUST` follow `DATABASE_SPEC.md` section 13.1: hot rows keep typed scalar projections; large request/response bodies, snapshots, and metadata live in scoped detail tables; list/statistics SQL `MUST NOT` select, detoast, parse, join, filter, sort, or aggregate payload columns.
+- List/detail workloads `MUST` resolve the bounded page before joining dimensions/rollups and `MUST` expose full payloads only through a page-bounded scoped detail read, not inside the default list response.
+- Payload-bearing table performance evidence `MUST` include PostgreSQL `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` plus heap/TOAST/index size and vacuum-freshness observations before and after the change (`DATABASE_SPEC.md` section 13.1.7).
 - Provider adapter calls inside P0/P1 service paths `MUST` be bounded, cached safely, batched, or moved to asynchronous workflows when they cannot meet the operation budget.
 
 ## 4. Frontend Budgets
@@ -127,6 +130,7 @@ Rules:
 ## 7. Acceptance Checklist
 
 - [ ] API has pagination/bounded response design.
+- [ ] High-volume list/statistics queries read narrow hot-row scalar columns; large request/response/snapshot/metadata payloads are isolated in scoped detail tables and fetched only through bounded detail reads (`DATABASE_SPEC.md` section 13.1).
 - [ ] Expected latency and timeout behavior are documented.
 - [ ] Database access path and tenant index strategy are clear.
 - [ ] Web backend service/repository implementation enforces the same performance class, pagination, query bounds, and tenant/data-scope predicates as the API contract.
