@@ -1,7 +1,7 @@
 # Performance And Scalability Standard
 
-- Version: 1.1
-- Scope: API latency, frontend responsiveness, database query budgets, canonical field/type query impact, SDK behavior, rate limits, capacity planning
+- Version: 1.2
+- Scope: API latency, frontend responsiveness, database query budgets, database slow-query logging/monitoring thresholds, canonical field/type query impact, SDK behavior, rate limits, capacity planning
 - Related: `API_SPEC.md`, `PAGINATION_SPEC.md`, `WEB_BACKEND_SPEC.md`, `DATABASE_SPEC.md`, `FRONTEND_SPEC.md`, `OBSERVABILITY_SPEC.md`, `TEST_SPEC.md`
 
 This standard defines minimum performance discipline for reusable modules and shared APIs. Performance requirements must be explicit enough to test, monitor, and preserve across Java/Rust implementations, standalone/cloud deployment profiles, and supported runtime targets.
@@ -94,6 +94,9 @@ Rules:
 - Bulk loads/backfills/imports `MUST` use bounded batches or `COPY`, matching `ON CONFLICT` upserts, and run `ANALYZE` on affected tables; skewed/correlated predicates use raised statistics or extended statistics; autovacuum/fillfactor/index-maintenance tuning requires measured bloat/update evidence (`DATABASE_SPEC.md` section 10.3, `DB187`–`DB189`).
 - Production slow-query observability `MUST` track normalized, redacted fingerprints (`pg_stat_statements` or managed equivalent), per-role `statement_timeout`/`lock_timeout`/`idle_in_transaction_session_timeout`, `work_mem`/temp limits, and pool saturation; raw literals, tenant identifiers, secrets, and payloads `MUST NOT` appear in metrics or logs (`DATABASE_SPEC.md` sections 10.4, 20.6, `DB142`, `DB147`, `DB190`).
 - Repository SQL contract tests `MUST` assert explicit projections, scope predicates, keyset/limit bounds, batch caps, no `OFFSET` on high-growth lists, no function/cast around indexed columns, no N+1 call growth, and page-before-join shape; representative seeded PostgreSQL plan smoke tests `MAY` assert explicit red flags (sequential scan on a large table, external spill) without pinning exact planner node trees (`DATABASE_SPEC.md` section 10.4).
+- Every database statement exceeding the default **500 ms** slow-query threshold `MUST` emit a graded slow-query record and increment database performance metrics per `DATABASE_SPEC.md` section 10.6 and `LOG_SPEC.md` §11.1. Workloads may lower the threshold; raising it above 500 ms requires a dated exception. Successful slow statements are `WARN` `db.query.slow` with tier `slow` (>500–1000 ms), `severe` (>1000–5000 ms), or `critical` (>5000 ms); failed/timed-out/cancelled slow statements emit `db.query.failed` with error/tier attributes without duplicating the outer authoritative `ERROR`.
+- Slow-query records `MUST` carry `durationMs`, normalized `sdkwork.db.query_fingerprint`, optional bounded `sdkwork.db.query_template` with `$n` placeholders, workload class, tier/threshold, trace/operation correlation, optional rows/pool-wait/plan fingerprint, and never raw SQL/bind values/DSN/secrets/PII. They are emitted through the host logger/redactor as NDJSON (stderr for WARN/ERROR), bounded against record size, not silently sampled away, and counted in metrics even if the log sink fails.
+- Database performance monitoring `MUST` export `sdkwork_db_query_execution_duration_seconds` (buckets covering 50 ms–60 s including 0.5/1/2/5/10/30), `sdkwork_db_slow_query_total`, `sdkwork_db_query_failure_total`, and pool saturation/acquire-wait metrics with low-cardinality labels only (no SQL/fingerprint/table/tenant ids). Alerts `MUST` cover sustained slow-query rate, critical-tier records, P95/P99 breaches against section 3.1 budgets, timeouts/deadlocks, temp spill, and pool saturation; tuning reviews pair top-N slow fingerprints with `pg_stat_statements` and representative `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` evidence.
 
 ## 4. Frontend Budgets
 
@@ -163,6 +166,7 @@ Rules:
 - [ ] P0/P1 queries are sargable (bare indexed columns, typed binds, half-open timestamp bounds, no leading-wildcard search without a declared index), page-bounded before joins, free of N+1/deep `OFFSET`/unbounded `COUNT(*)`, and backed by declared composite/FK/partial/covering index access paths.
 - [ ] Representative `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` evidence covers empty/typical/skewed/max parameters and both login scopes, satisfies section 3.1 budgets, and is refreshed after schema/statistics/data-distribution/PostgreSQL-major changes.
 - [ ] Bulk loads/backfills run `ANALYZE`, use bounded batches/`COPY`/matching `ON CONFLICT` upserts, and autovacuum/fillfactor/index-maintenance tuning has measured bloat/update evidence.
+- [ ] Slow-query logging/monitoring is active with the 500 ms default threshold and graded tiers, structured redacted `db.query.slow`/`db.query.failed` records through the host logger, duration histogram/slow/failure/pool metrics, alerts, counted volume control, and a documented top-N slow-query tuning workflow.
 - [ ] Web backend service/repository implementation enforces the same performance class, pagination, query bounds, and tenant/data-scope predicates as the API contract.
 - [ ] No list/search path performs in-process full collect + slice (`PAGINATION_SPEC.md`).
 - [ ] Frontend handles large lists and does not block the main thread.

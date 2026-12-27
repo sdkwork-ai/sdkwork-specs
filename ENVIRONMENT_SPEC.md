@@ -1,7 +1,7 @@
 # Environment Variable And Runtime Configuration Standard
 
-- Version: 1.6
-- Scope: environment variables, runtime config files, public browser runtime config, secrets, database selection, standalone/cloud deployment profiles, desktop/server/container/H5/Flutter/mini-program/native Android/native iOS/native Harmony/tablet runtime targets, SDK base URLs, locale strategy, Access-Token and TokenManager credential config rules, RPC endpoints
+- Version: 1.7
+- Scope: environment variables, runtime config files, public browser runtime config, secrets, database selection, database slow-query logging configuration, standalone/cloud deployment profiles, desktop/server/container/H5/Flutter/mini-program/native Android/native iOS/native Harmony/tablet runtime targets, SDK base URLs, locale strategy, Access-Token and TokenManager credential config rules, RPC endpoints
 - Related: `CONFIG_SPEC.md`, `SOURCE_CONFIG_SPEC.md`, `RUNTIME_DIRECTORY_SPEC.md`, `DEPLOYMENT_SPEC.md`, `REGION_SPEC.md`, `DATABASE_SPEC.md`, `DATABASE_FRAMEWORK_SPEC.md`, `SECURITY_SPEC.md`, `SDK_SPEC.md`, `RPC_SPEC.md`, `RPC_FRAMEWORK_SPEC.md`, `DISCOVERY_SPEC.md`, `RUST_RPC_SPEC.md`, `APPLICATION_SPEC.md`, `APP_CLIENT_ARCHITECTURE_ALIGNMENT_SPEC.md`, `APP_PAD_ARCHITECTURE_SPEC.md`, `APP_H5_ARCHITECTURE_SPEC.md`, `FLUTTER_APP_MOBILE_ARCHITECTURE_SPEC.md`, `MINI_PROGRAM_APP_ARCHITECTURE_SPEC.md`, `ANDROID_APP_MOBILE_ARCHITECTURE_SPEC.md`, `IOS_APP_MOBILE_ARCHITECTURE_SPEC.md`, `HARMONY_APP_MOBILE_ARCHITECTURE_SPEC.md`, `I18N_SPEC.md`, `TEST_SPEC.md`
 
 This standard defines the canonical environment and runtime configuration model for SDKWork applications. It exists to prevent each application from inventing different `.env` names, database defaults, SDK base URL rules, config file locations, and secret handling behavior.
@@ -183,6 +183,10 @@ These variables form the baseline for SDKWork applications.
 | `SDKWORK_DATABASE_URL` | private | MAY | Explicit database URL override. Server release packages should prefer structured runtime config fields for PostgreSQL; client-local desktop/native profiles may use SQLite. |
 | `SDKWORK_DATABASE_FILE` | private | MAY | SQLite database file path for declared client-local desktop/native targets. |
 | `SDKWORK_DATABASE_MAX_CONNECTIONS` | private | MAY | Database pool limit. |
+| `SDKWORK_DATABASE_SLOW_QUERY_LOG_ENABLED` | private | MAY | Enables framework slow-query logging. Defaults to `true` in every server profile; must not be disabled silently. |
+| `SDKWORK_DATABASE_SLOW_QUERY_THRESHOLD_MS` | private | MAY | Slow-query threshold in positive integer milliseconds. Default `500`; may be lowered per workload but raising above `500` requires a dated exception. |
+| `SDKWORK_DATABASE_SLOW_QUERY_SEVERE_MS` | private | MAY | Slow-query `severe` tier boundary in positive integer milliseconds. Default `1000`; must be greater than the threshold. |
+| `SDKWORK_DATABASE_SLOW_QUERY_CRITICAL_MS` | private | MAY | Slow-query `critical` tier boundary in positive integer milliseconds. Default `5000`; must be greater than the severe boundary. |
 | `SDKWORK_DATABASE_MODULE_ID` | private | MAY | Database lifecycle module id resolved from `database/database.manifest.json`. |
 | `SDKWORK_DATABASE_AUTO_MIGRATE` | private | MAY | When `true`, service bootstrap applies pending migrations. Production SHOULD default to `false`. |
 | `SDKWORK_DATABASE_SEED_ON_BOOT` | private | MAY | When `true`, service bootstrap applies required seed sets if not yet recorded. Production SHOULD default to `false`. |

@@ -1,7 +1,7 @@
 # Logging And Error Output Standard
 
-- Version: 1.1
-- Scope: diagnostic log records, structured error records, stable error codes, technical stack traces, correlation, redaction, schema versioning, error fingerprinting, diagnostic context packs for human and LLM-assisted triage, and the logger/error-serializer contract
+- Version: 1.2
+- Scope: diagnostic log records, structured error records, stable error codes, technical stack traces, correlation, redaction, schema versioning, error fingerprinting, database slow-query log records, diagnostic context packs for human and LLM-assisted triage, and the logger/error-serializer contract
 - Related: `OBSERVABILITY_SPEC.md`, `OPERATIONS_SPEC.md`, `API_SPEC.md`, `WEB_BACKEND_SPEC.md`, `SECURITY_SPEC.md`, `PRIVACY_SPEC.md`, `RUST_CODE_SPEC.md`, `TYPESCRIPT_CODE_SPEC.md`, `DART_CODE_SPEC.md`, `TEST_SPEC.md`
 
 This standard makes a production failure diagnosable from its log record alone: the record must identify
@@ -779,6 +779,101 @@ Rules:
   code, or fingerprint with an explicit profile/budget. It `MUST` use the same redactor and budget
   logic as §8 and `MUST NOT` be a raw log-dump endpoint.
 
+### 11.1 Database Slow-Query Records
+
+A database slow-query record is a standard `sdkwork.log.v1` diagnostic record emitted by the
+database framework/pool/repository adapter per `DATABASE_SPEC.md` section 10.6. It uses the five
+levels of `OPERATIONS_SPEC.md` §2.1 / §4 and never invents a sixth level. Its purpose is tuning
+and incident localization—not a business audit record and not a raw SQL dump.
+
+Required output contract:
+
+- **Emission.** Every SQL statement with `durationMs > threshold` (default 500 ms) `MUST` emit one
+  `db.query.slow` record at `WARN` when completed, regardless of latency tier; successful slow
+  statements are degraded-but-serving `WARN`, never `ERROR` merely for latency. Threshold values
+  may be lowered; a tier boundary/level changes only according to the configured thresholds and
+  the table below.
+- **Failed/timed-out/cancelled statements.** A failed, timed-out, or cancelled statement that
+  exceeded the slow threshold `MUST` emit a `db.query.failed` diagnostic record carrying the
+  `error` object plus slow-tier/threshold attributes. In a request/job path where an outer boundary
+  owns the single authoritative `ERROR` (`§4`), the database diagnostic is `WARN` and correlates by
+  `traceId`; the outer `ERROR` must not be duplicated. When the database call is itself the failure
+  boundary (CLI, migration, standalone worker), it `MUST` emit `ERROR` with the complete error
+  object of §6. A failed statement below the threshold uses the ordinary `ERROR`/`WARN` path of
+  §4/§6 and is not a slow-query record.
+- **Graded tiers.** Default tiers are `slow` (`> 500 ms` and `<= 1000 ms`), `severe`
+  (`> 1000 ms` and `<= 5000 ms`), and `critical` (`> 5000 ms`), using configured values when
+  stricter. The tier is carried in `attributes["sdkwork.db.slow_query.tier"]`; `level` remains
+  `WARN` for successful queries. Critical-tier records also drive the metric/alert path of
+  `DATABASE_SPEC.md` section 10.6 and `OBSERVABILITY_SPEC.md` §3.
+
+| Condition (default thresholds) | `level` | `event` |
+| --- | --- | --- |
+| Completed statement `> 500 ms` (tier `slow`/`severe`/`critical`) | `WARN` | `db.query.slow` |
+| Failed/timed-out/cancelled statement `> 500 ms` in request/job with outer authoritative `ERROR` | `WARN` diagnostic | `db.query.failed` |
+| Failed/timed-out/cancelled statement `> 500 ms` at the authoritative failure boundary | `ERROR` | `db.query.failed` |
+| Failed statement `<= 500 ms` | ordinary error path | existing error event / `db.query.failed` (not slow) |
+
+Base record requirements:
+
+- Use the JSONL envelope and required fields of §2–§3: `timestamp` (RFC 3339 UTC `Z`),
+  `schemaVersion` (`sdkwork.log.v1`), `level`, `event`, `message`, `service`, `serviceVersion`,
+  `environment`, `instance`, `logger`, `durationMs` (non-negative number, milliseconds),
+  `traceId`/`operationId` when request/job context exists (`traceId` required for `ERROR` and
+  correlated request/task records), and optional `otel*` fields when tracing is active.
+- `logger` `MUST` identify the database framework/adapter component (for example
+  `sdkwork_database_sqlx::slow_query`). `message` `MUST` be a fixed, non-localized, single-line
+  diagnostic summary (for example `"database query exceeded slow-query threshold"`), never SQL,
+  table/column text, values, or PII.
+- One record per statement by default. The framework `MUST NOT` sample away slow-query records;
+  volume protection follows §10: preserve the first occurrence per
+  `(fingerprint, tier, workload_class)` per window, emit a `db.query.slow` summary record with
+  `attributes.suppressedCount` and `attributes.suppressionWindowMs`, increment a suppression metric,
+  and never suppress `critical` without that counted summary and alert.
+
+Required/optional `attributes`:
+
+| Attribute | Requirement |
+| --- | --- |
+| `db.system` | Required. `postgresql` or `sqlite` (bounded enum, never a DSN/product string). |
+| `db.namespace` | Required. Bounded allowlisted logical database/schema name; never host, URL, username, password, or tenant data. |
+| `db.operation.name` | Required. Normalized statement class (`SELECT`, `INSERT`, `UPDATE`, `DELETE`, `UPSERT`, `COPY`, `DDL`, `TRANSACTION`, `OTHER`); never raw SQL. |
+| `db.collection.name` | Optional single primary table identifier from normalized schema metadata/quoted SQL; omit when multi-table or unknown; never user-controlled dynamic identifier. |
+| `sdkwork.db.query_fingerprint` | Required. `sha256:<64 lowercase hex>` of the normalized parameterized SQL (comments/whitespace/literals normalized; bind values excluded; stable across retries/instances/parameter values). `"unavailable"` only when the driver cannot expose parameterized text, with a counted metric; never a hash of a secret value. |
+| `sdkwork.db.query_template` | Optional (default enabled through a safe normalizer). Normalized parameterized SQL using `$n` placeholders, literals/replaced comments stripped, whitespace collapsed, `<= 1024` UTF-8 bytes, no bind values/secrets/raw input. Omit rather than emit unnormalized raw SQL. |
+| `sdkwork.db.workload_class` | Required. `interactive`, `batch`, `migration`, `maintenance`, or `health`. |
+| `sdkwork.db.slow_query.tier` | Required for slow/failed-slow records: `slow`, `severe`, or `critical`. |
+| `sdkwork.db.slow_query.threshold_ms` | Required numeric threshold applied (for example `500`). |
+| `sdkwork.db.rows_returned` | Optional non-negative integer when known. |
+| `sdkwork.db.pool_acquire_wait_ms` | Optional non-negative number; pool wait is measured separately from statement duration. |
+| `sdkwork.db.plan_fingerprint` / `sdkwork.db.plan_summary` | Optional only when redacted plan capture is declared; `sha256:` fingerprint or bounded redacted summary of query plan shape, without literals/PII/secrets/full raw plan dump. |
+| `attributes.suppressedCount`, `attributes.suppressionWindowMs` | Present only on a counted rate-limit summary record per §10. |
+| `tenantId`, `organizationId` | Optional safe server-resolved opaque ids under §3/§5/§10 and `PRIVACY_SPEC.md`; never necessary for logging, never in metric labels, never names/emails/tokens. |
+
+Redaction, transport, and safety:
+
+- Slow-query records `MUST NOT` contain raw SQL text, bind values, literals, SQL comments, DSNs,
+  credentials, tokens, result rows, payloads, PII, or signed URLs. Normalization/redaction `MUST`
+  run at emission through the shared allowlist redactor (§10). `db.query_template` is permitted
+  only as the normalized parameterized template above, never as the executed raw statement.
+- Records use the host logger and single NDJSON stream of §2: `WARN`/`ERROR` to stderr, one UTF-8
+  JSON object per line, LF terminated, no ANSI/multi-line/pretty-print, bounded record size per §2.
+  A library/framework `MUST NOT` open a separate private slow-query file, custom stream, or private
+  JSON schema; host configuration supplies sink, rotation, retention, and access controls.
+- Logger/redactor/shipper failure `MUST NOT` fail or roll back a query or change its result, `MUST`
+  be observable through metric/error, and `MUST NOT` emit raw unredacted fallback content. The
+  slow-query writer's own diagnostics `MUST NOT` be instrumented as database slow-query records
+  (no recursion).
+- Every slow-query record `MUST` be countable by the framework metrics contract
+  (`OBSERVABILITY_SPEC.md` §3) before/independently of transport, so a log-sink outage does not
+  erase observability.
+
+Example (illustrative values only):
+
+```json
+{"timestamp":"2026-12-27T10:12:33.482Z","schemaVersion":"sdkwork.log.v1","level":"WARN","service":"sdkwork-cloudrouter-backend-api","serviceVersion":"1.8.3+commit.a1b2c3d","environment":"production","instance":"8f1e0c9a-6d1e-4c58-a0ad-6d4b9f6f0e11","logger":"sdkwork_database_sqlx::slow_query","event":"db.query.slow","traceId":"01J9Z0T2V3W4X5Y6Z7A8B9C0D1","operationId":"listCloudRouterUpstreamAccounts","durationMs":842,"message":"database query exceeded slow-query threshold","attributes":{"db.system":"postgresql","db.namespace":"sdkwork_ai_prod","db.operation.name":"SELECT","db.collection.name":"cloudrouter_upstream_account","sdkwork.db.query_fingerprint":"sha256:2f6a1d8c9b7e4f3a5c2d1e0f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b","sdkwork.db.query_template":"SELECT id, name, status FROM cloudrouter_upstream_account WHERE tenant_id = $1 AND organization_id = $2 AND deleted_at IS NULL ORDER BY updated_at DESC, id DESC LIMIT $3","sdkwork.db.workload_class":"interactive","sdkwork.db.slow_query.tier":"slow","sdkwork.db.slow_query.threshold_ms":500,"sdkwork.db.rows_returned":20,"sdkwork.db.pool_acquire_wait_ms":1}}
+```
+
 ## 12. Industry Alignment And Export Mapping
 
 This standard combines and maps to the following industry contracts without replacing SDKWork's
@@ -805,6 +900,12 @@ existing external response fields:
 - **NIST SP 800-92** — log management lifecycle (generation, transmission, storage, analysis,
   disposal), time synchronization, protection, and retention.
 - **JSON Lines / NDJSON** — one UTF-8 JSON object per line for collection and streaming.
+- **OpenTelemetry database semantic conventions** — `db.system`, `db.namespace`,
+  `db.operation.name`, and `db.collection.name` for bounded slow-query attributes without logging
+  raw SQL or bind values; custom SDKWork fields use the `sdkwork.db.*` namespace.
+- **PostgreSQL slow-query diagnostics** — framework-normalized slow-query records and metrics are
+  authoritative for tuning; server-side `log_min_duration_statement`/`auto_explain` are
+  supplementary only and subject to redaction/access rules (`DATABASE_SPEC.md` section 10.6).
 
 Exporter mapping (MUST apply when exporting to OTel; the SDKWork JSON shape remains canonical):
 
@@ -944,3 +1045,9 @@ Rules:
 - [ ] Captured error-log tests cover forced-error code/type/message/stack/frames/cause/fingerprint,
       trace correlation, redaction, source maps/native symbols, budget truncation, deterministic
       context-pack hashing, prompt-injection isolation, and the no-duplicate/no-masking rules.
+- [ ] Database slow-query records (§11.1) emit only after the configured threshold (default 500 ms)
+      with the correct `db.query.slow`/`db.query.failed` event, graded tier, `WARN` for completed
+      slow statements, and no duplicate authoritative `ERROR`; tests cover threshold/tier
+      configuration validation, normalized fingerprint/template without raw SQL or bind values,
+      redaction of DSN/secrets/PII, required `attributes`, rate-limit counted summaries, no silent
+      sampling, logger-failure isolation/no recursion, and stderr JSONL sizing/format.

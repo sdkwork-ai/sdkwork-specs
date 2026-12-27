@@ -265,6 +265,10 @@ Standards are published; repositories still need to converge. Suggested order:
    `PERFORMANCE_SPEC.md` §3.1 budgets.
 6. Add measured maintenance evidence (`ANALYZE`/statistics freshness, autovacuum/fillfactor/
    bloat, index footprint) for high-churn and high-growth tables.
+7. Implement runtime slow-query instrumentation and config parsing in `sdkwork-database`
+   (`sdkwork-database-sqlx`, `sdkwork-database-config`, lifecycle/CLI paths) per the addendum
+   below; framework contract tests must pass before the slow-query standard can be claimed as
+   implemented at runtime.
 
 ## 7. Verification
 
@@ -289,3 +293,71 @@ Manual review checks:
   `DATABASE_FRAMEWORK_SPEC.md` §6.2.2, `SCHEMA_REGISTRY_SPEC.md` §4.4, `MIGRATION_SPEC.md`
   §5.1) resolve and match heading text.
 - No generated SDK, application code, or workspace data was modified by this standards pass.
+
+## 8. Addendum 2026-12-27 — Database Performance Logging And Slow-Query Monitoring Standard
+
+### 8.1 Added Standard
+
+The database framework standard now requires a database performance logging/monitoring
+subsystem instead of ad hoc per-service timing:
+
+- **Default threshold 500 ms:** every SQL statement executed through the approved database
+  framework/pool/repository/migration/seed/ops path is timed with a monotonic clock; statements
+  above 500 ms emit structured slow-query records and increment metrics. Server profiles enable
+  it by default; lowering is allowed, raising above 500 ms needs a dated exception.
+- **Graded output:** default tiers `slow` (>500–1000 ms), `severe` (>1000–5000 ms),
+  `critical` (>5000 ms); successful slow queries are `WARN` `db.query.slow` (never `ERROR` for
+  latency alone); failed/timeout/cancelled slow queries emit `db.query.failed` with `error` and
+  slow attributes, using `WARN` diagnostic when an outer boundary owns the single authoritative
+  `ERROR` and `ERROR` only when the database call is the failure boundary.
+- **Output format:** `LOG_SPEC.md` §11.1 fixes the NDJSON `sdkwork.log.v1` record contract:
+  required base fields, `durationMs`, `db.system`, bounded `db.namespace`,
+  `db.operation.name`, optional normalized `db.collection.name`, required
+  `sdkwork.db.query_fingerprint` (`sha256:` of normalized parameterized SQL), optional bounded
+  `sdkwork.db.query_template` (`$n` placeholders, no literals/binds/raw SQL), workload class,
+  tier/threshold, rows/pool-wait/plan attributes, host logger/redactor only, stderr NDJSON,
+  bounded line size, no private sink/format, no raw SQL/bind values/DSN/secrets/PII, no recursive
+  logging, logger failure non-fatal and observable, counted rate-limit summaries instead of
+  silent sampling.
+- **Monitoring/metrics:** `sdkwork_db_query_execution_duration_seconds` histogram (50 ms–60 s
+  with 0.5/1/2/5/10/30 buckets), `sdkwork_db_slow_query_total`, `sdkwork_db_query_failure_total`,
+  and pool acquire-wait/saturation metrics with bounded labels only; alerts on slow-query rate,
+  `critical` tier, P95/P99 budget breach, timeout/deadlock, temp spill, pool saturation, and
+  missing telemetry.
+- **Tuning workflow:** top-N slow fingerprints/tiers correlate via `traceId`/`operationId` with
+  `pg_stat_statements` and representative `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)`; server-side
+  `log_min_duration_statement`/`log_statement`/`auto_explain` are supplementary only under
+  approved redaction/access/retention and never replace framework-normalized records.
+
+### 8.2 Files And Rules Updated
+
+- `DATABASE_SPEC.md` v3.7: new §10.6 slow-query logging/monitoring, rules `DB191`–`DB198`,
+  §10.5 alignment rows, §20.6/§27/§28/§35/§36 updates.
+- `LOG_SPEC.md` v1.2: new §11.1 database slow-query records (levels, tiers, event names,
+  required/optional attributes, redaction/transport/rate-limit rules, example JSON), §12
+  alignment, §14 checklist.
+- `DATABASE_FRAMEWORK_SPEC.md` v2.2: new §10.5 query performance monitoring/slow-query logging
+  SPI and configuration metrics, §13 required tests/gates, §14, §17.
+- `DATABASE_SPEC_PROCESS_SHARED_POOL.md` v3.1: shared pool wrapper is the single instrumentation
+  point; pool acquire wait separate; no competing loggers/sinks.
+- `PERFORMANCE_SPEC.md` v1.2: §3.1 slow-query thresholds/tiers/records/metrics/alerts and
+  checklist.
+- `OBSERVABILITY_SPEC.md` v1.1: §2 logging and §3 core database slow-query metrics/alerts, §6
+  checklist.
+- `ENVIRONMENT_SPEC.md` v1.7: `SDKWORK_DATABASE_SLOW_QUERY_LOG_ENABLED`,
+  `SDKWORK_DATABASE_SLOW_QUERY_THRESHOLD_MS` (500), `SDKWORK_DATABASE_SLOW_QUERY_SEVERE_MS`
+  (1000), `SDKWORK_DATABASE_SLOW_QUERY_CRITICAL_MS` (5000).
+- `README.md`: spec index descriptions and database task-matrix routing for slow-query logging.
+- Sibling L1 profile `sdkwork-database/specs/DATABASE_FRAMEWORK_STANDARD.md` v1.1: §6 runtime
+  slow-query logging/metrics requirement and implementation roadmap item (runtime crate
+  instrumentation remains open, tracked in §6 item 7).
+
+### 8.3 Verification Results
+
+- `git diff --check` (both `sdkwork-specs` and `sdkwork-database`): passed.
+- `node tools/check-repository-docs-standard.mjs --root .`: passed on both repositories (where
+  applicable; `sdkwork-database` profile checked separately if present).
+- Rule check: `DB191`–`DB198` present and contiguous after `DB190`; cross-references to
+  §10.6 / `LOG_SPEC.md` §11.1 / `DATABASE_FRAMEWORK_SPEC.md` §10.5 resolve.
+- No runtime code, generated SDK, or schema contract was modified by this addendum; framework
+  implementation and its contract tests remain the tracked follow-up.

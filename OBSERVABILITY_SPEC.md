@@ -1,7 +1,7 @@
 # Observability Standard
 
-- Version: 1.0
-- Scope: logs, metrics, traces, audit correlation, diagnostics, HTTP/RPC runtime observability
+- Version: 1.1
+- Scope: logs, metrics, traces, audit correlation, database slow-query monitoring, diagnostics, HTTP/RPC runtime observability
 - Related: `LOG_SPEC.md`, `SECURITY_SPEC.md`, `CONFIG_SPEC.md`, `WEB_BACKEND_SPEC.md`, `RPC_SPEC.md`, `RPC_SDK_WORKSPACE_SPEC.md`, `SDK_SPEC.md`, `DRIVE_SPEC.md`, `EVENT_SPEC.md`, `TEST_SPEC.md`
 
 Production behavior must be observable without leaking sensitive data.
@@ -37,6 +37,7 @@ Rules:
 - API key logs may include key id, safe key prefix, source, and status only after server-side validation.
 - HTTP route values in logs `MUST` use the route template, for example `/app/v3/api/products/{productId}`, not raw paths containing user, tenant, file, object, token, or provider identifiers.
 - Handler, service, repository, and provider adapter logs `SHOULD` include operationId when the work is tied to an HTTP or RPC operation. Free-form controller or handler class names are not a substitute for operationId.
+- Database slow-query logs `MUST` follow `LOG_SPEC.md` §11.1 and `DATABASE_SPEC.md` §10.6: redacted NDJSON `db.query.slow`/`db.query.failed` records with graded `slow`/`severe`/`critical` tiers over the 500 ms default threshold, normalized fingerprint/template, trace/operation correlation, and no raw SQL, bind values, DSNs, secrets, or PII.
 
 ## 2.1 Generated RPC SDK Observability
 
@@ -213,6 +214,25 @@ Core database and runtime metrics:
 - Database pool connections by state, backend profile, and service.
 - Database query or transaction duration by repository/operation class, without
   raw SQL labels.
+- Database slow-query monitoring per `DATABASE_SPEC.md` §10.6:
+  `sdkwork_db_query_execution_duration_seconds` histogram with documented
+  stable buckets covering 50 ms through 60 s (at least
+  `0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 30, 60`), `sdkwork_db_slow_query_total`
+  counter by bounded `outcome`/`tier`/`workload_class` labels (tiers `slow`,
+  `severe`, `critical` against the 500 ms default threshold), and
+  `sdkwork_db_query_failure_total` counter by bounded `workload_class`/`reason`
+  labels. Labels MUST NOT include SQL text, query fingerprints/templates, table
+  or column names, tenant/user ids, or unbounded values; those belong in the
+  correlated slow-query logs (`LOG_SPEC.md` §11.1).
+- Slow-query alerts MUST page on sustained slow-query rate, any `critical` tier,
+  P95/P99 query latency above the `PERFORMANCE_SPEC.md` §3.1 budget, statement/
+  lock timeout and deadlock increases, temporary-file spill, and pool saturation/
+  acquire wait. Each alert MUST link to the correlated slow-query log fields
+  (`traceId`, `operationId`, normalized fingerprint) and the tuning runbook.
+- Database query latency histograms for slow-query detection MUST include a
+  bucket boundary at the configured slow threshold (default 500 ms) and be
+  exported even when the log pipeline is degraded; a missing metric/log stream
+  MUST be alerted, not silently treated as no slow queries.
 - Migration and seed counts by result and target version.
 - Redis/cache command latency, errors, hits, misses, writes, deletes, and
   refreshes by safe namespace.
@@ -263,6 +283,7 @@ Rules:
 - [ ] Metrics use canonical names, explicit units, stable types, and bounded labels.
 - [ ] Metric labels avoid secrets, PII, raw ids, raw paths, trace ids, and unbounded values.
 - [ ] Histogram buckets and units are documented for HTTP/RPC/provider/job durations.
+- [ ] Database slow-query metrics (`sdkwork_db_query_execution_duration_seconds` with a threshold bucket at the configured slow threshold, `sdkwork_db_slow_query_total`, `sdkwork_db_query_failure_total`) and pool acquire-wait/saturation metrics are exported with bounded labels; alerts cover slow-query rate, `critical` tier, P95/P99 budget breach, timeout/deadlock, temp spill, and pool saturation, and missing telemetry is alerted.
 - [ ] Dashboard metric snapshots are rebuildable projections, not billing or audit facts.
 - [ ] Sensitive operations emit audit events.
 - [ ] Trace context propagates through service calls.

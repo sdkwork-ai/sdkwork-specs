@@ -1,8 +1,8 @@
 # SDKWork Database Framework Standard
 
-- Version: 2.1
+- Version: 2.2
 - Status: active
-- Scope: application database lifecycle, standardized `database/` asset layout, field/type consistency validation, migration and seed governance, schema drift observation, lifecycle SPI hosted in `sdkwork-database`, bootstrap and upgrade orchestration, locale-aware initialization data
+- Scope: application database lifecycle, standardized `database/` asset layout, field/type consistency validation, migration and seed governance, schema drift observation, lifecycle SPI hosted in `sdkwork-database`, bootstrap and upgrade orchestration, locale-aware initialization data, runtime slow-query logging and database performance monitoring
 - Related: `DATABASE_SPEC.md`, `DATABASE_SPEC_PROCESS_SHARED_POOL.md`, `SCHEMA_REGISTRY_SPEC.md`, `SDKWORK_WORKSPACE_SPEC.md`, `MIGRATION_SPEC.md`, `CONFIG_SPEC.md`, `ENVIRONMENT_SPEC.md`, `PNPM_SCRIPT_SPEC.md`, `WEB_BACKEND_SPEC.md`, `API_SPEC.md`, `SECURITY_SPEC.md`, `OBSERVABILITY_SPEC.md`, `I18N_SPEC.md`, `TEST_SPEC.md`, `QUALITY_GATE_SPEC.md`, `RELEASE_SPEC.md`, `GOVERNANCE_SPEC.md`, `DOCUMENTATION_SPEC.md`
 - Detail implementation profile: `../sdkwork-database/specs/DATABASE_FRAMEWORK_STANDARD.md` (L1 framework repository authoritative for crate APIs, SPI trait signatures, CLI commands, and verification harnesses)
 
@@ -1093,6 +1093,65 @@ To minimize application custom code:
 
 Applications `SHOULD NOT` implement custom migration runners, custom history tables, or custom drift engines.
 
+### 10.5 Query Performance Monitoring And Slow-Query Logging SPI
+
+The database framework's runtime adapter (`sdkwork-database-sqlx` and any approved compatible
+adapter), process pool wrapper, repository query layer, migration/seed executor, and ops CLI `MUST`
+implement the slow-query logging and performance-monitoring contract of `DATABASE_SPEC.md` §10.6
+and `LOG_SPEC.md` §11.1. Slow-query observability is a framework responsibility, not an optional
+per-repository feature.
+
+Rules:
+
+- **Universal timing wrapper.** Every statement executed through the framework/adapter is timed
+  with a monotonic clock from dispatch to completion/error/stream close and classified with a
+  workload class (`interactive`, `batch`, `migration`, `maintenance`, `health`). Raw SQL, ORM/query
+  builder, batch/COPY, transaction control, migrations, seeds, backfills, workers, and ops CLI share
+  this wrapper. Pool acquire wait is measured separately and surfaced as
+  `sdkwork.db.pool_acquire_wait_ms`; it is not substituted for statement duration.
+- **Configuration.** Process pool/framework config resolves and validates:
+  `SDKWORK_DATABASE_SLOW_QUERY_LOG_ENABLED` (default `true` in every server profile),
+  `SDKWORK_DATABASE_SLOW_QUERY_THRESHOLD_MS` (default `500`),
+  `SDKWORK_DATABASE_SLOW_QUERY_SEVERE_MS` (default `1000`), and
+  `SDKWORK_DATABASE_SLOW_QUERY_CRITICAL_MS` (default `5000`). Values must be positive integers with
+  `threshold < severe < critical`; invalid configuration fails startup/config validation. A
+  workload may lower the threshold; raising it above 500 ms requires a dated exception. The
+  framework profile exposes typed config for these values rather than reading env in repositories.
+- **Emission contract.** A completed statement `> threshold` emits one `WARN` `db.query.slow`
+  record with tier `slow`/`severe`/`critical`, `durationMs`, normalized
+  `sdkwork.db.query_fingerprint`, optional bounded normalized `sdkwork.db.query_template`
+  (`$n` placeholders, no literals/binds/raw SQL), `db.system`/`db.namespace`/`db.operation.name`,
+  optional `db.collection.name`, workload class, threshold, and optional rows/pool-wait/plan
+  attributes. Failed/timeout/cancelled statements emit `db.query.failed` with `error` and slow
+  attributes: `WARN` diagnostic when an outer boundary owns the single authoritative `ERROR`
+  (`LOG_SPEC.md` §4), `ERROR` when the database call is the failure boundary. Successful slow
+  queries are never `ERROR` merely for latency.
+- **Shared logger and redaction.** The framework emits only through the host logger/redactor
+  contract (`LOG_SPEC.md` §2, §10–§11.1): JSONL NDJSON to stderr for `WARN`/`ERROR`, no private
+  file/stream/schema, no ANSI/multiline, bounded record size, literal/bind/secret/DSN/PII redaction
+  at emission, and no raw SQL. Logger/redactor/shipper failure is non-fatal and observable, never
+  changes the query result, and never emits unredacted fallback or recursively logs its own
+  diagnostics.
+- **Metrics and volume control.** The adapter exports the low-cardinality metric set of
+  `DATABASE_SPEC.md` §10.6 / `OBSERVABILITY_SPEC.md` §3 (`sdkwork_db_query_execution_duration_seconds`
+  histogram with 50 ms–60 s buckets, `sdkwork_db_slow_query_total` and
+  `sdkwork_db_query_failure_total` counters with bounded labels). Every over-threshold statement is
+  counted; slow logs are not silently sampled. Rate limiting preserves first occurrence per
+  fingerprint/tier/workload window and emits a counted summary with `suppressedCount`/
+  `suppressionWindowMs` and a suppression metric; `critical` records are never suppressed without
+  that counted summary and alert.
+- **Tuning surface.** Slow-query records/trace ids/metrics provide the primary localization path;
+  `pg_stat_statements` (or managed equivalent) supplies aggregate normalized trends and
+  representative `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` evidence supplies plan detail. Server
+  `log_min_duration_statement`/`log_statement`/`auto_explain` are supplementary only under the
+  redaction/access/retention constraints of `DATABASE_SPEC.md` §10.6.
+- **Framework verification.** The framework repository owns unit/contract tests for: 500 ms
+  trigger and stricter configured tier boundaries, invalid config rejection, tier-to-event/level
+  mapping, required record attributes, normalized fingerprint/template without literals/binds/DSN/
+  secrets, metric increments, counted rate-limit summary, logger-failure isolation/no recursion,
+  and both request-path (`WARN`) and standalone worker/migration (`ERROR`) failure paths. Release
+  evidence includes slow-query monitoring verification and a service dashboard/runbook entry.
+
 ## 11. Framework Crate Responsibilities
 
 | Crate | Responsibility |
@@ -1149,6 +1208,8 @@ Every `db:*` command `MUST` operate on the application root that declares it. A 
 | Field/type consistency lint | Canonical field-family type check over baseline, migrations, schema contract/registry, and ORM/API mappings; exact FK/reference type match and supporting index; no new legacy variants (`DB171`–`DB181`) |
 | Query/index contract lint | Every declared P0/P1 filter/sort/join/keyset/queue access path maps to a supporting index; no column-side cast/function, leading-wildcard hot scan, deep `OFFSET`, unbounded `COUNT(*)`, N+1, or unbounded batch shape (`DATABASE_SPEC.md` section 10.2, `DB182`–`DB187`) |
 | Statistics/maintenance evidence | Bulk load/backfill/migration runs `ANALYZE`; skewed/correlated predicates reviewed with extended statistics; measured autovacuum/fillfactor/bloat/index-maintenance evidence where tuned (`DB188`–`DB189`) |
+| Slow-query logging contract | Framework emits one graded `WARN` `db.query.slow` record for statements over the default 500 ms threshold, `db.query.failed` diagnostics for failed slow statements without duplicating the authoritative `ERROR`, normalized fingerprint/template without raw SQL/binds/DSN/secrets, required attributes, stderr JSONL envelope, and both request/worker paths (`DATABASE_SPEC.md` §10.6, `LOG_SPEC.md` §11.1, `DB191`–`DB194`) |
+| Slow-query metrics and volume control | Duration histogram with 50 ms–60 s buckets, slow/failure counters with bounded labels, pool acquire wait metric, counted rate-limit summary, no silent sampling, no recursive logging, and logger-failure isolation (`DB195`–`DB198`) |
 | client-local SQLite contract | Required only when a `client-local` module exists; verifies PRAGMAs, schema migration, isolation, purge, corruption/disk-full recovery, and sync/conflict behavior |
 
 ### 13.2 Gate Matrix
@@ -1157,8 +1218,8 @@ Every `db:*` command `MUST` operate on the application root that declares it. A 
 | --- | --- |
 | Merge | `db:validate` passes (including canonical field/type consistency, FK/reference type/index integrity, and query/index contract lint); authoritative changes pass PostgreSQL migration/repository tests; optional client-local changes pass their separate SQLite tests |
 | Staging deploy | PostgreSQL `db:migrate`, `db:seed`, `db:drift:check`; migration lock/backfill observation active; bulk loads/backfills have `ANALYZE` and statistics evidence |
-| Release | PostgreSQL drift, type/query lint, and representative query-plan evidence archived against `DATABASE_SPEC.md` section 10.4 budgets; MAJOR contract changes linked to migration plan; client-local sync evidence attached when applicable |
-| Production | PostgreSQL has no error-level drift, pending migrations, or unindexed/mismatched-type regression; backup/restore readiness and connection budget are current |
+| Release | PostgreSQL drift, type/query lint, representative query-plan evidence against `DATABASE_SPEC.md` section 10.4 budgets, and slow-query logging/metrics contract tests are archived; MAJOR contract changes linked to migration plan; client-local sync evidence attached when applicable |
+| Production | PostgreSQL has no error-level drift, pending migrations, or unindexed/mismatched-type regression; slow-query monitoring (500 ms threshold, graded records, histogram/counters, alerts, dashboard/runbook) is active with no disabled/raised threshold exception; backup/restore readiness and connection budget are current |
 
 ### 13.3 Documentation
 
@@ -1178,6 +1239,7 @@ Rules:
 - Database lifecycle diagnostics and ops surfaces `MUST` keep tenant data, secrets, payloads, and raw SQL literals redacted; support least-privilege, time-bound, audited database/break-glass access per `DATABASE_SPEC.md` sections 19.1 and 35.1.
 - Database lifecycle/bootstrap, migration, raw SQL, and routine/extension setup `MUST` follow `DATABASE_SPEC.md` section 19.2: bind-parameter SQL and identifier allow-lists, approved network authentication, hardened `SECURITY DEFINER` objects, durable logged settings, and enabled page checksums.
 - Field definitions, reference types, indexes, and query shapes `MUST` follow `DATABASE_SPEC.md` sections 8.4 and 10: one canonical physical type per shared field family (DB171–DB181), sargable predicates with matching bind types (DB182), indexed access paths for every P0/P1 filter/sort/join/reference and FK/reference index coverage (DB183–DB186), and bounded batch/statistics/maintenance evidence for bulk and hot-table work (DB187–DB190).
+- Runtime query monitoring `MUST` follow `DATABASE_SPEC.md` section 10.6 and `LOG_SPEC.md` §11.1: every statement over the 500 ms default threshold emits a graded `db.query.slow` record (`slow`/`severe`/`critical`) through the host logger with normalized fingerprint/template and no raw SQL/binds/secrets; failed slow statements emit `db.query.failed` without duplicating the authoritative `ERROR`; histogram/counters, pool-acquire-wait metrics, counted volume control, and tuning dashboard/runbook entries are active (`DB191`–`DB198`).
 
 ## 15. Legacy Adoption
 
@@ -1239,6 +1301,7 @@ Application database lifecycle is compliant when:
 - [ ] PostgreSQL authoritative tests run against real PostgreSQL and include transaction, constraint, isolation, migration, plan, and recovery evidence
 - [ ] Field/type consistency lint confirms canonical field-family types, exact FK/reference type match, supporting FK/reference indexes, no new legacy type variants, and schema contract/registry/ORM/API alignment (`DB171`–`DB181`)
 - [ ] Query/index contract lint and representative `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` evidence satisfy `DATABASE_SPEC.md` section 10.4 budgets; sargable predicates, type-matched binds, page-before-join, bounded pagination/batches, `ANALYZE`, statistics, and maintenance evidence are present (`DB182`–`DB190`)
+- [ ] Slow-query monitoring is implemented through the framework adapter with default 500 ms threshold and graded tiers, structured `db.query.slow`/`db.query.failed` records per `LOG_SPEC.md` §11.1, redacted normalized fingerprint/template, histogram/counters/pool-wait metrics, counted volume control, contract tests, and a dashboard/runbook tuning entry (`DB191`–`DB198`)
 - [ ] Commercial database readiness evidence covers bind-parameter/identifier SQL safety, network authentication/routine hardening, durable storage/checksum integrity, encryption/key/secret protection, non-production masking, capacity/alert thresholds, partition/archive/retention/offboarding where applicable, reconciliation, HA/failover/read-replica policy, backup/PITR/restore drill RPO/RTO, redacted observability metrics/alerts, executable runbooks, and approved production change control per `DATABASE_SPEC.md` sections 19.1, 19.2, 20.6, 22.1, 23.1, 24.1, 33.6, and 35.1
 - [ ] Any SQLite module is owned by a client/native module, declares `databaseRole=client-local`, and passes separate local-data/sync/security gates
 

@@ -2,9 +2,9 @@
 
 <!-- SDKWORK-SPEC-ADDENDUM: process-shared-pool v3 -->
 
-- Version: 3.0
+- Version: 3.1
 - Status: active
-- Scope: database pool ownership, identity, injection, capacity, and verification for SDKWork runtime processes
+- Scope: database pool ownership, identity, injection, capacity, slow-query/performance instrumentation at the shared pool boundary, and verification for SDKWork runtime processes
 - Related: `DATABASE_SPEC.md`, `DATABASE_FRAMEWORK_SPEC.md`, `CONFIG_SPEC.md`, `ENVIRONMENT_SPEC.md`, `OBSERVABILITY_SPEC.md`, `TEST_SPEC.md`
 
 This standard extends `DATABASE_SPEC.md` sections 32 and 33.5. It applies to every SDKWork HTTP gateway, RPC service, worker, CLI host, desktop-started server, standalone process, and cloud process that opens an authoritative PostgreSQL connection pool. Embedded client-local SQLite adapters follow the separate ownership rule in `DATABASE_SPEC.md` section 33.4.
@@ -94,6 +94,7 @@ sum(process pool maxima) + migration/admin reserve + operator reserve <= Postgre
 
 - Development profiles `SHOULD` default to a small bounded pool and leave at least 20 percent of PostgreSQL capacity for administration and recovery.
 - Retry loops `MUST` use bounded exponential backoff and `MUST NOT` create unbounded connection storms after PostgreSQL becomes unavailable.
+- The process pool wrapper `MUST` be the single instrumentation point for runtime query timing and slow-query/perf metrics (`DATABASE_SPEC.md` §10.6, `DATABASE_FRAMEWORK_SPEC.md` §10.5): every consumer reuses the shared timing/logger hook, pool acquire wait is measured separately as `sdkwork.db.pool_acquire_wait_ms`, statements over the 500 ms default threshold emit graded `db.query.slow` records and low-cardinality metrics through the host logger, and no embedded module adds a competing per-query logger or private sink. Disabling/raising the threshold, or bypassing the wrapper with a raw driver call, is a pool-contract violation.
 
 ## 6. Unified Database And Schema
 
@@ -152,4 +153,5 @@ The validator must fail on:
 - [ ] Connection capacity is budgeted once per process.
 - [ ] Readiness observes the process pool.
 - [ ] Incompatible drivers are migrated, process-isolated, or governed by a temporary ADR.
+- [ ] The shared pool wrapper owns slow-query timing/logging and database performance metrics per `DATABASE_SPEC.md` §10.6 and `LOG_SPEC.md` §11.1; pool acquire wait is measured separately and no consumer opens a competing logger/sink.
 - [ ] `check-process-shared-database-pool.mjs` passes.
