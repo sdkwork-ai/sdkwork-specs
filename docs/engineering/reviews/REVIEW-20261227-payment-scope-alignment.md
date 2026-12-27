@@ -203,8 +203,16 @@ Align every commerce module with the payment ownership standard:
 
 - `payment_provider_route_resolver_for_postgres` now constructs and returns the organization-aware `PostgresPaymentProviderRouteResolver` whenever the runtime provider secret map is configured; the static/deployment registry resolver is only a fallback when no secret map is configured. The source guard `payment_runtime_organization_scope_guard` asserts the order.
 - Extended `sdkwork-specs/tools/check-tenant-isolation-sql.mjs` DB091 detection for `organization_id = '0' AND $N IS NULL` (both orders/parenthesized forms) and reversed parameter-optional branches (`organization_id = $N OR $N IS NULL`, `... OR $N = ''`), with unit coverage. Workspace scan is green over 140 roots after fixing the discovered violations.
-- `sdkwork-invoice` repository `postgres_invoice.rs`: replaced all 8 nullable sentinel predicates with exact `organization_id = CAST($N AS TEXT)` bindings using a concrete organization scope helper (`None`/blank → `"0"`, matching the previous effective tenant-global default; service `Option` boundary remains). Corrected submit/cancel placeholder/bind alignment.
+- `sdkwork-invoice` repository `postgres_invoice.rs`: replaced all 8 nullable sentinel predicates with exact `organization_id = CAST($N AS TEXT)` bindings. Corrected submit/cancel placeholder/bind alignment.
 - Verified: `node --test tools/check-tenant-isolation-sql.test.mjs` 16 passed; `node tools/check-tenant-isolation-sql.mjs --workspace .` ok (140 roots); CloudRouter guard test 5 passed; `cargo check -p sdkwork-invoice-repository-sqlx --tests` passed.
+
+### 2.23 `sdkwork-invoice` concrete organization scope boundary
+
+- `sdkwork-routes-invoice-app-api` `subject.rs`: resolves the verified `IamAppContext.login_scope` once at the boundary into a non-optional `organization_id` (`"0"` for `TENANT`, positive id for `ORGANIZATION`; tenant login carrying a positive org or organization login with missing/blank/zero org fails closed). Invoice routes pass `&subject.organization_id` to all list/detail/item/statistics/create/submit/cancel/update queries and commands.
+- `sdkwork-invoice-service`: `InvoiceListQuery`, `InvoiceDetailQuery`, `InvoiceItemListQuery`, `CreateOwnerInvoiceCommand`, `SubmitOwnerInvoiceCommand`, `CancelOwnerInvoiceCommand`, `UpdateOwnerInvoiceCommand`, and `InvoiceRecord` now carry a required `organization_id: String`; constructors require non-empty organization text; removed the `None -> "0"` helper from the repository.
+- `sdkwork-invoice-repository-sqlx` `postgres_invoice.rs`: maps `organization_id` as a required `String` column and binds query/command scope directly; all SQL predicates remain exact `organization_id = CAST($N AS TEXT)`.
+- Verified: `cargo check -p sdkwork-routes-invoice-app-api --tests` passed; `cargo test -p sdkwork-invoice-service -p sdkwork-invoice-repository-sqlx` passed (2 unit + 4 integration tests); `node tools/check-tenant-isolation-sql.mjs --root .` ok; live PostgreSQL execution was not run.
+
 
 ## 3. Critical Open Findings (Blocking Full Alignment)
 
@@ -272,7 +280,7 @@ Align every commerce module with the payment ownership standard:
 
 ### 3.8 Residual fallback scope measurement
 
-The earlier workspace scan measured **276** occurrences of `organization_id = '0' AND $N IS NULL` / equivalent optional-sentinel predicates. This pass removed the audited occurrences from the payment repository/backend routes, order repository/integration crates, merchandise catalog, promotion repository/service, and account hold/transfer paths, with new source guards in payment/order/account repositories. Remaining alignment debt is concentrated in `sdkwork-membership` catalog fallback and shared-asset grants, CloudRouter provider bootstrap/UI ownership projection, non-null tenant-global configuration fallback expressions, worker sweeps still accepting `Option` owner scope, structural tables lacking `organization_id`, payment/order/membership ownership snapshots, invoice service `Option` organization boundaries, and static SQL gate coverage for statements that omit the scope predicate or ownerless joins.
+The earlier workspace scan measured **276** occurrences of `organization_id = '0' AND $N IS NULL` / equivalent optional-sentinel predicates. This pass removed the audited occurrences from the payment repository/backend routes, order repository/integration crates, merchandise catalog, promotion repository/service, and account hold/transfer paths, with new source guards in payment/order/account repositories. Remaining alignment debt is concentrated in `sdkwork-membership` catalog fallback and shared-asset grants, CloudRouter provider bootstrap/UI ownership projection, non-null tenant-global configuration fallback expressions, worker sweeps still accepting `Option` owner scope, structural tables lacking `organization_id`, payment/order/membership ownership snapshots, and static SQL gate coverage for statements that omit the scope predicate or ownerless joins.
 
 ## 4. Verification And Regression
 
@@ -337,6 +345,9 @@ The earlier workspace scan measured **276** occurrences of `organization_id = '0
 | `node --test tools/check-tenant-isolation-sql.test.mjs` (specs gate extension) | 16 passed, 0 failed |
 | `node sdkwork-specs/tools/check-tenant-isolation-sql.mjs --workspace .` (after invoice sentinel cleanup) | `tenant isolation SQL standard ok (140 root(s) scanned)` |
 | `wsl bash -lc 'cd /mnt/d/sdkwork-space/sdkwork-invoice && cargo check -p sdkwork-invoice-repository-sqlx --tests'` | passed (cold build 2m16s; warnings only) |
+| `wsl bash -lc 'cd /mnt/d/sdkwork-space/sdkwork-invoice && cargo check -p sdkwork-routes-invoice-app-api --tests'` (after concrete organization scope boundary) | passed (warnings only) |
+| `wsl bash -lc 'cd /mnt/d/sdkwork-space/sdkwork-invoice && cargo test -p sdkwork-invoice-service -p sdkwork-invoice-repository-sqlx'` (after concrete scope boundary) | 2 unit + 4 integration tests passed, 0 failed |
+| `node sdkwork-specs/tools/check-tenant-isolation-sql.mjs --root .` (invoice) | `tenant isolation SQL standard ok (1 root(s) scanned)` |
 
 ### 4.2 Follow-up gate requirements
 
