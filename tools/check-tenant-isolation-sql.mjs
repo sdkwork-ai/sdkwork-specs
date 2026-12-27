@@ -145,6 +145,27 @@ const RULES = [
       'an empty-value parameter makes the tenant predicate optional, so an absent value reads every tenant; bind the verified tenant instead',
     pattern: /\$\d+\s*(?:::?\s*\w+)?\s*=\s*''\s+or\s+(?:\w+\.)?tenant_id\s*=\s*\$\d+/iu,
   },
+  {
+    id: 'DB091',
+    reason:
+      'a nullable parameter combined with the tenant-global sentinel row makes the scope optional; bind the concrete resolved scope instead',
+    pattern:
+      /\b(?:\w+\.)?(?:organization_id|tenant_id)\s*=\s*'0'\s+and\s+\(?\s*\$\d+(?:\s*::\s*\w+)?\s+is\s+null|\(?\s*\$\d+(?:\s*::\s*\w+)?\s+is\s+null\s*\)?\s+and\s+(?:\w+\.)?(?:organization_id|tenant_id)\s*=\s*'0'/iu,
+  },
+  {
+    id: 'DB091',
+    reason:
+      'a parameter-conditional branch on a bound scope column makes the predicate optional; bind the concrete resolved scope instead',
+    pattern:
+      /\b(?:\w+\.)?(?:organization_id|tenant_id)\s*=\s*\$\d+\s+or\s+\$\d+(?:\s*::\s*\w+)?\s+is\s+null/iu,
+  },
+  {
+    id: 'DB091',
+    reason:
+      'a reversed empty-value parameter branch makes the scope predicate optional; bind the concrete resolved scope instead',
+    pattern:
+      /\b(?:\w+\.)?(?:organization_id|tenant_id)\s*=\s*\$\d+\s+or\s+\$\d+\s*(?:::?\s*\w+)?\s*=\s*''/iu,
+  },
 ];
 
 function usage() {

@@ -73,6 +73,39 @@ pub const SQL: &str = "DELETE FROM demo WHERE tenant_id = $1 AND ($2 = '' OR org
     assert.match(result.stderr, /DB091/u);
   });
 
+  it('rejects the sentinel-row nullable parameter predicate form', () => {
+    const workspace = makeWorkspace();
+    write(
+      workspace,
+      'sdkwork-demo/crates/demo-repository-sqlx/src/store.rs',
+      `
+pub const SQL: &str = "SELECT id FROM demo WHERE tenant_id = $1 AND (organization_id = $2 OR (organization_id = '0' AND $2 IS NULL))";
+`,
+    );
+
+    const result = runChecker(workspace);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /DB091/u);
+  });
+
+  it('rejects reversed nullable and empty parameter branches', () => {
+    for (const sql of [
+      "SELECT id FROM demo WHERE tenant_id = $1 AND (organization_id = $2 OR $2 IS NULL)",
+      "SELECT id FROM demo WHERE tenant_id = $1 AND ($2 IS NULL AND organization_id = '0')",
+      "SELECT id FROM demo WHERE tenant_id = $1 AND (organization_id = $2 OR $2 = '')",
+    ]) {
+      const workspace = makeWorkspace();
+      write(
+        workspace,
+        'sdkwork-demo/crates/demo-repository-sqlx/src/store.rs',
+        `pub const SQL: &str = "${sql}";`,
+      );
+      const result = runChecker(workspace);
+      assert.equal(result.status, 1, sql);
+      assert.match(result.stderr, /DB091/u, sql);
+    }
+  });
+
   it('accepts a statement that binds the resolved scope exactly', () => {
     const workspace = makeWorkspace();
     write(
