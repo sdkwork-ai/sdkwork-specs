@@ -28,6 +28,8 @@ Align every commerce module with the payment ownership standard:
 - `crates/sdkwork-payment-repository-sqlx/src/provider_account.rs`
   - `load_active_provider_account_postgres` now resolves the exact organization tier first; a present-but-inactive/disabled organization provider account fails closed; tenant-global `0` is read only when the organization has no configured account row for that provider.
   - Added regression test in `tests/payment_configuration_scope_postgres.rs`.
+- `crates/sdkwork-payment-repository-sqlx/src/notify_domain.rs`
+  - `load_default_notify_domain_postgres` now fails closed when the organization has any non-deleted notify-domain row but none is an active default; tenant-global `'0'` fallback is used only when the organization has no notify-domain configuration row at all. Existing fallback test updated to assert the fail-closed conflict.
 - `specs/PAYMENT_EXECUTOR_SPEC.md`
   - Updated the provider/method/channel resolution section to reference `PAYMENT_SCOPE_SPEC.md` v1.1 data-owner-first semantics and present-but-invalid fail-closed behavior.
 
@@ -37,6 +39,21 @@ Align every commerce module with the payment ownership standard:
   - Membership package lookup now joins package groups only with the same `(tenant_id, organization_id)` owner and blocks fallback to a tenant-global package when the organization has any non-deleted package with the same external id.
   - Added package audience ownership validation: organization scope may purchase only `team`-audience packages; tenant scope may not purchase `team`-audience packages. Added unit tests for both the beneficiary scope rule and query shape.
   - Recharge package lookup applies the same owner-consistent group join and inactive-organization fail-closed rule.
+
+### 2.4 `sdkwork-payment` compensation partition claims
+
+- `compensation_claim.rs`: added `list_due_compensation_partitions_postgres` returning bounded `(tenant_id, organization_id)` partitions; all attempt/refund claim queries and status flips now require and bind an exact non-optional organization scope instead of treating `organization_id = None` as a cross-organization wildcard.
+- `load_claim_attempt_provider_context_postgres` now takes verified tenant/organization scope and filters the attempt context by both.
+- `sdkwork-payment-compensation-worker` iterates explicit owner partitions; a missing claimed owner fails closed.
+- `sdkwork-order` compensation pass enumerates explicit due partitions when no scope is configured, validates tenant/org configuration, and passes exact owner scope into every claim and provider-context lookup.
+
+### 2.5 `sdkwork-account` ledger replay isolation
+
+- `postgres_account.rs`: ledger idempotency replay lookup and replayed account load bind exact `(tenant_id, organization_id, owner_type, owner_id)` instead of tenant + owner id only.
+
+### 2.6 `sdkwork-merchandise` web scope resolution
+
+- `sdkwork-merchandise-web-support/src/subject.rs`: `TENANT` logins now resolve to the tenant-global sentinel `0`; organization logins must carry a positive canonical organization scope and fail closed when absent or unusable.
 
 ### 2.3 `sdkwork-account`
 
@@ -63,7 +80,7 @@ Align every commerce module with the payment ownership standard:
 ### 3.2 Payment configuration resolution still starts from caller/buyer scope in order/payment paths
 
 - `sdkwork-payment` intent/attempt creation has no `data_owner_organization_id` input and resolves channels/methods/domains using `command.organization_id`.
-- `sdkwork-order` recharge method/product lookup and membership package lookup choose the buyer organization configuration first even for tenant-global data; list queries return organization-tier and tenant-global rows together; disabled/inactive organization rows fall through in multiple paths (notify domain, domain settings, checkout scene policy, route rules, provider-account by-id/channel/existing-payment lookups, refund capability lookup).
+- `sdkwork-order` recharge method/product lookup and membership package lookup choose the buyer organization configuration first even for tenant-global data; list queries return organization-tier and tenant-global rows together; disabled/inactive organization rows still fall through in payment domain settings, checkout scene policy, route rules, provider-account by-id/channel/existing-payment lookups, and refund capability lookup (notify-domain fallback is fixed in this pass).
 - `sdkwork-order` still uses `__PLATFORM_TENANT__` / default catalog tenant `100001` for public catalog fallback rather than a declared platform-global `(tenant_id=0, organization_id=0)` tier.
 - Required by: `PAYMENT_SCOPE_SPEC.md` §4; `API_SPEC.md` §10.4.2.1/§10.4.2.2.
 
@@ -78,7 +95,7 @@ Align every commerce module with the payment ownership standard:
 ### 3.4 Worker, webhook, and refund paths are not partitioned by exact owner
 
 - `sdkwork-payment`: compensation worker enumerates tenant IDs only and passes `organization_id=None`, which acts as a wildcard over every organization; status updates/lookups by `id = ANY($1)` omit owner scope; webhook attempt context lookup by `out_trade_no`/provider has no tenant/org predicate; webhook ingestion and replay use nullable organization branches and default missing owner to `0`.
-- `sdkwork-order`: payment compensation/reconciliation/expiration/refund-reversal sweeps accept `None` owners or normalize missing org to `0`; refund execution re-resolves provider account/callback configuration from current scope instead of the original snapshot; several joins omit organization equality.
+- `sdkwork-order`: the compensation pass now claims by explicit partition; reconciliation/expiration/refund-reversal sweeps still accept `None` owners or normalize missing org to `0`; refund execution re-resolves provider account/callback configuration from current scope instead of the original snapshot; several joins omit organization equality.
 - `sdkwork-account`: hold settle/release/replay lookup by tenant/uuid only; cross-owner transfer lacks full owner validation/audit and hardcodes `USER` ledger owner; idempotency/ledger keys omit organization/owner; billing policy fallback has no declared allowlist and is outside the closed fallback domains.
 - Required by: `PAYMENT_SCOPE_SPEC.md` §5; `DATABASE_SPEC.md` §16.5/§26.2.
 
@@ -101,7 +118,7 @@ Align every commerce module with the payment ownership standard:
   - Every single-row category/attribute/SPU/SKU/brand/price-list/media retrieve, lock, update, publish, archive, and delete SQL filters only `tenant_id` and `id`/natural id, omitting `organization_id`; web retrieve/update/delete commands do not carry organization scope. An organization login can read or mutate another organization's catalog rows by id.
   - Parent/child ownership is not enforced at creation or attachment: `create_spu` does not validate category/brand owner, `create_sku`/media/price-list-item creation validates parents by tenant + id only.
   - All catalog business-key unique indexes (`uk_commerce_product_spu_tenant_no`, `..._sku_variant`, `..._category_no`, `..._media_slot`, `..._price_list_item_tier`, translations, etc.) omit `organization_id`; child FKs reference parent by single `id`.
-  - Web subject maps `TENANT` login organization to `None`/`NULL`, causing tenant creates to fail validation and lists to return empty instead of tenant-global `(T, 0)` rows; no table scope classification or declared read-only tenant catalog contract exists.
+  - Web subject now resolves `TENANT` to `0` and fails closed on missing organization scope for organization logins; however by-id retrieve/update/delete SQL still omit `organization_id`, and no table scope classification/declared read-only tenant catalog contract exists.
 - `sdkwork-promotion`:
   - Organization ids are `TEXT` `DEFAULT '0'`; missing organization scope (`organization_binding(None)`, backend `unwrap_or("0")`) writes tenant-global `0`.
   - Every campaign/offer/code/batch/user-coupon/distribution task/ledger/card unique and idempotency key is tenant-only; no `organization_id`.
@@ -131,6 +148,10 @@ A workspace scan over production Rust sources in `sdkwork-payment`, `sdkwork-ord
 | `wsl bash -lc 'cd /mnt/d/sdkwork-space/sdkwork-order && cargo test -p sdkwork-order-repository-sqlx --lib postgres_membership_order::tests'` | 18 passed, 0 failed |
 | `wsl bash -lc 'cd /mnt/d/sdkwork-space/sdkwork-account && cargo check -p sdkwork-routes-account-backend-api -p sdkwork-account-repository-sqlx --tests'` | passed (pre-existing warnings only) |
 | `wsl bash -lc 'cd /mnt/d/sdkwork-space/sdkwork-account && cargo test -p sdkwork-routes-account-backend-api --lib subject::tests'` | 4 passed, 0 failed |
+| `wsl bash -lc 'cd /mnt/d/sdkwork-space/sdkwork-payment && cargo check -p sdkwork-payment-repository-sqlx -p sdkwork-payment-compensation-worker --tests'` (after compensation partition + notify-domain fail-closed changes) | passed, pre-existing warning only |
+| `wsl bash -lc 'cd /mnt/d/sdkwork-space/sdkwork-order && cargo check -p sdkwork-order-integration-payment --tests'` (after partition pass + refund test signature update) | passed |
+| `wsl bash -lc 'cd /mnt/d/sdkwork-space/sdkwork-account && cargo check -p sdkwork-account-repository-sqlx --tests'` (after ledger replay owner-scope change) | passed |
+| `wsl bash -lc 'cd /mnt/d/sdkwork-space/sdkwork-merchandise && cargo check -p sdkwork-merchandise-web-support --tests'` (after web subject scope resolution) | passed |
 | `node sdkwork-specs/tools/check-tenant-isolation-sql.mjs --workspace .` | currently reports `ok` for 140 roots, but does not flag `organization_id = '0' AND $N IS NULL` or many owner-less joins documented above — scanner gap is itself an open finding |
 | `node sdkwork-specs/tools/check-api-operation-patterns.mjs --workspace sdkwork-payment` | `api operation patterns check passed` for audited payment tree; does not cover the ownership gaps above |
 
