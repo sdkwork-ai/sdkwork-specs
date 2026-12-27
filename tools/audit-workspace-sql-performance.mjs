@@ -139,7 +139,13 @@ function walkFiles(root, predicate, out = [], depth = 0) {
   for (const entry of entries) {
     const full = path.join(root, entry.name);
     if (entry.isDirectory()) {
-      if (SKIP_DIRS.has(entry.name) || entry.name.startsWith('.local')) continue;
+      if (
+        SKIP_DIRS.has(entry.name) ||
+        entry.name.startsWith('.local') ||
+        entry.name.startsWith('.tmp')
+      ) {
+        continue;
+      }
       walkFiles(full, predicate, out, depth + 1);
     } else if (entry.isFile() && predicate(full)) {
       out.push(full);
