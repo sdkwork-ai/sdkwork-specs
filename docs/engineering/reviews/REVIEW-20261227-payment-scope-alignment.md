@@ -199,6 +199,13 @@ Align every commerce module with the payment ownership standard:
 - Aligned the CloudRouter refund insert arbiter with the federated `sdkwork-payment` `ux_commerce_refund_idempotency` owner-inclusive key: `ON CONFLICT (tenant_id, organization_id, order_id, idempotency_key) WHERE deleted_at IS NULL`, with SQL-contract assertion.
 - Verified: database framework standard passed; materializer check reported assets current; contract tests passed (payment-owner-inclusive-keys, database-framework, database-ownership); `cargo test -p sdkwork-cloudrouter-router-service --test postgres_payment_intent_runtime_sql_contract --test postgres_payment_reconciliation_runtime_sql_contract --test payment_runtime_organization_scope_guard` passed (15 tests across 3 binaries). Live PostgreSQL migration execution was not run.
 
+### 2.22 CloudRouter route resolver priority and static gate extension
+
+- `payment_provider_route_resolver_for_postgres` now constructs and returns the organization-aware `PostgresPaymentProviderRouteResolver` whenever the runtime provider secret map is configured; the static/deployment registry resolver is only a fallback when no secret map is configured. The source guard `payment_runtime_organization_scope_guard` asserts the order.
+- Extended `sdkwork-specs/tools/check-tenant-isolation-sql.mjs` DB091 detection for `organization_id = '0' AND $N IS NULL` (both orders/parenthesized forms) and reversed parameter-optional branches (`organization_id = $N OR $N IS NULL`, `... OR $N = ''`), with unit coverage. Workspace scan is green over 140 roots after fixing the discovered violations.
+- `sdkwork-invoice` repository `postgres_invoice.rs`: replaced all 8 nullable sentinel predicates with exact `organization_id = CAST($N AS TEXT)` bindings using a concrete organization scope helper (`None`/blank → `"0"`, matching the previous effective tenant-global default; service `Option` boundary remains). Corrected submit/cancel placeholder/bind alignment.
+- Verified: `node --test tools/check-tenant-isolation-sql.test.mjs` 16 passed; `node tools/check-tenant-isolation-sql.mjs --workspace .` ok (140 roots); CloudRouter guard test 5 passed; `cargo check -p sdkwork-invoice-repository-sqlx --tests` passed.
+
 ## 3. Critical Open Findings (Blocking Full Alignment)
 
 ### 3.1 Ownership snapshots are absent across payment, order, and membership
@@ -256,7 +263,7 @@ Align every commerce module with the payment ownership standard:
   - Residual: route behavior tests were not separately executed after final edits; PostgreSQL integration tests were not run; `PROMOTION_PUBLIC_TENANT_ID` must be configured in deployment for public catalog; any declared read-only tenant-global catalog sharing is not implemented.
 - `sdkwork-cloudrouter`:
   - Payment runtime records, commands, stores, workers, in-memory doubles, and admin transaction-center/finance reads now enforce concrete exact organization scope (§2.20); cross-organization isolation and source-guard tests landed; pre-existing unrelated working-tree edits were left untouched.
-  - Residual DDL provider wiring: owner-inclusive payment-control-plane/payment-reconciliation keys and contracts landed in §2.21; provider runtime bootstrap still preloads only tenant-global accounts and the registry resolver can shadow exact organization database routing; no payment admin list fallback is declared (exact-owner reads only).
+  - Residual DDL provider wiring: owner-inclusive payment-control-plane/payment-reconciliation keys and contracts landed in §2.21; the database route resolver now takes priority over static registries when configured (§2.22), but provider runtime bootstrap still preloads only the platform/tenant-global subject and has no per-organization lazy account preload; no payment admin list fallback is declared (exact-owner reads only).
   - Admin Payment Center UI shows only `ownerUserId`; no payment scope, data owner, config owner/fallback marker, settlement beneficiary, or asset owner projection; H5 Payment domain setting calls accept no owner target.
   - Product Center admin UI re-exports generated product/SKU/category/brand/price-list types but never projects `organizationId` or read-only tenant-global status.
   - Token Plan Membership admin UI trusts client-selected `organizationId`; `loadSubscription` falls back to `items[0]` when the requested organization has no match, and default selection uses the first organization. `bindOrganization(organizationId)` re-scopes a purchased team subscription after checkout without an explicit typed transfer contract. Plan/package/recharge/Token Plan catalog and checkout UI models omit owner/beneficiary projection.
@@ -265,7 +272,7 @@ Align every commerce module with the payment ownership standard:
 
 ### 3.8 Residual fallback scope measurement
 
-The earlier workspace scan measured **276** occurrences of `organization_id = '0' AND $N IS NULL` / equivalent optional-sentinel predicates. This pass removed the audited occurrences from the payment repository/backend routes, order repository/integration crates, merchandise catalog, promotion repository/service, and account hold/transfer paths, with new source guards in payment/order/account repositories. Remaining alignment debt is concentrated in `sdkwork-membership` catalog fallback and shared-asset grants, `sdkwork-cloudrouter` UI ownership projection, provider bootstrap/routing, non-null tenant-global configuration fallback expressions, worker sweeps still accepting `Option` owner scope, structural tables lacking `organization_id`, payment/order/membership ownership snapshots, and the static SQL gate which still does not reject this pattern workspace-wide.
+The earlier workspace scan measured **276** occurrences of `organization_id = '0' AND $N IS NULL` / equivalent optional-sentinel predicates. This pass removed the audited occurrences from the payment repository/backend routes, order repository/integration crates, merchandise catalog, promotion repository/service, and account hold/transfer paths, with new source guards in payment/order/account repositories. Remaining alignment debt is concentrated in `sdkwork-membership` catalog fallback and shared-asset grants, CloudRouter provider bootstrap/UI ownership projection, non-null tenant-global configuration fallback expressions, worker sweeps still accepting `Option` owner scope, structural tables lacking `organization_id`, payment/order/membership ownership snapshots, invoice service `Option` organization boundaries, and static SQL gate coverage for statements that omit the scope predicate or ownerless joins.
 
 ## 4. Verification And Regression
 
@@ -326,10 +333,14 @@ The earlier workspace scan measured **276** occurrences of `organization_id = '0
 | `wsl bash -lc 'cd /mnt/d/sdkwork-space/sdkwork-cloudrouter && cargo test -p sdkwork-cloudrouter-router-service --test postgres_payment_intent_runtime_sql_contract --test postgres_payment_reconciliation_runtime_sql_contract --test payment_runtime_organization_scope_guard'` (after module owner-inclusive keys + refund arbiter alignment) | 15 passed, 0 failed (3 binaries) |
 | `node tests/contract/payment-owner-inclusive-keys.contract.test.mjs` (CloudRouter) | passed; database framework/ownership contract tests and `check-database-framework-standard.mjs --root .` passed; materializer check reported assets current |
 | `wsl bash -lc 'cd /mnt/d/sdkwork-space/sdkwork-cloudrouter && cargo check -p sdkwork-cloudrouter-router-service --tests'` | library compiled; blocked by pre-existing unrelated `tests/admin_record_api.rs:265 use of moved value: router` |
+| `wsl bash -lc 'cd /mnt/d/sdkwork-space/sdkwork-cloudrouter && cargo test -p sdkwork-cloudrouter-router-service --test payment_runtime_organization_scope_guard'` (after route resolver priority) | 5 passed, 0 failed |
+| `node --test tools/check-tenant-isolation-sql.test.mjs` (specs gate extension) | 16 passed, 0 failed |
+| `node sdkwork-specs/tools/check-tenant-isolation-sql.mjs --workspace .` (after invoice sentinel cleanup) | `tenant isolation SQL standard ok (140 root(s) scanned)` |
+| `wsl bash -lc 'cd /mnt/d/sdkwork-space/sdkwork-invoice && cargo check -p sdkwork-invoice-repository-sqlx --tests'` | passed (cold build 2m16s; warnings only) |
 
 ### 4.2 Follow-up gate requirements
 
-1. Add a repository-local/static check that fails on `organization_id = '0' AND $N IS NULL`, `$N IS NULL OR organization_id`, `OR organization_id = '0'` in ordinary SQL, and owner-less joins between payment/order/refund/asset tables.
+1. Static check now rejects `organization_id = '0' AND $N IS NULL`, reversed nullable/empty parameter branches, `OR organization_id = '0'` widening without declaration, and `$n = '0'` tenant-wide branches (§2.22); still add owner-less join detection between payment/order/refund/asset tables and statements that omit the organization predicate entirely.
 2. Add schema contract tests asserting snapshot columns/ownership columns exist and are `NOT NULL`, and business/idempotency/provider/webhook/fulfillment keys include `(tenant_id, organization_id)`.
 3. Provision all PostgreSQL regression tests from the committed baseline and migrations; fail (not silently skip) in CI when `SDKWORK_DATABASE_TEST_POSTGRES_URL` is absent.
 4. Replace tenant-global-only test fixtures (`ORG = "0"`) with explicit `TENANT`, `ORGANIZATION O1`, and `ORGANIZATION O2` fixtures covering the ownership matrix in `PAYMENT_SCOPE_SPEC.md` §9.
