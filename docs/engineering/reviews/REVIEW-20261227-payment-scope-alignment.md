@@ -1,7 +1,7 @@
 # REVIEW-20261227 Payment Scope, Ownership, And Settlement Alignment
 
 - Owner: sdkwork-platform
-- Status: in progress — standards published (v1.1); first alignment fixes landed; critical follow-up gaps remain open
+- Status: in progress — standards published (v1.1); two alignment passes landed; payment configuration fail-closed and payment/repository exact-owner SQL expanded; critical schema/shared-grant/order/promotion/console gaps remain open
 - Scope: `PAYMENT_SCOPE_SPEC.md` v1.1, `API_SPEC.md` §10.4.2/§10.4.2.1/§10.4.2.2, `DATABASE_SPEC.md` §16.1–§16.6 and §26.2, and the commerce modules that implement payment, order, account, membership, product/goods, promotion, and console surfaces
 - Audited modules: `sdkwork-payment`, `sdkwork-order`, `sdkwork-account`, `sdkwork-membership`, `sdkwork-merchandise`, `sdkwork-promotion`, `sdkwork-cloudrouter`
 
@@ -68,6 +68,23 @@ Align every commerce module with the payment ownership standard:
   - A supplied `account_id` must exist under the resolved `(tenant_id, organization_id, owner_id)`; missing accounts no longer fall through to creating/crediting the owner's account.
   - A supplied account must match the command's owner type, asset type, and currency; ledger entries now take owner/asset/currency/organization attribution from the locked account row rather than the command.
 
+### 2.7 Second pass: payment configuration fail-closed and exact-owner SQL
+
+- `sdkwork-payment` configuration resolution
+  - `payment_domain_setting.rs`: exact organization row is primary; tenant-global `'0'` setting is read only when the organization has no configured row at all; a present-but-inactive organization setting fails closed. Removed the table-missing silent fallback.
+  - `checkout_scene_policy.rs`: removed the blanket `organization = O OR '0'` active-row merge; organization rules resolve first and a configured-but-inactive/non-applicable organization row fails closed instead of falling through to the platform row.
+  - `payment_channel.rs`: added fail-closed route-rule guard so a channel with configured organization route rules but no active applicable organization rule is excluded instead of silently using platform routing/default priority; added PostgreSQL regression test.
+  - `postgres_payment_intent.rs`: intent method resolution blocks tenant-global fallback when the organization has any configured method with the same `method_key` (even inactive); intent/attempt/replay queries use exact concrete scope.
+  - Existing `payment_method.rs`, `payment_channel.rs`, `provider_account.rs`, and `notify_domain.rs` fail-closed guards from pass one remain in place.
+- Exact non-null organization scope / owner-inclusive SQL
+  - Added `shared::concrete_organization_scope` and migrated payment repository SQL off `$n IS NULL` sentinel predicates in `postgres_refund.rs`, `postgres_refund_webhook_ingestion.rs`, `postgres_webhook_ingestion.rs`, `webhook_replay.rs`, `reconciliation.rs`, `payment_event.rs`, `payment_attempt_context.rs`, `order_reference.rs`, `owner_order_provider_close.rs`, `owner_order_checkout.rs`, `postgres_payment.rs`, `postgres_payment_intent.rs`, and `postgres_owner_order_payment.rs`.
+  - Refund terminal/processing updates, webhook event updates/replay, and refund webhook status updates now include exact `organization_id` predicates; refund/webhook/reconciliation joins now include organization equality where child/parent ownership is joined.
+  - Refund events/payment events/admin audit records receive concrete `Some("0" | positive-id)` scope rather than nullable None.
+  - Removed the unused `organization_scope_bind` helper; added `tests/payment_scope_sql_standard.rs` source guard rejecting reintroduction of nullable organization sentinel predicates in the migrated payment files.
+- `sdkwork-payment` backend routes
+  - Removed nullable-organization sentinel predicates in `backend_payment_admin_router.rs` and `backend_payment_integration_router.rs`; normalized tenant-login scope to `"0"` in `backend_payment_intent_router.rs` list/summary/retrieve queries and renumbered placeholders/binds accordingly.
+  - Added fail-closed via exact scope on backend payment intent list/summary/retrieve; removed duplicate organization binds.
+
 ## 3. Critical Open Findings (Blocking Full Alignment)
 
 ### 3.1 Ownership snapshots are absent across payment, order, and membership
@@ -81,6 +98,7 @@ Align every commerce module with the payment ownership standard:
 
 - `sdkwork-payment` intent/attempt creation has no `data_owner_organization_id` input and resolves channels/methods/domains using `command.organization_id`.
 - `sdkwork-order` recharge method/product lookup and membership package lookup choose the buyer organization configuration first even for tenant-global data; list queries return organization-tier and tenant-global rows together; disabled/inactive organization rows still fall through in payment domain settings, checkout scene policy, route rules, provider-account by-id/channel/existing-payment lookups, and refund capability lookup (notify-domain fallback is fixed in this pass).
+- `sdkwork-order` recharge package/settings resolution, membership package list, payment domain settings, checkout scene policy, route rules, provider-account by-id/channel/existing-payment lookups, and refund capability lookup still fall through for disabled/inactive organization rows; `sdkwork-payment`'s repository-level notify/domain-setting/scene/provider-account/channel guards are fixed above but its admin/list fallback expressions (`OR organization_id = '0'` without an explicit declared fallback marker) remain to be audited.
 - `sdkwork-order` still uses `__PLATFORM_TENANT__` / default catalog tenant `100001` for public catalog fallback rather than a declared platform-global `(tenant_id=0, organization_id=0)` tier.
 - Required by: `PAYMENT_SCOPE_SPEC.md` §4; `API_SPEC.md` §10.4.2.1/§10.4.2.2.
 
@@ -94,9 +112,9 @@ Align every commerce module with the payment ownership standard:
 
 ### 3.4 Worker, webhook, and refund paths are not partitioned by exact owner
 
-- `sdkwork-payment`: compensation worker enumerates tenant IDs only and passes `organization_id=None`, which acts as a wildcard over every organization; status updates/lookups by `id = ANY($1)` omit owner scope; webhook attempt context lookup by `out_trade_no`/provider has no tenant/org predicate; webhook ingestion and replay use nullable organization branches and default missing owner to `0`.
-- `sdkwork-order`: the compensation pass now claims by explicit partition; reconciliation/expiration/refund-reversal sweeps still accept `None` owners or normalize missing org to `0`; refund execution re-resolves provider account/callback configuration from current scope instead of the original snapshot; several joins omit organization equality.
-- `sdkwork-account`: hold settle/release/replay lookup by tenant/uuid only; cross-owner transfer lacks full owner validation/audit and hardcodes `USER` ledger owner; idempotency/ledger keys omit organization/owner; billing policy fallback has no declared allowlist and is outside the closed fallback domains.
+- `sdkwork-payment` repository: nullable organization sentinel predicates are removed from the migrated production files listed in §2.7; residual sentinel occurrences in payment remain in declared configuration fallback expressions (`<> '0'` active-tier checks) and in non-audited admin/test routes; the widened source guard only scans the migrated files.
+- `sdkwork-order`: the compensation pass now claims by explicit partition and the membership-order repository enforces owner/audience rules; reconciliation/expiration/refund-reversal sweeps still accept `None` owners or normalize missing org to `0`; refund execution re-resolves provider account/callback configuration from current scope instead of the original snapshot; several joins omit organization equality; recharge package/settings lookups and the large optional-owner SQL surface remain.
+- `sdkwork-account`: wallet read/subject/ledger replay ownership fixes landed in pass one; hold settle/release/replay still looks up by tenant/uuid only; owner-inclusive idempotency/ledger keys remain open.
 - Required by: `PAYMENT_SCOPE_SPEC.md` §5; `DATABASE_SPEC.md` §16.5/§26.2.
 
 ### 3.5 Owner-inclusive keys, migrations, and seed re-ownership
