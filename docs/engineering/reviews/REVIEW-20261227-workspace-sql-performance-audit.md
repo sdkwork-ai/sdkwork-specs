@@ -299,7 +299,7 @@ Additional defects found and fixed after the initial audit:
   framework validator passes. Note: the repository's pre-existing
   `tests/contract/database-framework.contract.test.mjs` fails on
   `lifecycle.seedOnBoot = true` (intentional earlier seed-on-bootstrap change);
-  this findings is outside this performance pass and remains recorded.
+  this finding is outside this performance pass and remains recorded.
 
 ### 6.3 `sdkwork-webserver` (commits `f599b99e`, `7af44d01`, `12df3b7f`)
 
