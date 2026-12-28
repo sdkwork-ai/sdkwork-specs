@@ -147,6 +147,69 @@ export class FilesApi {
     assert.equal(result.status, 0, result.stderr);
   });
 
+  it('allows a derived external generator input whose operation markers were stripped', () => {
+    const root = makeRepo();
+    write(root, 'sdks/sdkwork-open-sdk/openapi/sdkwork-open-sdk.openapi.json', JSON.stringify({
+      openapi: '3.1.0',
+      info: {
+        title: 'Vendor gateway',
+        version: '1.0.0',
+        'x-sdkwork-wire-protocol': 'external',
+        'x-sdkwork-external-protocol-id': 'openai-v1',
+      },
+      paths: {
+        '/v1/files': {
+          get: {
+            operationId: 'listFiles',
+            'x-sdkwork-wire-protocol': 'external',
+            'x-sdkwork-external-protocol-id': 'openai-v1',
+            parameters: [{
+              name: 'limit',
+              in: 'query',
+              schema: { type: 'integer', minimum: 1, maximum: 100 },
+            }],
+          },
+        },
+      },
+    }, null, 2));
+    write(root, 'sdks/sdkwork-open-sdk/openapi/sdkwork-open-sdk.sdkgen.json', JSON.stringify({
+      openapi: '3.1.0',
+      info: {
+        title: 'Vendor gateway',
+        version: '1.0.0',
+        'x-sdkwork-wire-protocol': 'external',
+        'x-sdkwork-external-protocol-id': 'openai-v1',
+      },
+      'x-sdkwork-derived-contract': {
+        source: 'authority-openapi',
+        purpose: 'sdk-generator-input',
+      },
+      paths: {
+        '/v1/files': {
+          get: {
+            operationId: 'listFiles',
+            parameters: [{
+              name: 'limit',
+              in: 'query',
+              schema: { type: 'integer', minimum: 1, maximum: 100 },
+            }],
+          },
+        },
+      },
+    }, null, 2));
+    write(root, 'sdks/sdkwork-open-sdk/sdkwork-open-sdk-typescript/generated/server-openapi/src/api/files.ts', `
+export class FilesApi {
+  list(limit?: number) {
+    return this.client.get('/v1/files', { queryParams: [{ name: 'limit', value: limit }] });
+  }
+}
+`);
+
+    const result = runChecker(root);
+
+    assert.equal(result.status, 0, result.stderr);
+  });
+
   it('accepts canonical page_size query parameters in OpenAPI authorities', () => {
     const root = makeRepo();
     write(root, 'apis/open-api/demo.openapi.yaml', `

@@ -416,6 +416,31 @@ function isExternalOperation(operation) {
   );
 }
 
+/**
+ * Derived generator input for an entirely external wire-protocol family.
+ *
+ * The standardizer intentionally strips operation-level external markers from
+ * the derived `*.sdkgen.json` input so the SDK generator emits the
+ * compatibility surface instead of an empty SDK. The document keeps the
+ * external protocol declaration in `info` plus the derived-contract marker, so
+ * its operations remain exempt from SDKWork pagination naming.
+ */
+function isDerivedExternalGeneratorInput(document) {
+  const derived = document?.['x-sdkwork-derived-contract'];
+  const info = document?.info;
+  return Boolean(
+    derived
+    && typeof derived === 'object'
+    && derived.source === 'authority-openapi'
+    && derived.purpose === 'sdk-generator-input'
+    && info
+    && typeof info === 'object'
+    && info['x-sdkwork-wire-protocol'] === 'external'
+    && typeof info['x-sdkwork-external-protocol-id'] === 'string'
+    && info['x-sdkwork-external-protocol-id'].trim().length > 0,
+  );
+}
+
 function listOpenApiOperations(document) {
   const operations = [];
   if (!document || typeof document !== 'object' || !document.paths || typeof document.paths !== 'object') {
@@ -726,7 +751,10 @@ function scanOpenApiFile(file, repoRoot, issues) {
   const jsonDocument = parseJsonOpenApi(text);
   if (jsonDocument) {
     const operations = listOpenApiOperations(jsonDocument);
-    const sdkworkOwnedOperations = operations.filter(({ operation }) => !isExternalOperation(operation));
+    const derivedExternal = isDerivedExternalGeneratorInput(jsonDocument);
+    const sdkworkOwnedOperations = operations.filter(({ operation }) => (
+      !derivedExternal && !isExternalOperation(operation)
+    ));
     for (const { operation, parameters } of sdkworkOwnedOperations) {
       for (const parameter of parameters) {
         if (!parameter || parameter.in !== 'query') {
@@ -816,9 +844,10 @@ function sdkFamilyHasOnlyExternalOperations(sdkFamilyRoot) {
     if (!document) {
       continue;
     }
+    const derivedExternal = isDerivedExternalGeneratorInput(document);
     for (const { operation } of listOpenApiOperations(document)) {
       operationCount += 1;
-      if (!isExternalOperation(operation)) {
+      if (!derivedExternal && !isExternalOperation(operation)) {
         allExternal = false;
       }
     }
