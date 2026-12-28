@@ -50,6 +50,7 @@ function parseArgs(argv) {
     keyType: 'ec',
     owner: '',
     dryRun: false,
+    forceRenewal: false,
     reload: false,
     staging: false,
   };
@@ -73,6 +74,7 @@ function parseArgs(argv) {
     else if (arg === '--import-dir') args.importDir = argv[++i];
     else if (arg === '--reload') args.reload = true;
     else if (arg === '--dry-run') args.dryRun = true;
+    else if (arg === '--force') args.forceRenewal = true;
     else if (arg === '--staging') args.staging = true;
     else if (arg === '--no-apex') args.includeApex = false;
     else fail(`unknown argument: ${arg}`);
@@ -105,6 +107,7 @@ Generate a certificate into /etc/sdkwork/certs/<coverage-key>/.
   --no-apex              do not add the wildcard suffix (example.com) as a SAN
   --owner <name>         meta.json owner (default: current OS user)
   --reload               run sdkwork-webserver tls reload after publishing
+  --force                force lego to reissue an ACME certificate that is not yet due (requires v5)
   --staging              use the Let's Encrypt staging directory
   --dry-run              print the plan without writing the inventory
   --help                 show this help
@@ -204,10 +207,15 @@ function legoCommand({ domain, args, workdir }) {
   // (dry-run) print the current (v5) shape.
   const major = legoMajorVersion();
   const v5 = major === null || major >= 5;
+  if (!v5 && (args.forceRenewal || args.dnsPropagationDisableRns)) {
+    fail('lego v4 cannot perform this renewal: --renew-force and '
+      + '--dns.propagation.disable-rns require lego v5');
+  }
   const runFlags = [];
   if (args.staging) {
     runFlags.push('--server', 'https://acme-staging-v02.api.letsencrypt.org/directory');
   }
+  if (args.forceRenewal) runFlags.push('--renew-force');
   runFlags.push('--key-type', args.keyType === 'ec' ? (v5 ? 'EC256' : 'ec256') : (v5 ? 'RSA2048' : 'rsa2048'));
   for (const name of domain.sans) runFlags.push('--domains', name);
   if (domain.wildcard) {
@@ -333,6 +341,21 @@ function main() {
     if (material.dryRun) return 0;
   }
 
+  const cert = parseCertificate(material.certPem);
+  if (material.source === 'acme') {
+    const activeCertPath = path.join(args.certsRoot, domain.coverageKey, 'cert.pem');
+    if (fs.existsSync(activeCertPath)) {
+      const active = parseCertificate(fs.readFileSync(activeCertPath, 'utf8')).certificate;
+      if (active.fingerprint256 === cert.certificate.fingerprint256) {
+        fail('lego returned the active certificate without renewing it; refusing to publish a duplicate generation');
+      }
+      const activePublicKey = active.publicKey.export({ type: 'spki', format: 'der' });
+      const renewedPublicKey = cert.certificate.publicKey.export({ type: 'spki', format: 'der' });
+      if (Buffer.compare(activePublicKey, renewedPublicKey) === 0) {
+        fail('lego reused the active private key; CERTIFICATE_SPEC section 5.3 requires a new key on every renewal');
+      }
+    }
+  }
   const keyAlgorithm = keyAlgorithmFor(material.keyPem);
   const owner = args.owner || os.userInfo().username || 'operator';
   const plan = publishGeneration({
@@ -350,7 +373,6 @@ function main() {
     dryRun: args.dryRun,
   });
 
-  const cert = parseCertificate(material.certPem);
   const label = args.dryRun ? 'would issue' : 'issued';
   console.log(`${label} ${domain.coverageKey} generation ${plan.generation}`);
   console.log(`  certificate : ${path.join(plan.domainDir, 'fullchain.pem')}`);

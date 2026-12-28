@@ -40,6 +40,12 @@ Add `--dns-propagation-disable-rns` when a stub resolver has cached a
 stale `_acme-challenge` TXT answer. Staging runs must use a scratch
 `--certs-root` and a separate `--lego-path`.
 
+`--force` requests a fresh ACME certificate through lego v5
+`--renew-force` even when lego's own renewal window has not opened. The
+host renewal worker forwards its `--force` to this option. Publication
+fails without creating a generation if lego returns the active
+certificate or reuses the active private key.
+
 `--dns-provider manual` prints a DNS TXT challenge and waits for confirmation.
 For an exact host, `--ca acme` uses `http-01` with `--webroot`
 (default `/var/lib/sdkwork/acme`):

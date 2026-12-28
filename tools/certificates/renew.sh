@@ -88,7 +88,7 @@ while [ $# -gt 0 ]; do
       echo "                         for a wildcard, else the exact domain; or SDKWORK_CERT_PROBE_HOST)"
       echo "  --probe-port <port>    edge port for the probe (default: 443)"
       echo "  --no-apex              do not add the apex SAN to a wildcard certificate"
-      echo "  --force                renew even when not due / backing off"
+      echo "  --force                request a new ACME certificate even when not due / backing off"
       echo "  --dry-run              print the plan and the generate --dry-run command"
       echo "  --staging              use the Let's Encrypt staging directory"
       echo "  --no-probe             skip the SNI fingerprint probe (and rollback)"
@@ -250,6 +250,7 @@ gen_flags="--dns-propagation-disable-rns"
 [ -n "$DNS_RESOLVERS" ] && gen_flags="$gen_flags --dns-resolvers $DNS_RESOLVERS"
 [ "$STAGING" -eq 1 ] && gen_flags="$gen_flags --staging"
 [ "$NO_APEX" -eq 1 ] && gen_flags="$gen_flags --no-apex"
+[ "$FORCE" -eq 1 ] && gen_flags="$gen_flags --force"
 
 if [ "$DRY_RUN" -eq 1 ]; then
   log "dry-run: $due_reason; would issue $DOMAIN into $KEY_DIR (lego path $LEGO_PATH, probe SNI $PROBE_HOST:$PROBE_PORT)"

@@ -1,6 +1,6 @@
 # Certificate And TLS Lifecycle Standard
 
-- Version: 1.5
+- Version: 1.6
 - Scope: TLS certificate inventory layout, coverage-key (domain) directory naming for any public or customer domain, ACME issuance (including TencentCloud DNSPod `dns-01`), renewal worker and atomic publication, multi-coverage-key host renewal (one templated timer instance per coverage key), TLS serving policy, container and nginx assembly, expiry monitoring, migration from the retired `letsencrypt/` layout
 - Related: `RUNTIME_DIRECTORY_SPEC.md`, `NGINX_SPEC.md`, `SDKWORK_WEBSERVER_SPEC.md`, `SDKWORK_DEPLOY_SPEC.md`, `DEPLOYMENT_SPEC.md`, `DOCKER_SPEC.md`, `PACKAGING_SPEC.md`, `SECURITY_SPEC.md`, `OPERATIONS_SPEC.md`, `OBSERVABILITY_SPEC.md`, `APP_RUNTIME_TOPOLOGY_NAMING.md`, `APPLICATION_FACTORY_DEPLOYMENT_SPEC.md`, `MIGRATION_SPEC.md`, `TEST_SPEC.md`
 
@@ -613,6 +613,15 @@ is detected and called with the v4 global-flag shape):
   (`lego run --path <dir> --accept-tos --email … --dns <provider>`); the
   generator detects the installed major version and builds the matching
   shape instead of assuming one.
+- The host renewal worker requires lego v5. `--renew-force` and
+  `--dns.propagation.disable-rns` are v5 flags; when v4 is detected and
+  either is requested, the generator `MUST` fail before invoking lego.
+  v4 remains usable only for manual commands that do not need those flags.
+- Host renewal `--force` `MUST` be forwarded to the generator and lego v5
+  as `--renew-force`. Every successful ACME renewal `MUST` produce a new
+  leaf fingerprint and a new public key. The generator `MUST` compare the
+  result with the active generation and fail without publishing when
+  lego returned the unchanged certificate or reused the private key.
 - `--lego-path` is the persistent lego storage root. Production issuance
   and every renewal `MUST` pass the per-CA path
   (`_acme/accounts/<ca>/`, section 5.3); omitting it keeps the historical
@@ -642,7 +651,8 @@ key, implementing section 6.2 end to end:
    (30m → 1h → 2h → 4h → 6h, section 6.2); `--force` overrides.
 4. Source `_acme/dns/<provider>.secret`, snapshot the previous `current`,
    issue via the generator with the persistent `--lego-path` and
-   `--reload`, skipping the recursive-resolver propagation check
+   `--reload` (forwarding the worker's `--force` as lego's
+   `--renew-force`), skipping the recursive-resolver propagation check
    (section 5.2, overridable with `--dns-resolvers`).
 5. SNI-probe `127.0.0.1:443` with a COVERED host (section 6.5: default
    `api.<coverage-key>` for a wildcard domain, the exact domain otherwise;

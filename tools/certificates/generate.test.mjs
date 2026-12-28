@@ -257,11 +257,80 @@ test('ACME dry-run detects lego v4/v5 CLI shape when packaged version is dev', {
   assert.match(v4.stdout, /lego --path /u);
   assert.match(v4.stdout, /--key-type ec256/u);
   assert.doesNotMatch(v4.stdout, /lego run/u);
+  const v4Forced = spawnSync(process.execPath, [GENERATE, ...args, '--force'], {
+    encoding: 'utf8',
+    env,
+  });
+  assert.equal(v4Forced.status, 2);
+  assert.match(v4Forced.stderr, /require lego v5/u);
 
   env.SDKWORK_TEST_LEGO_RUN_HELP = 'USAGE:\n   lego run [command options]\nOPTIONS:\n   --path value\n   --domains value';
   const v5 = spawnSync(process.execPath, [GENERATE, ...args], { encoding: 'utf8', env });
   assert.equal(v5.status, 0, v5.stderr);
   assert.match(v5.stdout, /lego run --path /u);
   assert.match(v5.stdout, /--key-type EC256/u);
+  const v5Forced = spawnSync(process.execPath, [GENERATE, ...args, '--force'], {
+    encoding: 'utf8',
+    env,
+  });
+  assert.equal(v5Forced.status, 0, v5Forced.stderr);
+  assert.match(v5Forced.stdout, /--renew-force/u);
+  cleanup(root);
+});
+
+test('ACME refuses to publish the unchanged certificate as a renewal generation', {
+  skip: process.platform === 'win32' || !hasOpenSSL,
+}, () => {
+  const root = makeRoot();
+  const certsRoot = path.join(root, 'certs');
+  const initial = run(GENERATE, [
+    '--domain', '*.example.com',
+    '--ca', 'self-signed',
+    '--certs-root', certsRoot,
+  ]);
+  assert.equal(initial.status, 0, initial.stderr);
+  const metaPath = path.join(certsRoot, 'example.com', 'meta.json');
+  const before = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+
+  const bin = path.join(root, 'bin');
+  fs.mkdirSync(bin, { recursive: true });
+  const fakeLego = path.join(bin, 'lego');
+  fs.writeFileSync(fakeLego, [
+    '#!/usr/bin/env node',
+    'const fs = require("node:fs");',
+    'const path = require("node:path");',
+    'const args = process.argv.slice(2);',
+    'if (args.includes("--version")) { console.log("lego version 5.10.3"); process.exit(0); }',
+    'const at = args.indexOf("--path");',
+    'const store = args[at + 1];',
+    'const certificates = path.join(store, "certificates");',
+    'fs.mkdirSync(certificates, { recursive: true });',
+    'for (const [suffix, variable] of [["crt", "FAKE_CERT"], ["issuer.crt", "FAKE_CHAIN"], ["key", "FAKE_KEY"]]) {',
+    '  fs.copyFileSync(process.env[variable], path.join(certificates, `_.example.com.${suffix}`));',
+    '}',
+    '',
+  ].join('\n'));
+  fs.chmodSync(fakeLego, 0o755);
+  const env = {
+    ...process.env,
+    PATH: `${bin}${path.delimiter}${process.env.PATH ?? ''}`,
+    FAKE_CERT: path.join(certsRoot, 'example.com', 'cert.pem'),
+    FAKE_CHAIN: path.join(certsRoot, 'example.com', 'chain.pem'),
+    FAKE_KEY: path.join(certsRoot, 'example.com', 'privkey.pem'),
+  };
+  const repeated = spawnSync(process.execPath, [
+    GENERATE,
+    '--domain', '*.example.com',
+    '--ca', 'acme',
+    '--email', 'ops@example.com',
+    '--dns-provider', 'tencentcloud',
+    '--dns-propagation-disable-rns',
+    '--force',
+    '--certs-root', certsRoot,
+    '--lego-path', path.join(root, 'lego'),
+  ], { encoding: 'utf8', env });
+  assert.equal(repeated.status, 2);
+  assert.match(repeated.stderr, /without renewing it/u);
+  assert.equal(JSON.parse(fs.readFileSync(metaPath, 'utf8')).generation, before.generation);
   cleanup(root);
 });

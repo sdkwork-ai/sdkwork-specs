@@ -42,6 +42,12 @@ test('renewal probe defaults to a covered host, never the wildcard apex', () => 
   assert.match(service, /SDKWORK_CERT_PROBE_HOST=/u);
 });
 
+test('forced renewal reaches the ACME generator instead of only bypassing local gates', () => {
+  const renew = fs.readFileSync(path.join(import.meta.dirname, 'renew.sh'), 'utf8');
+  assert.match(renew, /\[ "\$FORCE" -eq 1 \] && gen_flags="\$gen_flags --force"/u);
+  assert.match(renew, /--lego-path "\$LEGO_PATH" --reload \$gen_flags/u);
+});
+
 test('plain renewal units stay available for single-key hosts', () => {
   const service = read('sdkwork-certificate-renew.service');
   assert.match(service, /cert-renew\.sh --coverage-key \$\{SDKWORK_CERT_COVERAGE_KEY\}/u);
