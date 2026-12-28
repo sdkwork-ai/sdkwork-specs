@@ -2667,12 +2667,13 @@ Rules:
 
 ### 16.7 Implementation Alignment
 
-HTTP contract rules in §14.1 and §16 define the wire surface only. Implementations `MUST` also satisfy `PAGINATION_SPEC.md`:
+HTTP contract rules in §14.1 and §16 define the wire surface only. Implementations `MUST` also satisfy `LIST_QUERY_SPEC.md` and `PAGINATION_SPEC.md`:
 
 - repository and service layers `MUST` bound reads to `page_size` at the store or maintained index;
 - handlers `MUST` reject forbidden pagination aliases before invoking service or repository code;
 - handlers `MUST NOT` materialize unbounded collections and slice them in process;
-- SDK and frontend consumers `MUST NOT` substitute client-side `slice` or `listAll*` aggregation for server pagination on interactive lists.
+- handlers and services `MUST NOT` hydrate list rows with per-row queries or per-row external calls (N+1); related data `MUST` be batch-loaded or joined into a bounded list DTO per `LIST_QUERY_SPEC.md` §3;
+- SDK and frontend consumers `MUST NOT` substitute client-side `slice` or `listAll*` aggregation for server pagination on interactive lists, and `MUST NOT` fetch row details/members/counts per list row (`LIST_QUERY_SPEC.md` §7–§8).
 
 ## 17. Idempotency And Concurrency
 

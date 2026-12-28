@@ -1,10 +1,10 @@
 # Pagination Standard
 
-- Version: 1.3
-- Scope: HTTP list/search APIs, web backend services and repositories, database queries, in-memory projection/read models, generated HTTP SDKs, frontend list services, and verification gates
-- Related: `API_SPEC.md` (§14.1, §16), `DATABASE_SPEC.md` (§20.5), `WEB_BACKEND_SPEC.md` (§12), `SDK_SPEC.md` (§4.2, §6), `PERFORMANCE_SPEC.md`, `FRONTEND_SPEC.md`, `APP_SDK_INTEGRATION_SPEC.md` (§9), `TEST_SPEC.md`, `CODE_REVIEW_SPEC.md`, `QUALITY_GATE_SPEC.md`
+- Version: 1.4
+- Scope: HTTP list/search APIs, web backend services and repositories, database queries, list read-model hydration and row assembly, in-memory projection/read models, generated HTTP SDKs, frontend list services, and verification gates
+- Related: `LIST_QUERY_SPEC.md` (complete list query, batch hydration, and anti-N+1 standard), `API_SPEC.md` (§14.1, §16), `DATABASE_SPEC.md` (§20.5), `WEB_BACKEND_SPEC.md` (§12), `SDK_SPEC.md` (§4.2, §6), `PERFORMANCE_SPEC.md`, `FRONTEND_SPEC.md`, `APP_SDK_INTEGRATION_SPEC.md` (§9), `TEST_SPEC.md`, `CODE_REVIEW_SPEC.md`, `QUALITY_GATE_SPEC.md`
 
-This standard defines the canonical SDKWork pagination contract and implementation rules across API, service, database, SDK, and client layers. It exists to prevent unbounded reads, process-memory pagination, and client-side slicing that cause OOM, latency spikes, and inconsistent list behavior under production load.
+This standard defines the canonical SDKWork pagination contract and implementation rules across API, service, database, SDK, and client layers. It exists to prevent unbounded reads, process-memory pagination, and client-side slicing that cause OOM, latency spikes, and inconsistent list behavior under production load. List read-model row hydration — including the total prohibition on per-row queries, N+1 fan-out, and client-side row-by-row assembly — is normatively specified in `LIST_QUERY_SPEC.md` and applies together with this document; both standards are load-bearing for any list/search change.
 
 The canonical HTTP GET wire vocabulary is strict: multi-word query parameters use lower_snake_case. `page_size` is the only page-size query parameter. `pageSize` is reserved for JSON request bodies, response payloads, and language-level SDK models; it is not an HTTP query alias. New and pre-launch applications `MUST NOT` accept `pageSize`, `limit`, or any other pagination compatibility alias on HTTP list/search query strings.
 
@@ -38,6 +38,7 @@ The following `MUST NOT` appear in production list/search paths unless a documen
 | Projection helper | Per-request rebuild of full `BTreeMap`/`Vec` then `offset_limit_page_from_iter` | `collect_inbox_entries()` each HTTP request → `offset_limit_page_from_iter(sorted.into_values(), …)` |
 | Directory/search helper | Over-fetch `limit * N` then filter/`take` in service | `list_members_window(limit*4)` → `.filter(q).take(limit)` |
 | Batch maintenance | Collect all stale keys then `take(batch_limit)` without index iteration | presence expiration: `collect::<Vec<_>>()` of all stale keys → `take(1024)` |
+| List read model / frontend | Per-row query or network call (N+1 row fan-out) to hydrate list rows | `for row in page { repo.get_detail(row.id).await? }`; `rows.map(r => client.x.members.list(r.id))` |
 
 ### 2.2 Required Behavior
 
@@ -80,6 +81,12 @@ New list APIs `MUST NOT` introduce numeric offset cursors unless documented as o
 Background expiration, reconciliation, or export jobs `MAY` scan bounded batches from maintained indexes using early `take(batch_limit)` on sorted iterators. They `MUST NOT` materialize unbounded stale-key or stale-row collections when the store already provides sorted index iteration (`BTreeSet`, `BTreeMap`).
 
 Interactive list APIs remain subject to §2 regardless of job context.
+
+### 2.6 Row Fan-Out (N+1) And Batch Hydration
+
+A list/search request for `N` rows `MUST NOT` perform `O(N)` queries, repository calls, external requests, or SDK operations to hydrate row details, members, counts, statuses, or relations. One query per row — in backend loops, ORM lazy loaders, SQL `SELECT`/`COUNT` per id, BFF per-item adapters, or frontend `Promise.all(rows.map(row => ...))`/per-row effects — is **strictly forbidden** as part of a list path even when wrapped in a bounded-concurrency helper.
+
+List rows `MUST` be hydrated by a constant number of set-based operations per page (`JOIN`, batch `WHERE parent_id = ANY($ids)`, `GROUP BY`/CTE aggregate, or a fixed set of batch queries keyed by page ids) and returned in the owning module's list DTO; nested collections `MUST` be bounded (`maxItems`) and documented. Missing relation data `MUST` project as an empty collection/default within the same projection, never as an extra per-row query. Exact ownership, cohesion/coupling, concurrency, DTO, frontend, exception, and verification requirements are in `LIST_QUERY_SPEC.md` §§3–11.
 
 ## 3. Pagination Modes
 
@@ -258,7 +265,10 @@ Reviewers `MUST` block merges that introduce or retain:
 - per-request projection rebuild (`collect_inbox_*`, `collect_contacts_*`) followed by `offset_limit_page_from_iter` (§2.3);
 - helper names such as `list_window(items: Vec<_>, ...)`, `listAll*`, `fetchAll*` on P0/P1 interactive paths without export-only documentation;
 - OpenAPI list operations missing `pageInfo`, missing `PageInfo.mode`, missing `page_size` bounds, or declaring forbidden `pageSize`/`limit`/`page_no`/`pageNo`/`per_page`/`size` query parameters;
-- frontend table data sources that call `slice` on SDK arrays larger than one page for normal browsing.
+- frontend table data sources that call `slice` on SDK arrays larger than one page for normal browsing;
+- backend/service/handler loops (`for`, `map`, `flatMap`, `Promise.all`) issuing a repository/service/SQL/external call per list row or row id; ORM lazy relation loads; per-row `COUNT(*)`/aggregate calls;
+- frontend pages/hooks/components issuing per-row detail/member/count/status requests on mount, render, filter, or effect (`Promise.all(rows.map(...))`); bounded-concurrency wrappers do not exempt this pattern from review;
+- list DTOs returning only ids/handles that force clients to resolve display fields, counts, or relations row by row instead of exposing a hydrated bounded projection (`LIST_QUERY_SPEC.md` §5).
 
 Automated gate (heuristic):
 
@@ -273,6 +283,9 @@ node sdkwork-specs/tools/check-pagination.mjs --workspace <sdkwork-space-or-repo
 - [ ] Handler maps pagination params before any unbounded read.
 - [ ] Repository/query uses SQL `LIMIT` or keyset predicates, or maintained in-memory index windows.
 - [ ] No production path materializes full tenant/user collection then slices in process.
+- [ ] No backend loop/ORM lazy load/aggregate issues per-row SQL or external calls; list rows are hydrated by constant set-based batch queries/joins and bounded nested collections (`LIST_QUERY_SPEC.md` §3).
+- [ ] No frontend row component/effect/hook fires per-row detail/member/count requests on a list page; explicit single-row detail loads only on user action.
+- [ ] Query-count/request-count tests prove page load cost is constant across 1-row and many-row pages.
 - [ ] SDK list methods return `{ items, pageInfo }`; no default unbounded auto-fetch.
 - [ ] Frontend interactive lists request pages from server; no client `slice` pagination.
 - [ ] Tests cover page boundaries, empty page, invalid `page_size`, and `hasMore`/`nextCursor` continuity.
@@ -324,6 +337,7 @@ with zero warnings related to pagination query aliases (`pageSize`, `limit`, `pa
 | Topic | Authority |
 | --- | --- |
 | Wire query params and list input bodies | `API_SPEC.md` §14.1 |
+| Complete list query, anti-N+1 batch hydration, list DTO, frontend list consumption | `LIST_QUERY_SPEC.md` |
 | `PageInfo`, `SdkWorkPageData`, examples | `API_SPEC.md` §16 |
 | Index and SQL pagination strategy | `DATABASE_SPEC.md` §20.5, DB026, DB027 |
 | Handler/service/repository layering | `WEB_BACKEND_SPEC.md` §12 |

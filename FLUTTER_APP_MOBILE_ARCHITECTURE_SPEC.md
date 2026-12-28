@@ -1,8 +1,8 @@
 # Flutter App Mobile Architecture Standard
 
-- Version: 1.0
+- Version: 1.1
 - Scope: SDKWork Flutter mobile application roots, Dart/Flutter package taxonomy, generated Dart app SDK integration, platform adapters, iOS/Android packaging, and cross-client route alignment
-- Related: `APP_CLIENT_ARCHITECTURE_ALIGNMENT_SPEC.md`, `APPLICATION_SPEC.md`, `NAMING_SPEC.md`, `APP_SDK_INTEGRATION_SPEC.md`, `APP_FLUTTER_UI_SPEC.md`, `FRONTEND_SPEC.md`, `UI_ARCHITECTURE_SPEC.md`, `MODULE_SPEC.md`, `COMPONENT_SPEC.md`, `SDK_SPEC.md`, `SDK_WORKSPACE_GENERATION_SPEC.md`, `IAM_LOGIN_INTEGRATION_SPEC.md`, `CONFIG_SPEC.md`, `ENVIRONMENT_SPEC.md`, `APP_MANIFEST_SPEC.md`, `SECURITY_SPEC.md`, `PRIVACY_SPEC.md`, `TEST_SPEC.md`
+- Related: `APP_CLIENT_ARCHITECTURE_ALIGNMENT_SPEC.md`, `APPLICATION_SPEC.md`, `NAMING_SPEC.md`, `APP_SDK_INTEGRATION_SPEC.md`, `APP_FLUTTER_UI_SPEC.md`, `FRONTEND_SPEC.md`, `UI_ARCHITECTURE_SPEC.md`, `MODULE_SPEC.md`, `COMPONENT_SPEC.md`, `SDK_SPEC.md`, `SDK_WORKSPACE_GENERATION_SPEC.md`, `IAM_LOGIN_INTEGRATION_SPEC.md`, `CONFIG_SPEC.md`, `ENVIRONMENT_SPEC.md`, `APP_MANIFEST_SPEC.md`, `SECURITY_SPEC.md`, `PRIVACY_SPEC.md`, `PERFORMANCE_SPEC.md`, `APP_PERFORMANCE_ARCHITECTURE_SPEC.md`, `TEST_SPEC.md`
 
 This standard defines the application-root architecture for SDKWork Flutter mobile apps. Flutter roots follow the same client architecture alignment model as PC and H5 roots, but use Dart/Flutter packages, generated Dart app SDK clients, Flutter routing, platform adapters, and Flutter build/release tooling.
 
@@ -234,6 +234,20 @@ Rules:
 - Flutter physical route paths may differ from PC/H5 paths, but route ids and i18n keys should align.
 - Deep links should resolve to route ids before being converted into Flutter navigation actions.
 
+### 8.1 First-Screen, Deferred Loading, And Performance
+
+`APP_PERFORMANCE_ARCHITECTURE_SPEC.md` and `PERFORMANCE_SPEC.md` §4 are the authorities; Flutter roots apply them as follows.
+
+Rules:
+
+- The first screen `MUST NOT` bundle or decode assets for features the user has not opened. Heavy capabilities (editors, charts, media, 3D, admin/console modules, large asset packs) `MUST` load through deferred Dart imports/components (`import '...' deferred as ...;` + `loadLibrary()`) where the target supports deferred components, or through lazily constructed routes/packages; their assets stay out of the startup asset graph.
+- Route-level pages `MUST` be lazily constructed (router builders / deferred components); the startup route `MUST NOT` eagerly import all feature packages into `main.dart` or the shell.
+- Builds `MUST` use release AOT, icon tree-shaking (`--tree-shake-icons`), asset/resource shrinking where available, and `--split-debug-info`/`--obfuscate` for symbol handling instead of shipping unminified debug symbols. Web builds follow the `web-mobile`/`web-desktop` entry budgets and lazy route loading of `APP_PERFORMANCE_ARCHITECTURE_SPEC.md`.
+- Long lists `MUST` use lazy builders (`ListView.builder`, `SliverList`, `GridView.builder`); large images use `cacheWidth`/`cacheHeight`/`ResizeImage` or sized decoders; do not precache all route assets or images at startup.
+- Startup/first-frame, page transition, and jank evidence `MUST` be recorded on the declared mid-tier device baseline: first interactive content p75 <= 2.0 s, route transition <= 300 ms, 60 fps frame budget with jank frames < 5%. Widgets `MUST NOT` perform blocking IO/JSON/regex/media work on the UI isolate; offload to `compute`/isolates.
+- Network/session calls follow the single-flight, timeout, bounded retry, P0 cache/invalidation, and paginated list rules of `PERFORMANCE_SPEC.md` §4.3; token refresh is single-flight.
+- A release preflight check `SHOULD` record package/app size and fail when the startup asset graph regresses beyond the declared performance contract (`specs/performance.spec.json` or equivalent).
+
 ## 9. Config, Build, And Release
 
 Rules:
@@ -353,6 +367,7 @@ Required verification for Flutter mobile architecture changes:
 | UI states | Widget tests cover loading, success, empty, validation-error, permission-denied, offline/unavailable, and unknown-error states for representative screens. |
 | Release preflight | Checks validate iOS/Android package metadata, icons, screenshots, signing references, checksums/SBOM/provenance, and secret absence. |
 | HTTPS trust | `check-flutter-tls-trust.mjs` proves the vendored trust layer matches the template, is installed from `main()` before the binding, and that no application code overrides certificate validation. |
+| Page-load performance | Evidence proves route-level lazy construction/deferred components for heavy features, no unopened feature assets in the startup graph, release AOT/tree-shake/symbol handling, lazy lists and sized image decoding, and first-frame/transition/jank measurements on the declared device baseline (`APP_PERFORMANCE_ARCHITECTURE_SPEC.md` §9, §11). |
 
 Acceptance checklist:
 
@@ -365,4 +380,5 @@ Acceptance checklist:
 - [ ] Config, manifest, and release metadata are separated and secret-free.
 - [ ] Root installs the vendored HTTPS trust layer from `main()`; release builds stay strict and
       the self-signed development path is host-scoped and logged.
+- [ ] First-screen startup graph excludes unopened feature assets; heavy features use deferred components/lazy routes; first-frame/transition/jank evidence is recorded on the device baseline.
 - [ ] Flutter analyze/test/build or package equivalents pass for touched packages.

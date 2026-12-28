@@ -1,8 +1,8 @@
 # Frontend and UI Service Standard
 
-- Version: 1.2
+- Version: 1.3
 - Scope: architecture-neutral UI-service-SDK layering, reusable UI modules, service facades, state, routing, accessibility, frontend tests
-- Related: `APPLICATION_LAYERED_ARCHITECTURE_SPEC.md`, `APPLICATION_SPEC.md`, `APP_CLIENT_ARCHITECTURE_ALIGNMENT_SPEC.md`, `APP_SDK_INTEGRATION_SPEC.md`, `APP_PC_ARCHITECTURE_SPEC.md`, `APP_PAD_ARCHITECTURE_SPEC.md`, `APP_H5_ARCHITECTURE_SPEC.md`, `FLUTTER_APP_MOBILE_ARCHITECTURE_SPEC.md`, `MINI_PROGRAM_APP_ARCHITECTURE_SPEC.md`, `ANDROID_APP_MOBILE_ARCHITECTURE_SPEC.md`, `IOS_APP_MOBILE_ARCHITECTURE_SPEC.md`, `HARMONY_APP_MOBILE_ARCHITECTURE_SPEC.md`, `UNIAPP_APP_ARCHITECTURE_SPEC.md`, `UNIAPP_X_APP_ARCHITECTURE_SPEC.md`, `MODULE_SPEC.md`, `UI_ARCHITECTURE_SPEC.md`, `APP_PC_REACT_UI_SPEC.md`, `APP_MOBILE_REACT_UI_SPEC.md`, `APP_FLUTTER_UI_SPEC.md`, `APP_MINI_PROGRAM_UI_SPEC.md`, `APP_ANDROID_NATIVE_UI_SPEC.md`, `APP_IOS_NATIVE_UI_SPEC.md`, `APP_HARMONY_NATIVE_UI_SPEC.md`, `BACKEND_UI_SPEC.md`, `ICON_SPEC.md`, `SDK_SPEC.md`, `PAGINATION_SPEC.md`, `DRIVE_SPEC.md`, `MEDIA_RESOURCE_SPEC.md`, `IAM_LOGIN_INTEGRATION_SPEC.md`, `I18N_SPEC.md`, `CONFIG_SPEC.md`, `SECURITY_SPEC.md`, `TEST_SPEC.md`
+- Related: `APPLICATION_LAYERED_ARCHITECTURE_SPEC.md`, `APPLICATION_SPEC.md`, `APP_CLIENT_ARCHITECTURE_ALIGNMENT_SPEC.md`, `APP_SDK_INTEGRATION_SPEC.md`, `APP_PC_ARCHITECTURE_SPEC.md`, `APP_PAD_ARCHITECTURE_SPEC.md`, `APP_H5_ARCHITECTURE_SPEC.md`, `FLUTTER_APP_MOBILE_ARCHITECTURE_SPEC.md`, `MINI_PROGRAM_APP_ARCHITECTURE_SPEC.md`, `ANDROID_APP_MOBILE_ARCHITECTURE_SPEC.md`, `IOS_APP_MOBILE_ARCHITECTURE_SPEC.md`, `HARMONY_APP_MOBILE_ARCHITECTURE_SPEC.md`, `UNIAPP_APP_ARCHITECTURE_SPEC.md`, `UNIAPP_X_APP_ARCHITECTURE_SPEC.md`, `MODULE_SPEC.md`, `UI_ARCHITECTURE_SPEC.md`, `APP_PC_REACT_UI_SPEC.md`, `APP_MOBILE_REACT_UI_SPEC.md`, `APP_FLUTTER_UI_SPEC.md`, `APP_MINI_PROGRAM_UI_SPEC.md`, `APP_ANDROID_NATIVE_UI_SPEC.md`, `APP_IOS_NATIVE_UI_SPEC.md`, `APP_HARMONY_NATIVE_UI_SPEC.md`, `BACKEND_UI_SPEC.md`, `ICON_SPEC.md`, `SDK_SPEC.md`, `PAGINATION_SPEC.md`, `DRIVE_SPEC.md`, `MEDIA_RESOURCE_SPEC.md`, `IAM_LOGIN_INTEGRATION_SPEC.md`, `I18N_SPEC.md`, `CONFIG_SPEC.md`, `SECURITY_SPEC.md`, `PERFORMANCE_SPEC.md`, `APP_PERFORMANCE_ARCHITECTURE_SPEC.md`, `TEST_SPEC.md`
 
 This standard defines the shared frontend rules for SDKWork modules. It is architecture-neutral and applies to app PC React, pad React, user console React, internal admin React, H5 mobile React, Flutter, mini program, uni-app, uni-app x, native Android, native iOS, native HarmonyOS, and standalone backend/admin React packages. Platform-specific package placement, host adapters, tablet/desktop/mobile packaging, route projection, and interaction rules live in the architecture-specific standards. UI-service-SDK dependency direction follows `APPLICATION_LAYERED_ARCHITECTURE_SPEC.md`. Client application roots follow `COMPOSABLE_ARCHITECTURE_SPEC.md`, `APP_CLIENT_ARCHITECTURE_ALIGNMENT_SPEC.md`, and their matching root architecture standard. Cross-architecture SDK composition, app dependency relationships, appbase IAM runtime, and global TokenManager wiring follow `APP_SDK_INTEGRATION_SPEC.md`. Cross-stack internationalization, locale fallback, message key ownership, and SDK locale propagation follow `I18N_SPEC.md`.
 
@@ -382,16 +382,27 @@ Rules:
 
 ### 8.1 List And Search Pagination
 
-Interactive list UIs and frontend feature services `MUST` follow `PAGINATION_SPEC.md` §8 and `API_SPEC.md` §14.1/§16.
+Interactive list UIs and frontend feature services `MUST` follow `LIST_QUERY_SPEC.md` §8, `PAGINATION_SPEC.md` §8, and `API_SPEC.md` §14.1/§16.
 
 Rules:
 
 - table, feed, and infinite-scroll lists `MUST` request one server page at a time using `page`/`page_size` or `cursor`/`page_size` through generated SDK clients;
+- list pages/components `MUST` render hydrated rows from the list response and `MUST NOT` issue per-row detail, member, count, status, usage, or relation requests on mount/render/effect; explicit single-row detail loading is allowed only after a user action for that row (`LIST_QUERY_SPEC.md` §8);
+- missing display fields or summaries `MUST` be fixed in the owning module's list DTO and generated SDK; frontend code `MUST NOT` compose rows through `Promise.all(rows.map(...))`, per-row effects, or multiple module row-level endpoints, even with a concurrency cap;
 - frontend services `MUST NOT` hand-build `pageSize`, `limit`, `page_no`, `pageNo`, `per_page`, `size`, or numeric-cursor pagination compatibility query strings. When a service builds a URL directly for a standard SDKWork API, it must use `page_size` exactly;
 - services `MUST` propagate `pageInfo.nextCursor` or increment `page` until `hasMore` is false;
 - `listAll*`, `fetchAll*`, or equivalent helpers `MUST NOT` back normal paginated UI browsing;
 - client-side `Array.prototype.slice`, manual offset math, or virtual paging over a fully downloaded array `MUST NOT` replace server pagination;
 - bulk export/admin scripts that intentionally iterate all pages `MUST` be explicit, cancellable, and documented — not hidden inside shared list services used by interactive screens.
+
+### 8.2 Page-Load Performance And Splitting Boundaries
+
+`PERFORMANCE_SPEC.md` §4 and `APP_PERFORMANCE_ARCHITECTURE_SPEC.md` are the authorities for page-load budgets, route splitting, and entry-graph limits. Frontend feature modules follow these boundary rules:
+
+- Every route/page is loaded through a dynamic import/lazy route boundary; router/shell modules do not statically import feature pages, admin modules, or feature runtime initialisers.
+- Feature packages `MUST NOT` pull heavy libraries (charts, editors, PDF/office, 3D, maps, media players, WASM, QR) into their module-root barrel if imported by a shell or entry; expose heavy components/helpers through lazy-importable entrypoints and document the lazy boundary.
+- Feature services follow the P0 caching/invalidation, single-flight, cancellation, bounded-retry, and pagination rules of `PERFORMANCE_SPEC.md` §4.3; first-screen network work is bounded and never prefetches unrelated catalogs/routes.
+- Each web app entry records its page class/budget in `specs/performance.spec.json` (or documented equivalent) and passes the static and built-artifact performance gates before release (`APP_PERFORMANCE_ARCHITECTURE_SPEC.md` §11).
 
 ## 9. Acceptance Checklist
 
@@ -411,6 +422,7 @@ Rules:
 - [ ] Authored frontend i18n resources follow the selected language/framework layout from `I18N_SPEC.md` section 6.1 and generated platform bundles are thin or generated.
 - [ ] Tests cover service behavior and representative UI integration.
 - [ ] Interactive lists use server pagination (`cursor`/`page`) and do not slice full client arrays (`PAGINATION_SPEC.md`).
+- [ ] First-screen route is a lazy route boundary; feature barrels do not drag heavy libraries into the entry graph; the entry budget and performance gates pass (`APP_PERFORMANCE_ARCHITECTURE_SPEC.md`).
 - [ ] Frontend services do not emit `pageSize` or `limit` query aliases for SDKWork list/search APIs.
 - [ ] Frontend services call generated SDK operation methods aligned with `API_SPEC.md` section 15.4 and do not parse legacy delete/create/update/command response bodies.
 - [ ] Retriable commands use SDK-supported idempotency options only; UI code does not generate `traceId`, `requestId`, or manual auth/idempotency headers.

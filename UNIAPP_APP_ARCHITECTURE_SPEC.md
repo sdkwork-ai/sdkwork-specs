@@ -1,8 +1,8 @@
 # uni-app Cross-Platform App Architecture Standard
 
-- Version: 1.1
+- Version: 1.2
 - Scope: SDKWork uni-app application roots, Vue 3/Vite package taxonomy, one-source projection across H5, WeChat/Alipay/DingTalk/Lark/other mini program, and App (Android/iOS) targets, generated TypeScript app SDK integration, `uni.*` host adapters, conditional compilation boundaries, and cross-client route alignment
-- Related: `APP_CLIENT_ARCHITECTURE_ALIGNMENT_SPEC.md`, `APPLICATION_SPEC.md`, `NAMING_SPEC.md`, `APP_SDK_INTEGRATION_SPEC.md`, `MINI_PROGRAM_APP_ARCHITECTURE_SPEC.md`, `FRONTEND_SPEC.md`, `UI_ARCHITECTURE_SPEC.md`, `ICON_SPEC.md`, `FRONTEND_CODE_SPEC.md`, `TYPESCRIPT_CODE_SPEC.md`, `MODULE_SPEC.md`, `COMPONENT_SPEC.md`, `SDK_SPEC.md`, `SDK_WORKSPACE_GENERATION_SPEC.md`, `IAM_LOGIN_INTEGRATION_SPEC.md`, `CONFIG_SPEC.md`, `ENVIRONMENT_SPEC.md`, `APP_MANIFEST_SPEC.md`, `I18N_SPEC.md`, `SECURITY_SPEC.md`, `PRIVACY_SPEC.md`, `TEST_SPEC.md`
+- Related: `APP_CLIENT_ARCHITECTURE_ALIGNMENT_SPEC.md`, `APPLICATION_SPEC.md`, `NAMING_SPEC.md`, `APP_SDK_INTEGRATION_SPEC.md`, `MINI_PROGRAM_APP_ARCHITECTURE_SPEC.md`, `FRONTEND_SPEC.md`, `UI_ARCHITECTURE_SPEC.md`, `ICON_SPEC.md`, `FRONTEND_CODE_SPEC.md`, `TYPESCRIPT_CODE_SPEC.md`, `MODULE_SPEC.md`, `COMPONENT_SPEC.md`, `SDK_SPEC.md`, `SDK_WORKSPACE_GENERATION_SPEC.md`, `IAM_LOGIN_INTEGRATION_SPEC.md`, `CONFIG_SPEC.md`, `ENVIRONMENT_SPEC.md`, `APP_MANIFEST_SPEC.md`, `I18N_SPEC.md`, `SECURITY_SPEC.md`, `PRIVACY_SPEC.md`, `PERFORMANCE_SPEC.md`, `APP_PERFORMANCE_ARCHITECTURE_SPEC.md`, `TEST_SPEC.md`
 
 This standard defines the application-root architecture for SDKWork uni-app clients. A uni-app root is one Vue 3 + Vite source tree that projects to multiple delivery targets: H5 (`H5`), mini programs (`MP_WEIXIN`, `MP_ALIPAY`, `MP_DINGTALK`, `MP_LARK`, and other `MP_*` profiles), and native App packages (`APP_ANDROID`, `APP_IOS` through uni-app App packaging).
 
@@ -263,6 +263,18 @@ export interface UniappRoutePlacement {
 - Route metadata must not declare API URLs or SDK methods.
 - uni-app UI is touch-first, safe-area-aware, rpx-based, and package-size-conscious. It must not import desktop-only components, browser DOM-only helpers on mini program targets, or Node-only libraries.
 
+### 9.1 First-Screen, Subpackage, And Performance Budgets
+
+`APP_PERFORMANCE_ARCHITECTURE_SPEC.md` and `PERFORMANCE_SPEC.md` §4 are the authorities; uni-app roots apply them per target.
+
+Rules:
+
+- Mini program targets (`MP_*`) `MUST` apply the mini-program package rules: root package only for startup/tab/auth/callback pages (target <= 1.5 MiB under the platform 2 MiB limit), non-startup capabilities in projected `subPackages` within platform limits, lazy component/code loading where supported, no full-subpackage preload, and no large base64/root assets (`MINI_PROGRAM_APP_ARCHITECTURE_SPEC.md` §5.1).
+- H5/Web targets `MUST` follow the web entry budgets (`web-mobile` <= 260 KiB JS gzip / 40 KiB CSS gzip / 300 KiB total / 150 KiB largest chunk / 64 assets; `web-desktop` <= 400/48/448/160/96). Every route/page `MUST` be lazily loaded (dynamic page/component imports or route-level async components); heavy libraries (charts, editors, Markdown, PDF, 3D, maps, media, admin SDKs) `MUST` stay out of the startup graph.
+- App targets `MUST` keep the startup page light: lazy route construction, deferred heavy feature initialisation, sized/compressed local images, no unopened feature assets in the first page graph, and cold-start/first-render evidence on the declared mid-tier device baseline (first interactive content p75 <= 2.0 s, transition <= 300 ms, jank frames < 5%).
+- Conditional compilation `MUST NOT` pull platform-only heavy code into another target's bundle. Startup network calls are bounded, cancellable, single-flight for refresh/session, and lists paginate/virtualise (`PERFORMANCE_SPEC.md` §4.3).
+- Build preflight for every delivered target `SHOULD` record root/subpackage sizes (mini program), entry-graph size (H5/Web), and startup-asset/startup-time evidence (App) in the app performance contract (`specs/performance.spec.json` or equivalent).
+
 ## 10. Config, Build, And Release
 
 Rules:
@@ -322,6 +334,7 @@ Required verification for uni-app architecture changes:
 | IAM clearing | Tests prove uni storage, token manager, context store, caches, and sensitive state clear on logout/refresh failure/account switch. |
 | Host boundary | Static scan proves feature packages do not call `uni.*` or platform globals directly. |
 | Config boundary | Tests prove env and host config templates are non-secret and reject private keys, tokens, API keys, database URLs, and private endpoints. |
+| Page-load performance | Per-target evidence proves mini-program root/subpackage budgets, H5/Web entry-graph budgets with lazy route boundaries and no forbidden heavy entry imports, App startup/lazy-feature evidence, and recorded first-render/startup measurements (`APP_PERFORMANCE_ARCHITECTURE_SPEC.md` §9, §11). |
 
 Acceptance checklist:
 
@@ -333,4 +346,5 @@ Acceptance checklist:
 - [ ] Platform APIs and conditional compilation stay behind typed host adapters.
 - [ ] Route ids align with other client architectures where workflows match.
 - [ ] Config, manifest, platform package metadata, and release files are secret-free.
+- [ ] First-screen performance budgets pass per target (mini-program subpackages, H5/Web entry graph, App startup assets) with lazy route/feature loading and no unopened heavy assets in the startup graph.
 - [ ] Verification evidence is recorded before completion.

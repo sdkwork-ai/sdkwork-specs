@@ -1,8 +1,8 @@
 # Security Standard
 
-- Version: 1.1
-- Scope: authentication, authorization, token use, API/RPC security, frontend handling, logging, secrets
-- Related: `SDKWORK_WORKSPACE_SPEC.md`, `API_SPEC.md`, `WEB_FRAMEWORK_SPEC.md`, `WEB_BACKEND_SPEC.md`, `DATABASE_SPEC.md`, `RPC_SPEC.md`, `RPC_SDK_WORKSPACE_SPEC.md`, `SDK_SPEC.md`, `DRIVE_SPEC.md`, `IAM_SPEC.md`, `IAM_LOGIN_INTEGRATION_SPEC.md`, `OBSERVABILITY_SPEC.md`, `TEST_SPEC.md`
+- Version: 1.2
+- Scope: authentication, authorization, token use, API/RPC security, frontend and web-delivery handling, logging, secrets
+- Related: `SDKWORK_WORKSPACE_SPEC.md`, `API_SPEC.md`, `WEB_FRAMEWORK_SPEC.md`, `WEB_BACKEND_SPEC.md`, `DATABASE_SPEC.md`, `RPC_SPEC.md`, `RPC_SDK_WORKSPACE_SPEC.md`, `SDK_SPEC.md`, `DRIVE_SPEC.md`, `IAM_SPEC.md`, `IAM_LOGIN_INTEGRATION_SPEC.md`, `OBSERVABILITY_SPEC.md`, `PERFORMANCE_SPEC.md`, `APP_PERFORMANCE_ARCHITECTURE_SPEC.md`, `SDKWORK_WEBSERVER_SPEC.md`, `TEST_SPEC.md`
 
 Security is a cross-cutting requirement. It must be enforced by backend services and reflected in OpenAPI contracts, SDK behavior, frontend service boundaries, and tests.
 
@@ -101,6 +101,12 @@ Rules:
   because it serves non-browser SDK and server-to-server callers.
 - CSRF protection is required for cookie-authenticated browser flows.
 - UI permission checks do not replace backend authorization.
+- Web delivery security headers are mandatory at the edge/webserver: Content-Security-Policy with `default-src 'self'`, `script-src 'self'` (no `unsafe-inline`/`unsafe-eval`; nonce/hash only for explicitly required inline blocks), `object-src 'none'`, `base-uri 'self'`, bounded `connect-src` to declared API origins, plus `Strict-Transport-Security`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, and `Permissions-Policy`. A static `<meta>` CSP is not a substitute; runtime API origins adapt at the edge (`APP_PERFORMANCE_ARCHITECTURE_SPEC.md` §10, `SDKWORK_WEBSERVER_SPEC.md`).
+- Third-party browser scripts/styles/fonts `MUST` be declared in the app/component contract, served over HTTPS, loaded non-blocking (never render-blocking in `<head>`), and protected with Subresource Integrity (`integrity` + `crossorigin`) where the vendor supports it. Undeclared remote scripts and dynamic script injection from untrusted strings are forbidden.
+- Production public static output `MUST NOT` include full source maps or `sourceMappingURL` references, secrets, tokens, private endpoints, or internal hostnames. If symbolication is needed, upload maps privately to the error backend. Public application access tokens follow `APP_ACCESS_TOKEN_SPEC.md` and are not secrets; session/auth/refresh tokens never enter built artifacts.
+- `MUST NOT` run `eval`, `new Function`, or string-based timers in business/browser code; DOM sinks receiving user content require sanitisation or safe rendering primitives.
+- Cache headers for authenticated/personalised HTML/SSR and runtime environment responses are `no-store`/`no-cache`; long-lived immutable caching is limited to public content-hashed assets.
+- Performance budgets and gates `MUST NOT` be met by disabling security controls (CSP, SRI, TLS strictness, credential-entry rules); performance exceptions never waive delivery security headers.
 
 ## 5. Abuse Protection
 
@@ -228,6 +234,7 @@ Rules:
 - [ ] Sensitive fields are write-only or omitted.
 - [ ] Rate limits exist for auth-sensitive paths.
 - [ ] CORS, cross-site request protection, request size, method guard, SQL injection guard, secure response headers, audit, and logging are configured through framework interceptors.
+- [ ] Production web delivery emits CSP/HSTS/nosniff/referrer/permissions headers, keeps output free of secrets/tokens/public source maps, loads only declared SRI-protected third-party resources, and avoids `eval`/inline-script dependence.
 - [ ] Logs redact sensitive data; error logs follow `LOG_SPEC.md` and never expose technical stack traces to clients; log-derived LLM context is redacted and treated as untrusted data.
 - [ ] Release artifacts keep full TLS chain validation; any self-signed development trust is
       host-scoped, non-release only, installed from `main()`, and logged with host/subject/issuer.
