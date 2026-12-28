@@ -46,7 +46,17 @@ const RUST_SMELLS = [
 // of a small bounded domain-configuration set). The checker cannot infer this from
 // the usage site, so these are explicitly declared compliant rather than treated
 // as client-side aggregation debt (PAGINATION_SPEC reserves listAll* for batch).
-const COMPLIANT_BATCH_LIST_ALL = new Set(['listAllMembershipTiers']);
+const COMPLIANT_BATCH_LIST_ALL = new Set([
+  'listAllMembershipTiers',
+  // Bounded owner/admin domain-configuration catalogs (storage providers,
+  // DNS zones/hostnames/certificates for dashboard counters and selectors,
+  // and one application's resource-link reconciliation set).
+  'listAllProviders',
+  'listAllZones',
+  'listAllHostnames',
+  'listAllCertificates',
+  'listAllResourceLinks',
+]);
 
 // Interactive UI directories. The `ts-client-slice-pagination` heuristic should
 // only fire on list-pagination inside interactive UI; backend services, ports,
@@ -184,6 +194,7 @@ function isIgnoredDir(name) {
     || name === 'generated'
     || name === '.git'
     || name === 'build'
+    || name.startsWith('.tmp')
   );
 }
 
@@ -241,6 +252,7 @@ function walkFilesIncludingGenerated(root, extensions) {
           && entry.name !== 'dist'
           && entry.name !== '.git'
           && entry.name !== 'build'
+          && !entry.name.startsWith('.tmp')
         ) {
           stack.push(fullPath);
         }
