@@ -216,6 +216,10 @@ function legoCommand({ domain, args, workdir }) {
     runFlags.push('--server', 'https://acme-staging-v02.api.letsencrypt.org/directory');
   }
   if (args.forceRenewal) runFlags.push('--renew-force');
+  // The host timer already provides the schedule jitter required by
+  // CERTIFICATE_SPEC section 6.2. lego's additional long random sleep can
+  // exceed the systemd unit timeout and turn a valid renewal into a failure.
+  if (v5) runFlags.push('--no-random-sleep');
   runFlags.push('--key-type', args.keyType === 'ec' ? (v5 ? 'EC256' : 'ec256') : (v5 ? 'RSA2048' : 'rsa2048'));
   for (const name of domain.sans) runFlags.push('--domains', name);
   if (domain.wildcard) {

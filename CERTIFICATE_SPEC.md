@@ -622,6 +622,10 @@ is detected and called with the v4 global-flag shape):
   leaf fingerprint and a new public key. The generator `MUST` compare the
   result with the active generation and fail without publishing when
   lego returned the unchanged certificate or reused the private key.
+- lego v5 invocations from the generator `MUST` pass
+  `--no-random-sleep`. The systemd timer owns the randomized schedule
+  (section 6.2); a second long random sleep inside the oneshot process can
+  exceed the service timeout and turn a valid renewal into a failure.
 - `--lego-path` is the persistent lego storage root. Production issuance
   and every renewal `MUST` pass the per-CA path
   (`_acme/accounts/<ca>/`, section 5.3); omitting it keeps the historical

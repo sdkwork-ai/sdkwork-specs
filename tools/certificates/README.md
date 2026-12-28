@@ -46,6 +46,10 @@ host renewal worker forwards its `--force` to this option. Publication
 fails without creating a generation if lego returns the active
 certificate or reuses the active private key.
 
+lego v5 is invoked with `--no-random-sleep`: the systemd timer already
+provides the required randomized schedule, while lego's additional sleep
+can exceed the oneshot service timeout.
+
 `--dns-provider manual` prints a DNS TXT challenge and waits for confirmation.
 For an exact host, `--ca acme` uses `http-01` with `--webroot`
 (default `/var/lib/sdkwork/acme`):

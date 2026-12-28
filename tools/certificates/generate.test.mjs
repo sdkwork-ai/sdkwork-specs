@@ -269,12 +269,14 @@ test('ACME dry-run detects lego v4/v5 CLI shape when packaged version is dev', {
   assert.equal(v5.status, 0, v5.stderr);
   assert.match(v5.stdout, /lego run --path /u);
   assert.match(v5.stdout, /--key-type EC256/u);
+  assert.match(v5.stdout, /--no-random-sleep/u);
   const v5Forced = spawnSync(process.execPath, [GENERATE, ...args, '--force'], {
     encoding: 'utf8',
     env,
   });
   assert.equal(v5Forced.status, 0, v5Forced.stderr);
   assert.match(v5Forced.stdout, /--renew-force/u);
+  assert.match(v5Forced.stdout, /--no-random-sleep/u);
   cleanup(root);
 });
 
