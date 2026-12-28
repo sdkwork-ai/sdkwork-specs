@@ -177,13 +177,22 @@ function issuePrivateCa({ domain, args, workdir }) {
 }
 
 function legoMajorVersion() {
-  try {
-    const result = spawnSync('lego', ['--version'], { encoding: 'utf8' });
-    const match = /(\d+)\./u.exec(result.stdout ?? '');
-    return match ? Number(match[1]) : null;
-  } catch {
-    return null;
-  }
+  const version = spawnSync('lego', ['--version'], { encoding: 'utf8' });
+  if (version.error) return null;
+  const versionText = `${version.stdout ?? ''}\n${version.stderr ?? ''}`;
+  const match = /\b(\d+)\.\d+(?:\.\d+)?\b/u.exec(versionText);
+  if (match) return Number(match[1]);
+
+  // Distribution packages may build lego without version metadata and print
+  // only "lego version dev". The run help is the stable CLI discriminator:
+  // v5 exposes global flags (including --path) on the run subcommand, while
+  // v4 keeps them before the subcommand and shows only run-specific flags.
+  const help = spawnSync('lego', ['run', '--help'], { encoding: 'utf8' });
+  if (help.error) return null;
+  const helpText = `${help.stdout ?? ''}\n${help.stderr ?? ''}`;
+  if (/--path(?:[=\s]|$)/mu.test(helpText)) return 5;
+  if (/USAGE:\s*lego run/mu.test(helpText)) return 4;
+  return null;
 }
 
 function legoCommand({ domain, args, workdir }) {

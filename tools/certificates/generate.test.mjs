@@ -214,3 +214,54 @@ test('ACME dry-run prints the wildcard dns-01 command without lego', () => {
   assert.equal(fs.existsSync(path.join(certsRoot, 'example.com')), false);
   cleanup(root);
 });
+
+test('ACME dry-run detects lego v4/v5 CLI shape when packaged version is dev', {
+  skip: process.platform === 'win32',
+}, () => {
+  const root = makeRoot();
+  const bin = path.join(root, 'bin');
+  fs.mkdirSync(bin, { recursive: true });
+  const fakeLego = path.join(bin, 'lego');
+  fs.writeFileSync(fakeLego, [
+    '#!/usr/bin/env node',
+    'const args = process.argv.slice(2);',
+    'if (args.includes("--version")) {',
+    '  console.log("lego version dev linux/amd64");',
+    '  process.exit(0);',
+    '}',
+    'if (args[0] === "run" && args.includes("--help")) {',
+    '  console.log(process.env.SDKWORK_TEST_LEGO_RUN_HELP || "");',
+    '  process.exit(0);',
+    '}',
+    'process.exit(2);',
+    '',
+  ].join('\n'));
+  fs.chmodSync(fakeLego, 0o755);
+  const env = {
+    ...process.env,
+    PATH: `${bin}${path.delimiter}${process.env.PATH ?? ''}`,
+  };
+  const args = [
+    '--domain', '*.example.com',
+    '--ca', 'acme',
+    '--email', 'ops@example.com',
+    '--dns-provider', 'tencentcloud',
+    '--certs-root', path.join(root, 'certs'),
+    '--lego-path', path.join(root, 'lego-store'),
+    '--dry-run',
+  ];
+
+  env.SDKWORK_TEST_LEGO_RUN_HELP = 'USAGE:\n   lego run [command options]\nOPTIONS:\n   --no-bundle';
+  const v4 = spawnSync(process.execPath, [GENERATE, ...args], { encoding: 'utf8', env });
+  assert.equal(v4.status, 0, v4.stderr);
+  assert.match(v4.stdout, /lego --path /u);
+  assert.match(v4.stdout, /--key-type ec256/u);
+  assert.doesNotMatch(v4.stdout, /lego run/u);
+
+  env.SDKWORK_TEST_LEGO_RUN_HELP = 'USAGE:\n   lego run [command options]\nOPTIONS:\n   --path value\n   --domains value';
+  const v5 = spawnSync(process.execPath, [GENERATE, ...args], { encoding: 'utf8', env });
+  assert.equal(v5.status, 0, v5.stderr);
+  assert.match(v5.stdout, /lego run --path /u);
+  assert.match(v5.stdout, /--key-type EC256/u);
+  cleanup(root);
+});
