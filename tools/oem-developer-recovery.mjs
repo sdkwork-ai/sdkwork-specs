@@ -18,7 +18,7 @@
  */
 
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, writeFileSync, renameSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { spawnSync } from 'node:child_process';
@@ -119,9 +119,17 @@ async function verifyDeveloperLogin({ context, username, password, domain }) {
   return true;
 }
 
-function remoteRotateDeveloperPassword({ domain, apiHost, newPassword }) {
+function remoteRotateDeveloperPassword({
+  domain,
+  apiHost,
+  newPassword,
+  adminPassword = '',
+  adminFallbackPassword = '',
+}) {
   const script = `set -euo pipefail
 IFS= read -r pw
+IFS= read -r admin_candidate || true
+IFS= read -r admin_fallback || true
 # Prefer the deployment bundle's server-only iam-account adapter: it creates
 # the canonical system developer with explicit roles through the IAM API, so
 # it works even when the running gateway image predates the 'developer'
@@ -139,20 +147,69 @@ if [ -z "$BUNDLE" ]; then
     BUNDLE="$(dirname "$found")"
   fi
 fi
+ADMIN_RESET=""
 if [ -n "$BUNDLE" ]; then
-  ACCOUNT="$BUNDLE/iam-account"
-  # register is idempotent and never overwrites an existing password; the old
-  # shipped catalog may not know 'developer', so declare the canonical roles
-  # explicitly instead of relying on an account-type entry.
-  printf '%s' "$pw" | sudo -n "$ACCOUNT" register --actor admin --username developer \\
-    --display-name "System Developer" --email developer@sdkwork.com \\
-    --role platform_developer --role app_user \\
-    --actor-password-env GATEWAY_IAM_SUPER_ADMIN_PASSWORD --password-stdin >/dev/null
-  printf '%s' "$pw" | sudo -n "$ACCOUNT" reset-password --actor admin --user developer \\
-    --actor-password-env GATEWAY_IAM_SUPER_ADMIN_PASSWORD --password-stdin >/dev/null
-  sudo -n "$ACCOUNT" assign-role --actor admin --user developer \\
-    --role platform_developer --role app_user \\
-    --actor-password-env GATEWAY_IAM_SUPER_ADMIN_PASSWORD >/dev/null
+  # Work on a temporary copy of the bundle's small ops surface so the live env
+  # file is never rewritten with an operator password.
+  T="$(mktemp -d)"
+  trap 'rm -rf "$T"' EXIT
+  cp -r "$BUNDLE/ops" "$T/ops"
+  cp "$BUNDLE/iam-account" "$T/iam-account"
+  mkdir -p "$T/env" "$T/oem"
+  cp "$BUNDLE/env/production.env" "$T/env/production.env"
+  cp "$BUNDLE/oem/production.env" "$T/oem/production.env"
+  chmod -R go-rwx "$T"
+  PW_FILE="$T/.actor-password"
+  : > "$PW_FILE"
+  chmod 600 "$PW_FILE"
+  ensure_developer() {
+    local actor_file="$PW_FILE"
+    local roles
+    # Prefer the canonical platform_developer role. Older deployments predate
+    # that role and expose only the tenant administrative roles, so fall back to
+    # that set there instead of failing the recovery.
+    for roles in "platform_developer app_user" "platform_system_admin platform_super_admin app_user"; do
+      role_args=()
+      for role in $roles; do role_args+=(--role "$role"); done
+      # register is idempotent: on an existing account its own login check may
+      # fail because it never overwrites the password, so treat it as
+      # best-effort and let reset-password prove the actor credential.
+      printf '%s' "$pw" | sudo -n "$T/iam-account" register --actor admin --username developer \\
+        --display-name "System Developer" --email developer@sdkwork.com \\
+        "\${role_args[@]}" --actor-password-file "$actor_file" --password-stdin >/dev/null 2>&1 || true
+      printf '%s' "$pw" | sudo -n "$T/iam-account" reset-password --actor admin --user developer \\
+        --actor-password-file "$actor_file" --password-stdin >/dev/null 2>&1 || continue
+      sudo -n "$T/iam-account" assign-role --actor admin --user developer \\
+        "\${role_args[@]}" --actor-password-file "$actor_file" >/dev/null 2>&1 || continue
+      return 0
+    done
+    return 1
+  }
+  live_admin="$(awk -F= '/^GATEWAY_IAM_SUPER_ADMIN_PASSWORD=/{print substr($0, index($0,"=")+1)}' "$BUNDLE/env/production.env" | tail -n1)"
+  actor_ok=0
+  if [ -n "$live_admin" ]; then
+    printf '%s' "$live_admin" > "$PW_FILE"
+    if ensure_developer; then actor_ok=1; fi
+  fi
+  if [ "$actor_ok" -ne 1 ] && [ -n "$admin_candidate" ]; then
+    printf '%s' "$admin_candidate" > "$PW_FILE"
+    if ensure_developer; then actor_ok=1; fi
+  fi
+  if [ "$actor_ok" -ne 1 ]; then
+    # No working administrator credential: reset the canonical admin password
+    # through the deployment's own account command, then use it once in the
+    # adapter. The caller stores the new credential 0600 locally.
+    [ -n "$admin_fallback" ] || { echo "no fallback administrator password was supplied" >&2; exit 3; }
+    container="$(docker ps --format '{{.Names}}' | grep -E '^sdkwork-api-cloud-gateway.*gateway' | head -n 1 || true)"
+    [ -n "$container" ] || { echo "no running sdkwork-api-cloud-gateway container" >&2; exit 3; }
+    BIN=/opt/sdkwork/api-gateway/bin/sdkwork-api-cloud-gateway
+    export SDKWORK_DEPLOY_ACCOUNT_PASSWORD="$admin_fallback"
+    docker exec -e SDKWORK_DEPLOY_ACCOUNT_PASSWORD "$container" "$BIN" --account-set-password admin >/dev/null 2>&1 \\
+      || docker exec -e SDKWORK_DEPLOY_ACCOUNT_PASSWORD "$container" "$BIN" --account-create admin >/dev/null
+    printf '%s' "$admin_fallback" > "$PW_FILE"
+    ensure_developer || { echo "deployment adapter rejected the reset administrator credential" >&2; exit 3; }
+    ADMIN_RESET=1
+  fi
 else
   # Fallback for a deployment that ships only the gateway binary. Account kinds
   # are validated by that binary; a pre-'developer' image fails closed here.
@@ -167,6 +224,7 @@ else
   docker exec -e SDKWORK_DEPLOY_ACCOUNT_PASSWORD "$container" "$BIN" --account-set-password developer >/dev/null
 fi
 echo RECOVERED
+[ -z "$ADMIN_RESET" ] || echo ADMIN_PASSWORD_RESET
 `;
   const encoded = Buffer.from(script, 'utf8').toString('base64');
   const remoteCommand = `f=$(mktemp); echo ${encoded} | base64 -d > "$f"; trap 'rm -f "$f"' EXIT; bash "$f"`;
@@ -180,7 +238,7 @@ echo RECOVERED
       remoteCommand,
     ],
     {
-      input: `${newPassword}\n`,
+      input: `${newPassword}\n${adminPassword}\n${adminFallbackPassword}\n`,
       encoding: 'utf8',
       timeout: 60_000,
       windowsHide: true,
@@ -196,6 +254,7 @@ echo RECOVERED
       + `${detail ? `: ${detail}` : ''}`,
     );
   }
+  return { adminReset: trim(result.stdout).includes('ADMIN_PASSWORD_RESET') };
 }
 
 function writeDeveloperProfile(filePath, record, profileDir) {
@@ -207,6 +266,36 @@ function writeDeveloperProfile(filePath, record, profileDir) {
   if (process.platform !== 'win32') {
     restrictCredentialFile(filePath);
   }
+}
+
+const ADMIN_RECOVERY_PROFILE_FILE = 'admin.json';
+
+function readStoredAdminRecoveryPassword(profileDir) {
+  const filePath = path.join(profileDir, ADMIN_RECOVERY_PROFILE_FILE);
+  if (!existsSync(filePath)) return '';
+  try {
+    const value = JSON.parse(readFileSync(filePath, 'utf8').replace(/^\uFEFF/u, ''));
+    if (trim(value?.username) !== 'admin') return '';
+    return trim(value?.password);
+  } catch {
+    return '';
+  }
+}
+
+function writeAdminRecoveryProfile(profileDir, password, { domain, environment, deploymentProfile }) {
+  const filePath = path.join(profileDir, ADMIN_RECOVERY_PROFILE_FILE);
+  writeDeveloperProfile(filePath, {
+    kind: 'sdkwork.oem.admin-recovery',
+    domain,
+    environment,
+    deploymentProfile,
+    username: 'admin',
+    email: 'admin@sdkwork.com',
+    password,
+    note: 'Restricted local recovery credential for the canonical platform administrator; '
+      + 'never commit, package, or expose it.',
+  }, profileDir);
+  return filePath;
 }
 
 export function parseArgs(argv) {
@@ -311,7 +400,15 @@ export async function recoverOemDeveloperProfile(options = {}, deps = {}) {
   }
   const ssh = deps.ssh ?? remoteRotateDeveloperPassword;
   const password = generatePassword();
-  await ssh({ domain, apiHost, newPassword: password });
+  const adminCandidate = readStoredAdminRecoveryPassword(profileDir);
+  const adminFallback = generatePassword();
+  const recovery = await ssh({
+    domain,
+    apiHost,
+    newPassword: password,
+    adminPassword: adminCandidate,
+    adminFallbackPassword: adminFallback,
+  });
   try {
     await verifyDeveloperLogin({ context, username: 'developer', password, domain });
   } catch (error) {
@@ -328,6 +425,14 @@ export async function recoverOemDeveloperProfile(options = {}, deps = {}) {
     developerType: 'system',
   };
   writeDeveloperProfile(targetPath, record, profileDir);
+  let adminProfilePath = '';
+  if (recovery && typeof recovery === 'object' && recovery.adminReset) {
+    adminProfilePath = writeAdminRecoveryProfile(profileDir, adminFallback, {
+      domain,
+      environment,
+      deploymentProfile,
+    });
+  }
   return {
     ok: true,
     action: 'recovered',
@@ -335,6 +440,7 @@ export async function recoverOemDeveloperProfile(options = {}, deps = {}) {
     profilePath: targetPath,
     developer: 'developer',
     sshHost: apiHost,
+    ...(adminProfilePath ? { adminProfilePath, adminPasswordReset: true } : {}),
   };
 }
 
@@ -344,6 +450,10 @@ function printHelp() {
 Verifies the domain-isolated system developer profile; when missing or rejected,
 uses passwordless SSH to ubuntu@api.<primaryDomain> to create/repair the system
 developer account and rotate its password, then writes the 0600 profile.
+When neither the deployment's configured administrator password nor the stored
+0600 admin.json recovery credential is accepted, it resets the canonical admin
+password through the deployment's own account command and stores that new
+credential only in the domain-local admin.json (0600), never on stdout.
 
 Options:
   --workspace <dir>            Workspace root (default: parent of sdkwork-specs)

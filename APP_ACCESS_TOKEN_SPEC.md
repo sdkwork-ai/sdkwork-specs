@@ -1091,6 +1091,14 @@ routes.
   with `--no-developer-recovery`). The recovery path `MUST NOT` print passwords
   or tokens, `MUST` fail closed on an unreachable host or missing permission,
   and `MUST NOT` use another domain's profile or a local fixture.
+- Recovery authenticates the server-local account command with the deployment's
+  configured administrator credential first, then with the operator's
+  domain-local `admin.json` recovery credential (0600) when one exists. When
+  neither is accepted, it resets the canonical `admin` password through the
+  deployment's own account command and writes the new credential only to that
+  domain-local `admin.json`; the value is never printed, logged, committed, or
+  packaged. The recovered system developer remains the only credential written
+  to the developer profile.
 - When a signed runtime access token is required and no initialized
   TENANT-level developer token exists, the initializer `MUST` establish the
   system developer login through the deployment's own IAM authority
