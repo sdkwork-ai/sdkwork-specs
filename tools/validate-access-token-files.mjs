@@ -15,7 +15,10 @@ import { fileURLToPath } from 'node:url';
 
 const EXPECTED_HEADER = 'eyJhbGciOiJub25lIiwia2lkIjoicHVibGljLWFwcC10b2tlbiIsInR5cCI6IkpXVCJ9';
 const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'target', 'build', '.next', '.turbo']);
-const TOKEN_PATTERN = /\b([A-Z][A-Z0-9_]*(?:_AUTH|_ACCESS)_TOKEN)\s*[:=]\s*["']?([A-Za-z0-9._-]+)/gu;
+// Horizontal whitespace only: an empty `KEY=` line must not consume the next
+// line as its value. The optional quote after the key also matches JSON
+// (`"SDKWORK_ACCESS_TOKEN": "..."`), so JSON profile carriers are validated too.
+const TOKEN_PATTERN = /\b([A-Z][A-Z0-9_]*(?:_AUTH|_ACCESS)_TOKEN)["']?[ \t]*[:=][ \t]*["']?([A-Za-z0-9._-]+)/gu;
 
 function parseArgs(argv) {
   const options = { workspace: process.cwd(), check: false };

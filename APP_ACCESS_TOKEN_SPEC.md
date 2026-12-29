@@ -902,6 +902,14 @@ second token generator.
   credentials are never accepted. The profile is required for the `runtime`
   stage and for a non-dry-run `register` stage; it is not required for the
   `public`, `check`, or dry-run `register` stages.
+- When that profile is missing or its login is rejected, a non-dry-run
+  `register`/`runtime` run automatically invokes the domain developer recovery
+  (`tools/oem-developer-recovery.mjs`: passwordless SSH to
+  `ubuntu@api.<primaryDomain>`, create/repair the system developer and grant its
+  roles through the deployment-local `iam-account`, write the 0600 domain
+  profile, verify login) and retries the failed step once. `--no-developer-recovery`
+  disables the automatic path; a recovery failure fails the task and keeps the
+  original cause in the error. Dry runs and injected test loaders never open SSH.
 - The developer bootstrap credential targets the selected OEM cluster's gateway
   installation: when the workspace contains `sdkwork-api-cloud-gateway`, its
   binding for each selected domain supplies the default `developerAppId` from
@@ -1072,15 +1080,17 @@ routes.
 - When a workspace initializer (`tools/oem-workspace-access-tokens.mjs` and
   `tools/oem-access-token-refresh.mjs`/registration) cannot use its
   domain-local developer profile because the profile is missing or its
-  credentials were rejected, it `MAY` recover through passwordless SSH to the
-  selected OEM deployment host `ubuntu@api.<brand.primaryDomain>`: run the
-  server-local `iam-account` command to create/repair the system developer and
-  grant its roles, or reset the developer password through the governed
-  command, then write the resulting credential only to the 0600 domain-local
-  profile `~/.sdkwork/iam-bootstrap/<domain>/<environment>.json`. The recovery
-  path `MUST NOT` print passwords or tokens, `MUST` fail closed on an
-  unreachable host or missing permission, and `MUST NOT` use another domain's
-  profile or a local fixture.
+  credentials were rejected, it recovers through passwordless SSH to the
+  selected OEM deployment host `ubuntu@api.<brand.primaryDomain>`
+  (`tools/oem-developer-recovery.mjs`): run the server-local `iam-account`
+  command to create/repair the system developer and grant its roles, or reset
+  the developer password through the governed command, then write the resulting
+  credential only to the 0600 domain-local profile
+  `~/.sdkwork/iam-bootstrap/<domain>/<environment>.json`. The workspace
+  initializer performs this automatically for `register` and `runtime` (disable
+  with `--no-developer-recovery`). The recovery path `MUST NOT` print passwords
+  or tokens, `MUST` fail closed on an unreachable host or missing permission,
+  and `MUST NOT` use another domain's profile or a local fixture.
 - When a signed runtime access token is required and no initialized
   TENANT-level developer token exists, the initializer `MUST` establish the
   system developer login through the deployment's own IAM authority

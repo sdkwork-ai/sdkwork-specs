@@ -149,7 +149,8 @@ function resolveSurfaceFormat(surface, root) {
     if (!format || format === 'auto') format = formatFromManifest(manifest);
   }
   if (!format) format = 'vite';
-  if (format === 'harmony-native' || format === 'android-native' || format === 'ios-native') {
+  if (format === 'harmony-native' || format === 'android-native' || format === 'ios-native'
+    || format === 'json-runtime') {
     format = 'native';
   }
   return { appRoot, manifest, format };

@@ -104,7 +104,7 @@ function resolveProfilePath(root, surface, profileId) {
   if (surface.format === 'mini-program') {
     return path.join(appRoot, 'config', 'mini-program', `runtime-env.${profileId}.json`);
   }
-  if (surface.format === 'harmony-native') {
+  if (surface.format === 'harmony-native' || surface.format === 'json-runtime') {
     return path.join(appRoot, 'config', 'app', `runtime-env.${profileId}.json`);
   }
   throw new Error(`${surface.id} uses unsupported format ${surface.format}.`);

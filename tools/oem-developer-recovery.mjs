@@ -122,15 +122,50 @@ async function verifyDeveloperLogin({ context, username, password, domain }) {
 function remoteRotateDeveloperPassword({ domain, apiHost, newPassword }) {
   const script = `set -euo pipefail
 IFS= read -r pw
-container="$(docker ps --format '{{.Names}}' | grep -E '^sdkwork-api-cloud-gateway.*gateway' | head -n 1 || true)"
-if [ -z "$container" ]; then
-  echo "no running sdkwork-api-cloud-gateway container" >&2
-  exit 3
+# Prefer the deployment bundle's server-only iam-account adapter: it creates
+# the canonical system developer with explicit roles through the IAM API, so
+# it works even when the running gateway image predates the 'developer'
+# account kind (the old binary accepts only admin/manager/operator/publisher).
+BUNDLE=""
+for candidate in /opt/deploy/sdkwork-api-cloud-gateway/bundle /opt/sdkwork/api-gateway/bundle; do
+  if [ -x "$candidate/iam-account" ] && [ -r "$candidate/env/production.env" ]; then
+    BUNDLE="$candidate"
+    break
+  fi
+done
+if [ -z "$BUNDLE" ]; then
+  found="$(sudo -n find /opt -maxdepth 6 -type f -name iam-account -path '*/bundle/iam-account' 2>/dev/null | head -n 1 || true)"
+  if [ -n "$found" ]; then
+    BUNDLE="$(dirname "$found")"
+  fi
 fi
-BIN=/opt/sdkwork/api-gateway/bin/sdkwork-api-cloud-gateway
-export SDKWORK_DEPLOY_ACCOUNT_PASSWORD="$pw"
-docker exec -e SDKWORK_DEPLOY_ACCOUNT_PASSWORD "$container" "$BIN" --account-create developer >/dev/null
-docker exec -e SDKWORK_DEPLOY_ACCOUNT_PASSWORD "$container" "$BIN" --account-set-password developer >/dev/null
+if [ -n "$BUNDLE" ]; then
+  ACCOUNT="$BUNDLE/iam-account"
+  # register is idempotent and never overwrites an existing password; the old
+  # shipped catalog may not know 'developer', so declare the canonical roles
+  # explicitly instead of relying on an account-type entry.
+  printf '%s' "$pw" | sudo -n "$ACCOUNT" register --actor admin --username developer \\
+    --display-name "System Developer" --email developer@sdkwork.com \\
+    --role platform_developer --role app_user \\
+    --actor-password-env GATEWAY_IAM_SUPER_ADMIN_PASSWORD --password-stdin >/dev/null
+  printf '%s' "$pw" | sudo -n "$ACCOUNT" reset-password --actor admin --user developer \\
+    --actor-password-env GATEWAY_IAM_SUPER_ADMIN_PASSWORD --password-stdin >/dev/null
+  sudo -n "$ACCOUNT" assign-role --actor admin --user developer \\
+    --role platform_developer --role app_user \\
+    --actor-password-env GATEWAY_IAM_SUPER_ADMIN_PASSWORD >/dev/null
+else
+  # Fallback for a deployment that ships only the gateway binary. Account kinds
+  # are validated by that binary; a pre-'developer' image fails closed here.
+  container="$(docker ps --format '{{.Names}}' | grep -E '^sdkwork-api-cloud-gateway.*gateway' | head -n 1 || true)"
+  if [ -z "$container" ]; then
+    echo "no running sdkwork-api-cloud-gateway container and no bundle iam-account adapter" >&2
+    exit 3
+  fi
+  BIN=/opt/sdkwork/api-gateway/bin/sdkwork-api-cloud-gateway
+  export SDKWORK_DEPLOY_ACCOUNT_PASSWORD="$pw"
+  docker exec -e SDKWORK_DEPLOY_ACCOUNT_PASSWORD "$container" "$BIN" --account-create developer >/dev/null
+  docker exec -e SDKWORK_DEPLOY_ACCOUNT_PASSWORD "$container" "$BIN" --account-set-password developer >/dev/null
+fi
 echo RECOVERED
 `;
   const encoded = Buffer.from(script, 'utf8').toString('base64');

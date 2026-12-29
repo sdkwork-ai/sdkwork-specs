@@ -65,6 +65,7 @@ import {
   requireOemDeveloperProfile,
   requireSystemDeveloperIdentity,
 } from './lib/oem-developer-profile.mjs';
+import { recoverOemDeveloperProfile } from './oem-developer-recovery.mjs';
 
 const TOOLS_DIR = path.dirname(fileURLToPath(import.meta.url));
 export const DEFAULT_WORKSPACE_ROOT = path.resolve(TOOLS_DIR, '..', '..');
@@ -300,6 +301,7 @@ export function parseWorkspaceOemTokenArgs(argv) {
     coverageDeep: false,
     includeSingleIdentity: false,
     activateApps: true,
+    developerRecovery: true,
     json: false,
     report: '',
     failFast: false,
@@ -322,6 +324,7 @@ export function parseWorkspaceOemTokenArgs(argv) {
     if (arg === '--include-single-identity') { options.includeSingleIdentity = true; continue; }
     if (arg === '--no-activate-apps') { options.activateApps = false; continue; }
     if (arg === '--activate-apps') { options.activateApps = true; continue; }
+    if (arg === '--no-developer-recovery') { options.developerRecovery = false; continue; }
     if (arg === '--json') { options.json = true; continue; }
     if (arg === '--fail-fast') { options.failFast = true; continue; }
     if (arg === '--sync') { options.stages.push('register', 'public', 'runtime'); continue; }
@@ -1043,12 +1046,20 @@ export async function generateWorkspaceOemAccessTokens(options = {}, deps = {}) 
       ? (await import('./app-registration/module-registration.mjs')).registerModule
       : null);
   const loadDeveloper = deps.loadDeveloper ?? requireOemDeveloperProfile;
+  // Automatic recovery is the default for a real run using the canonical
+  // loader. Injected loaders (tests) and dry runs never open an SSH session.
+  const recoverDeveloper = deps.recoverDeveloper
+    ?? (deps.loadDeveloper || dryRun || options.developerRecovery === false
+      ? null
+      : recoverOemDeveloperProfile);
+  const recoveryEnabled = Boolean(recoverDeveloper);
   const fetchImpl = deps.fetchImpl ?? null;
   const logger = deps.logger ?? null;
   const developerCache = new Map();
   const sessionCache = new Map();
+  const recoveryCache = new Map();
 
-  function developerForTask(task) {
+  function loadDeveloperEntry(task) {
     const key = [
       task.domain,
       task.environment,
@@ -1082,7 +1093,56 @@ export async function generateWorkspaceOemAccessTokens(options = {}, deps = {}) 
         developerCache.set(key, { error });
       }
     }
-    const entry = developerCache.get(key);
+    return developerCache.get(key);
+  }
+
+  async function recoverDeveloperForTask(task, cause) {
+    if (!recoveryEnabled || !recoverDeveloper) throw cause;
+    const key = [
+      task.domain,
+      task.environment,
+      task.deploymentProfile,
+      trim(options.developerProfile),
+    ].join('|');
+    if (!recoveryCache.has(key)) {
+      const promise = Promise.resolve()
+        .then(() => recoverDeveloper({
+          workspace: plan.workspaceRoot,
+          oemDomain: task.domain,
+          environment: task.environment,
+          deploymentProfile: task.deploymentProfile,
+          profileName: trim(options.developerProfile),
+          env,
+        }))
+        .then(() => {
+          // The recovered 0600 profile replaces the rejected credential; every
+          // cached login/session derived from the old password is stale.
+          developerCache.clear();
+          sessionCache.clear();
+          if (logger?.warn) {
+            logger.warn(`[oem-tokens] recovered domain developer for ${task.domain}`);
+          }
+        });
+      recoveryCache.set(key, promise);
+      promise.catch(() => {
+        if (recoveryCache.get(key) === promise) recoveryCache.delete(key);
+      });
+    }
+    try {
+      await recoveryCache.get(key);
+    } catch (recoveryError) {
+      throw new Error(
+        `${errorMessage(cause)}; domain developer recovery failed: ${errorMessage(recoveryError)}`,
+      );
+    }
+  }
+
+  async function developerForTask(task) {
+    let entry = loadDeveloperEntry(task);
+    if (entry.error) {
+      await recoverDeveloperForTask(task, entry.error);
+      entry = loadDeveloperEntry(task);
+    }
     if (entry.error) throw entry.error;
     return entry.value;
   }
@@ -1124,6 +1184,17 @@ export async function generateWorkspaceOemAccessTokens(options = {}, deps = {}) 
     return sessionCache.get(key);
   }
 
+  async function managementSessionWithRecovery(task, developer) {
+    try {
+      return await managementSessionForTask(task, developer);
+    } catch (error) {
+      if (!recoveryEnabled) throw error;
+      await recoverDeveloperForTask(task, error);
+      const refreshed = await developerForTask(task);
+      return managementSessionForTask(task, refreshed);
+    }
+  }
+
   let stopRequested = false;
 
   async function executeTask(task) {
@@ -1156,7 +1227,7 @@ export async function generateWorkspaceOemAccessTokens(options = {}, deps = {}) 
     );
     if (needsDeveloper) {
       try {
-        developer = developerForTask(task);
+        developer = await developerForTask(task);
         report.developerProfilePath = developer.path;
       } catch (error) {
         report.status = 'failed';
@@ -1182,13 +1253,14 @@ export async function generateWorkspaceOemAccessTokens(options = {}, deps = {}) 
           registrationEnv.SDKWORK_ORGANIZATION_ID = binding.organizationId;
           let session = null;
           if (!dryRun) {
-            session = await managementSessionForTask(task, developer);
+            session = await managementSessionWithRecovery(task, developer);
             if (!session?.deployAccessToken || !session?.deployAuthToken
               || !session?.accessToken || !session?.authToken) {
               throw new Error(
                 'developer session did not provide both Deploy and IAM management credential pairs',
               );
             }
+            developer = await developerForTask(task);
             registrationEnv = {
               ...registrationEnv,
               SDKWORK_DEPLOY_BACKEND_API_BASE_URL: binding.deployBaseUrl,
@@ -1392,7 +1464,8 @@ export async function generateWorkspaceOemAccessTokens(options = {}, deps = {}) 
         if (stage === 'runtime') {
           let managementSession = null;
           if (!dryRun) {
-            managementSession = await managementSessionForTask(task, developer);
+            managementSession = await managementSessionWithRecovery(task, developer);
+            developer = await developerForTask(task);
           }
           const result = await refreshRuntimeTokens({
             rootDir: task.moduleRoot,
@@ -1790,6 +1863,9 @@ Scope and stages:
                                   every domain-named surface-config file
   --no-activate-apps              Leave registered applications in DRAFT instead of
                                   activating them (default: activate for authentication)
+  --no-developer-recovery         Disable automatic passwordless-SSH recovery of the
+                                  domain system developer when the local profile is
+                                  missing or its login is rejected (default: recover)
   --fail-fast                     Stop scheduling after the first failed task
   --json                          Machine-readable output (never token values)
   --report <file>                 Write sanitized JSON report

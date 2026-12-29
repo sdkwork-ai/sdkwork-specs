@@ -734,10 +734,58 @@ function validateLaneAttribution(root, workflowFiles) {
 }
 
 /**
+ * Validate the OEM packaging contract of one repository.
+ *
+ * An OEM-hosting repository carries `etc/oem/oem.catalog.json`. Its packaging
+ * and release workflows must expose an explicit domain input, propagate it as
+ * `SDKWORK_OEM_DOMAIN`, never fill it from the catalog default, and run the OEM
+ * and release-access-token preflights before packaging.
+ * @param {string} root - Repository root.
+ * @returns {string[]} Violations.
+ */
+function validateOemWorkflows(root) {
+  const catalogPath = path.join(root, 'etc', 'oem', 'oem.catalog.json');
+  if (!fs.existsSync(catalogPath)) return [];
+  const issues = [];
+  const files = getWorkflowFiles(root).map(file => ({ file, text: readText(file) }));
+  if (files.length === 0) {
+    issues.push('OEM-hosting repository must have packaging/release workflows that expose oem_domain and propagate SDKWORK_OEM_DOMAIN');
+    return issues;
+  }
+  let exposesDomain = false;
+  for (const { file, text } of files) {
+    const label = relative(root, file);
+    if (/\boem_domain\s*:/u.test(text)) {
+      exposesDomain = true;
+      if (!/SDKWORK_OEM_DOMAIN/u.test(text)) {
+        issues.push(`${label} exposes oem_domain but does not propagate SDKWORK_OEM_DOMAIN`);
+      }
+    }
+    if (/catalog\.default|oems\[[^\]]*\.default\]/u.test(text)) {
+      issues.push(`${label} must not fill or select the OEM domain from the catalog default`);
+    }
+    if (/--oem\s+[A-Za-z0-9]/u.test(text)) {
+      issues.push(`${label} must not accept a binding-key --oem selector; select by --oem-domain`);
+    }
+  }
+  if (!exposesDomain) {
+    issues.push('OEM-hosting repository must expose an explicit oem_domain input on its packaging/release workflow');
+  }
+  const combined = files.map(file => file.text).join('\n');
+  if (!/(check-oem-binding-standard\.mjs|oem-build-context\.mjs|oem-release-env\.mjs)/u.test(combined)) {
+    issues.push('OEM-hosting repository must run an OEM binding/build-context preflight before packaging');
+  }
+  if (!/(check-release-access-token-env\.mjs|release-access-token-hook\.mjs)/u.test(combined)) {
+    issues.push('OEM-hosting repository must run the release access-token preflight before packaging');
+  }
+  return issues;
+}
+
+/**
  * Validate the whole workflow contract of one repository for its declared role.
  * @param {string} root - Repository root.
  * @param {{ entrypoints?: boolean }} [options] - Whether the reusable-entrypoint contract applies without a package contract.
- * @returns {{ role: string, roleIssue: string|null, package: string[], verification: string[], pins: string[], lanes: string[] }} Repository result.
+ * @returns {{ role: string, roleIssue: string|null, package: string[], verification: string[], pins: string[], lanes: string[], oem: string[] }} Repository result.
  */
 function validateRepositoryWorkflows(root, options = {}) {
   const role = readWorkflowRole(root);
@@ -747,7 +795,7 @@ function validateRepositoryWorkflows(root, options = {}) {
   const hasPackageContract = fs.existsSync(path.join(root, 'agent.workflow.json'))
     || fs.existsSync(path.join(root, '.github', 'workflows', 'package.yml'));
 
-  const result = { role, roleIssue: null, package: [], verification: [], pins: [], lanes: [] };
+  const result = { role, roleIssue: null, package: [], verification: [], pins: [], lanes: [], oem: validateOemWorkflows(root) };
   if (!WORKFLOW_ROLES.has(role)) {
     result.roleIssue = `agent.workflow.json workflowRole "${role}" must be one of ${[...WORKFLOW_ROLES].join(', ')}`;
   }
@@ -849,7 +897,7 @@ function validateExceptionEntry(entry, now) {
 
 /**
  * Flatten one repository result into the issues a report or gate prints.
- * @param {{ roleIssue: string|null, package: string[], verification: string[], pins: string[], lanes: string[] }} result - Repository result.
+ * @param {{ roleIssue: string|null, package: string[], verification: string[], pins: string[], lanes: string[], oem: string[] }} result - Repository result.
  * @returns {string[]} Violations in report order.
  */
 function reportRepository(result) {
@@ -859,6 +907,7 @@ function reportRepository(result) {
     ...result.verification,
     ...result.pins,
     ...result.lanes,
+    ...result.oem,
   ];
 }
 

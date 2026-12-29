@@ -226,6 +226,69 @@ describe('check-agent-workflow-standard', () => {
     assert.match(result.stdout, /agent and workflow standard ok/);
   });
 
+  it('accepts an OEM-hosting repository with explicit domain selection and preflights', () => {
+    const root = makeRepo({
+      mutate(repoRoot) {
+        write(repoRoot, 'AGENTS.md', readFileSync(path.join(repoRoot, 'AGENTS.md'), 'utf8')
+          + '\n\n## Source Configuration\n\n`etc/` is the deployable-root source configuration governed by `SOURCE_CONFIG_SPEC.md`.\n');
+        write(repoRoot, 'etc/oem/oem.catalog.json', '{"schemaVersion":1,"kind":"sdkwork.oem.catalog","default":"demo","oems":{}}\n');
+        write(repoRoot, '.github/workflows/oem-package.yml', [
+          'name: OEM package',
+          'on:',
+          '  workflow_dispatch:',
+          '    inputs:',
+          '      oem_domain:',
+          '        required: true',
+          '        type: string',
+          'jobs:',
+          '  package:',
+          '    runs-on: ubuntu-latest',
+          '    env:',
+          '      SDKWORK_OEM_DOMAIN: ${{ inputs.oem_domain }}',
+          '    steps:',
+          '      - run: node ../sdkwork-specs/tools/check-oem-binding-standard.mjs --root . --all --oem-domain "$SDKWORK_OEM_DOMAIN"',
+          '      - run: node ../sdkwork-specs/tools/check-release-access-token-env.mjs --root . --oem-domain "$SDKWORK_OEM_DOMAIN" --require-anchor',
+        ].join('\n'));
+      },
+    });
+    const result = runChecker(root);
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /agent and workflow standard ok/);
+  });
+
+  it('rejects an OEM-hosting repository that fills the domain from the catalog default', () => {
+    const root = makeRepo({
+      mutate(repoRoot) {
+        write(repoRoot, 'AGENTS.md', readFileSync(path.join(repoRoot, 'AGENTS.md'), 'utf8')
+          + '\n\n## Source Configuration\n\n`etc/` is the deployable-root source configuration governed by `SOURCE_CONFIG_SPEC.md`.\n');
+        write(repoRoot, 'etc/oem/oem.catalog.json', '{"schemaVersion":1,"kind":"sdkwork.oem.catalog","default":"demo","oems":{}}\n');
+        write(repoRoot, '.github/workflows/oem-package.yml', [
+          'name: OEM package',
+          'on:',
+          '  workflow_dispatch:',
+          '    inputs:',
+          '      oem_domain:',
+          '        required: false',
+          '        type: string',
+          'jobs:',
+          '  package:',
+          '    runs-on: ubuntu-latest',
+          '    env:',
+          '      SDKWORK_OEM_DOMAIN: ${{ inputs.oem_domain }}',
+          '    steps:',
+          '      - run: node ../sdkwork-specs/tools/check-oem-binding-standard.mjs --root . --all --oem-domain "$SDKWORK_OEM_DOMAIN"',
+          '      - run: node ../sdkwork-specs/tools/check-release-access-token-env.mjs --root . --oem-domain "$SDKWORK_OEM_DOMAIN" --require-anchor',
+          '      - run: echo oems[catalog.default]',
+        ].join('\n'));
+      },
+    });
+    const result = runChecker(root);
+
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /must not fill or select the OEM domain from the catalog default/);
+  });
+
   it('rejects missing thin package workflow', () => {
     const root = makeRepo({
       mutate(repoRoot) {

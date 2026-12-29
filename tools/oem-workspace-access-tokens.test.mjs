@@ -422,6 +422,106 @@ test('workspace OEM dry-run plans public output and requires the domain develope
   }
 });
 
+test('workspace OEM token execution recovers a missing profile and a rejected developer login once', async () => {
+  const fixture = createFixture();
+  try {
+    const plan = planWorkspaceOemTokenTasks({
+      workspaceRoot: fixture.workspaceRoot,
+      oemDomains: ['aidaxuesheng.com'],
+      stages: ['runtime'],
+    });
+    const oneTask = { ...plan, tasks: [plan.tasks[0]] };
+    const recoveredCredentials = {
+      domain: 'aidaxuesheng.com',
+      username: 'developer',
+      password: 'recovered-password-secret',
+      authToken: '',
+      path: '/private/aidaxuesheng.com/production.json',
+    };
+    const refresh = async (input) => {
+      assert.equal(input.username, 'developer');
+      assert.equal(input.managementSession.accessToken, 'session-access-secret');
+      return {
+        ok: true,
+        plan: {
+          dryRun: false,
+          outputDir: '/private/tokens',
+          tokenPath: '/app/v3/api/iam/app_access_tokens',
+          surfaces: [{ surfaceId: 'surface-a' }],
+        },
+        written: ['/private/tokens/surface-a.json'],
+      };
+    };
+    const session = async () => ({
+      accessToken: 'session-access-secret',
+      authToken: 'session-auth-secret',
+      deployAccessToken: 'deploy-access-secret',
+      deployAuthToken: 'deploy-auth-secret',
+    });
+
+    // Missing local profile: the recovery path runs once, then the reloaded
+    // domain profile drives the run.
+    let missingLoads = 0;
+    let missingRecoveries = 0;
+    const missingReport = await generateWorkspaceOemAccessTokens({
+      plan: oneTask,
+      workspace: fixture.workspaceRoot,
+      stages: ['runtime'],
+      concurrency: 1,
+    }, {
+      env: {},
+      loadDeveloper: () => {
+        missingLoads += 1;
+        if (missingLoads === 1) throw new Error('missing local developer profile');
+        return recoveredCredentials;
+      },
+      recoverDeveloper: async ({ oemDomain }) => {
+        missingRecoveries += 1;
+        assert.equal(oemDomain, 'aidaxuesheng.com');
+      },
+      mintManagementSession: session,
+      refreshRuntimeTokens: refresh,
+    });
+    assert.equal(missingReport.ok, true, JSON.stringify(missingReport.tasks[0]));
+    assert.equal(missingRecoveries, 1);
+    assert.equal(missingReport.tasks[0].developerProfilePath, recoveredCredentials.path);
+
+    // Rejected password: the management-session login fails, recovery replaces
+    // the credential, and the session is minted again with the recovered one.
+    let rejectedLoads = 0;
+    let rejectedMints = 0;
+    let rejectedRecoveries = 0;
+    const rejectedReport = await generateWorkspaceOemAccessTokens({
+      plan: oneTask,
+      workspace: fixture.workspaceRoot,
+      stages: ['runtime'],
+      concurrency: 1,
+    }, {
+      env: {},
+      loadDeveloper: () => {
+        rejectedLoads += 1;
+        return {
+          ...recoveredCredentials,
+          password: rejectedLoads === 1 ? 'stale-password-secret' : recoveredCredentials.password,
+        };
+      },
+      recoverDeveloper: async () => { rejectedRecoveries += 1; },
+      mintManagementSession: async (input) => {
+        rejectedMints += 1;
+        if (rejectedMints === 1) throw new Error('developer login rejected: invalid credentials');
+        assert.equal(input.password, recoveredCredentials.password);
+        return session();
+      },
+      refreshRuntimeTokens: refresh,
+    });
+    assert.equal(rejectedReport.ok, true, JSON.stringify(rejectedReport.tasks[0]));
+    assert.equal(rejectedRecoveries, 1);
+    assert.equal(rejectedMints, 2);
+  } finally {
+    rmSync(fixture.workspaceRoot, { recursive: true, force: true });
+  }
+});
+
 test('workspace OEM coverage audit passes for declared apps and flags undeclared new apps', () => {
   const fixture = createFixture();
   try {

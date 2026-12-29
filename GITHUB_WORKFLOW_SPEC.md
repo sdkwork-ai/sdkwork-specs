@@ -1,8 +1,8 @@
 # GitHub Workflow Standard
 
-- Version: 1.1
-- Scope: SDKWork application GitHub Actions packaging, verification, release workflow integration, artifact publication, deployment workflow integration, supply-chain policy execution, and the reusable `sdkwork-github-workflow` framework
-- Related: `SOUL.md`, `AGENTS_SPEC.md`, `SDKWORK_WORKSPACE_SPEC.md`, `CODE_STYLE_SPEC.md`, `TYPESCRIPT_CODE_SPEC.md`, `APP_MANIFEST_SPEC.md`, `CONFIG_SPEC.md`, `ENVIRONMENT_SPEC.md`, `DEPENDENCY_MANAGEMENT_SPEC.md`, `COMPOSABLE_ARCHITECTURE_SPEC.md`, `APP_COMPOSITION_SPEC.md`, `APP_PERMISSION_COMPOSITION_SPEC.md`, `DEPLOYMENT_SPEC.md`, `RELEASE_SPEC.md`, `SUPPLY_CHAIN_SECURITY_SPEC.md`, `QUALITY_GATE_SPEC.md`, `SECURITY_SPEC.md`, `DOCUMENTATION_SPEC.md`, `TEST_SPEC.md`
+- Version: 1.2
+- Scope: SDKWork application GitHub Actions packaging, verification, release workflow integration, artifact publication, deployment workflow integration, supply-chain policy execution, OEM packaging selection and evidence, and the reusable `sdkwork-github-workflow` framework
+- Related: `SOUL.md`, `AGENTS_SPEC.md`, `SDKWORK_WORKSPACE_SPEC.md`, `CODE_STYLE_SPEC.md`, `TYPESCRIPT_CODE_SPEC.md`, `APP_MANIFEST_SPEC.md`, `CONFIG_SPEC.md`, `ENVIRONMENT_SPEC.md`, `DEPENDENCY_MANAGEMENT_SPEC.md`, `COMPOSABLE_ARCHITECTURE_SPEC.md`, `APP_COMPOSITION_SPEC.md`, `APP_PERMISSION_COMPOSITION_SPEC.md`, `DEPLOYMENT_SPEC.md`, `RELEASE_SPEC.md`, `SUPPLY_CHAIN_SECURITY_SPEC.md`, `QUALITY_GATE_SPEC.md`, `SECURITY_SPEC.md`, `DOCUMENTATION_SPEC.md`, `TEST_SPEC.md`, `OEM_DEPLOYMENT_SPEC.md`, `OEM_SURFACE_CONFIG_SPEC.md`, `OEM_BRANDING_SPEC.md`, `APP_ACCESS_TOKEN_SPEC.md`
 
 This standard defines how SDKWork applications integrate with GitHub Actions for packaging and deployment. The goal is one reusable framework and one application-side contract, not copied release YAML in every application repository.
 
@@ -66,11 +66,14 @@ Rules:
   - `workflow_dispatch` for manual deployment-profile/platform/profile/architecture/format selection.
 - Manual dispatch inputs `MUST` use event-safe expressions such as `github.event.inputs.*` with tag and release fallbacks for non-manual events.
 - An OEM-hosting repository `MUST` expose an explicit OEM domain input on packaging/release
-  workflows (for example `oem_domain`) and pass it to every build/package job. A release job
-  `MUST` fail before building when the input is empty; an environment default, the catalog
-  default, or a bare OEM key is not accepted. The selected domain, OEM key, binding digest,
-  and surface-config hash `MUST` be recorded in the release artifact metadata
+  workflows (for example `oem_domain`) and pass it to every build/package job. The explicit
+  input wins over the repository variable `SDKWORK_OEM_DOMAIN`, which is the only sanctioned CI
+  carrier for triggers that carry no dispatch input, such as a tag push. A release job `MUST`
+  fail before building when both are empty; an environment-scoped deployment default, the
+  catalog `default`, or a bare OEM binding key is never accepted. The selected domain, OEM key,
+  binding digest, and surface-config hash `MUST` be recorded in the release artifact metadata
   (`OEM_SURFACE_CONFIG_SPEC.md` §5); the workflow must not rewrite the domain after packaging.
+  Section 10 defines the complete mechanism.
 - Production deployments `MUST` use GitHub Environments for approval rules and environment-scoped secrets.
 - Application workflows `MUST NOT` request broader GitHub permissions than the reusable framework requires unless the exception is documented and reviewed.
 - Application repositories `MUST NOT` keep copied packaging/release workflow
@@ -252,6 +255,9 @@ Rules:
   - `SDKWORK_PACKAGE_FORMAT`
 - Linux native `deb` and `rpm` package lifecycle steps `MUST` also receive `SDKWORK_PACKAGE_DISTRIBUTION`.
 - Package targets with `targets[].variant` `MUST` also receive `SDKWORK_PACKAGE_VARIANT`.
+- Every package, publish, and deployment lifecycle step of an OEM-hosting repository `MUST`
+  also receive `SDKWORK_OEM_DOMAIN` with the domain selected by Section 10. `SDKWORK_OEM` and
+  other resolved values are provenance only and are never selection inputs.
 - Deployment lifecycle steps `MUST` also receive:
   - `SDKWORK_DEPLOYMENT_PROFILE`
   - `SDKWORK_RUNTIME_TARGET`
@@ -630,7 +636,137 @@ Rules:
 - The framework `MUST` name every matrix lane from its matrix entry, so a
   failure identifies the target instead of the matrix index.
 
-## 10. Verification
+## 10. OEM Packaging Lanes
+
+An OEM-hosting repository is one that ships `etc/oem/oem.catalog.json`. Its packaging and release
+workflows select exactly one binding per run, by the binding's registrable primary domain. The
+deployment-binding, origin, token, and surface-config authorities remain
+`OEM_DEPLOYMENT_SPEC.md`, `OEM_SURFACE_CONFIG_SPEC.md`, `APP_ACCESS_TOKEN_SPEC.md`, and
+`OEM_BRANDING_SPEC.md`; this section defines how GitHub Actions executes them.
+
+### 10.1 Selection Inputs
+
+- The workflow contract exposes `oem_domain` on `workflow_call` and `workflow_dispatch` (the
+  reusable `sdkwork-package.yml` declares it `required: false` so non-OEM repositories can call
+  the same workflow; the release preflight below makes it mandatory when `etc/oem` exists).
+  The resolved value is `inputs.oem_domain || vars.SDKWORK_OEM_DOMAIN`; the explicit input wins.
+- The resolved domain is passed to every build, package, validate, publish, and deployment job as
+  `SDKWORK_OEM_DOMAIN`, and to every lifecycle child process. A job `MUST NOT` re-derive it from
+  another variable, from a checked-in profile, or from the catalog default.
+- A tag push has no dispatch input, so `SDKWORK_OEM_DOMAIN` in repository variables is the
+  sanctioned explicit source. The catalog `default` is never a release input: a workflow that
+  reads `oem.catalog.json` to fill an empty `oem_domain` is a defect, even when its current
+  catalog default is the shipped brand.
+- The binding key is never a workflow input or environment selector: no `oem_key`, no
+  `--oem <key>` compatibility alias, and no selection from a recorded `SDKWORK_OEM` value.
+- The domain `MUST` resolve to exactly one release-enabled binding through the shared domain
+  resolver (`sdkwork-specs/tools/oem-binding.mjs`, or the framework's copy of the same rule). An
+  empty, malformed, unknown, staged (`release.enabled: false`), or ambiguous domain `MUST` fail
+  the run before planning or building.
+- `workflowRole: fork-upstream` repositories with fork-added packaging lanes are OEM-hosting
+  repositories when they carry the catalog. Their custom packaging/release workflows `MUST`
+  implement this section's input, propagation, preflight, evidence, and fail-closed rules even
+  though the upstream-owned CI graph may stay upstream-shaped.
+
+### 10.2 Preflight Gates
+
+- The packaging workflow `MUST` run the OEM preflight after configuration validation and before
+  matrix planning or any build/package step:
+  - fail when an OEM-hosting repository has no explicit domain (input or repository variable),
+    naming the required `--oem-domain` / `SDKWORK_OEM_DOMAIN` and the generated OEM env path
+    `etc/oem/<key>/config/<domain>/<domain>.<surfaceId>.<profileId>.<env|json>`;
+  - run `check-oem-binding-standard.mjs --root . --all --require-materialized` (or
+    `--release-context` for a server/container lane);
+  - for a client architecture build, materialize or verify the selected build context with
+    `oem-build-context.mjs --root . --oem-domain <domain>`; the CI runner may materialize the
+    selected carriers, but a `--check` gate `MUST` pass before the build consumes them;
+  - run the release access-token preflight with the selected domain and anchor enforcement
+    (`check-release-access-token-env.mjs --root . --oem-domain <domain> --require-anchor`), and
+    run `release-access-token-hook.mjs` for the target before its package phase for every
+    runtime target/platform;
+  - for a server/container lane, render binding-owned runtime env with
+    `oem-release-env.mjs --root . --oem-domain <domain>` instead of rewriting the checked-in
+    canonical topology carriers.
+- Public application tokens are materialized locally under an explicit domain; a workflow
+  `MUST NOT` generate, refresh, sign, or invent a public or signed runtime token in CI, and
+  `MUST FAIL` a missing, placeholder, stale, or foreign token env file rather than falling back
+  to the default brand.
+- A preflight failure `MUST` stop the run before any artifact is built or uploaded. Retrying a
+  lane with a different domain is a new run; an artifact from another domain is not reused.
+
+### 10.3 Matrix And Propagation
+
+- The package matrix is planned once for the selected domain; targets are not cloned per OEM.
+  Every matrix lane `MUST` receive `SDKWORK_OEM_DOMAIN` and the OEM env path for the selected
+  domain, and its display name `MUST` identify the target and may include the OEM domain or key
+  so a failure is attributable.
+- A single workflow run `MUST` package at most one OEM domain. Publishing several OEMs requires
+  one run per domain, archiving each artifact before selecting another.
+- The package target's output directory `MUST` be isolated per OEM (the domain-named OEM config
+  set, or a domain/brand-prefixed artifact name). Two builds `MUST NOT` write into one shared
+  dist path, and a lane `MUST NOT` merge or glob sibling OEM files.
+- Wrapper scripts and reusable workflows invoked by a lane `MUST` accept and forward
+  `--oem-domain <domain>` or export `SDKWORK_OEM_DOMAIN` to every child tool. A wrapper that
+  drops the domain before invoking the packager is a defect.
+
+### 10.4 Artifact Evidence And Readback
+
+- The package output `MUST` record at least `oem.key`, `oem.domain`, `oem.bindingSha256`,
+  `surfaceId`, `runtimeTarget`, `profileId`, `surfaceConfigFile`, and `surfaceConfigSha256`
+  (`OEM_SURFACE_CONFIG_SPEC.md` §5). A server/container artifact records the rendered OEM env
+  metadata (key, domain, binding SHA-256, env file path and SHA-256) from `oem-release-env.mjs`.
+- The post-package gate `MUST` reopen the artifact, recompute the recorded hashes, compare them
+  with the domain-selected binding and domain-named surface config, and fail on a foreign
+  key/domain, tampered carrier, or wrong surface/profile/runtime target. Merely exporting a
+  staging path is not evidence.
+- Published file names, sidecars, bundles, and workflow artifacts that carry published files
+  `MUST` use the selected brand's artifact prefix (`OEM_BRANDING_SPEC.md` §4) and stay isolated
+  per OEM. Internal-only artifacts that no published name depends on may keep the framework
+  family name, and the workflow comment must say so.
+- Desktop installers and archives `MUST` agree with the selected binding through
+  `OEM_BRANDING_SPEC.md`: application id, product name, update feed repository, artifact prefix,
+  installer copy, and packaged OEM profile are read back from the packaged artifact.
+
+### 10.5 Deployment And Publication
+
+- Deployment and publication jobs select the same domain as the build run and consume the
+  verified artifact; they `MUST NOT` rebuild or re-bind the domain, base URLs, or token after
+  packaging.
+- OEM-scoped deployment secrets and approvals belong to a domain-specific GitHub Environment
+  (for example `oem-<domain>`); the environment name is not a binding selector.
+- The release assembly `MUST` check the selected brand's release repository from the brand
+  manifest (`OEM_BRANDING_SPEC.md` §3) and the exact published asset set for that brand/domain
+  before writing a GitHub Release; an unexpected extra or missing asset, or a repository
+  mismatch, fails before publication.
+- A domain-selected publish lane `MUST` record the OEM identity in its release metadata and
+  upload only assets that passed the domain-selected readback.
+
+### 10.6 Prohibited Patterns
+
+- Filling an empty `oem_domain` from the catalog `default` on a tag push or any release event.
+- Selecting a binding by `key`, `SDKWORK_OEM`, a directory name, or an environment-scoped
+  default.
+- Passing the domain to only some jobs, dropping it in a wrapper, or rebuilding per-OEM in a
+  deploy job.
+- Packaging without the OEM preflight and release access-token preflight, or uploading an
+  artifact that lacks the OEM evidence fields.
+- Building from the canonical default-brand env and rewriting its base URL or token after the
+  build, or shipping two OEM builds in one dist path.
+- Treating an OEM-hosting `fork-upstream` repository as exempt from this section.
+
+### 10.7 Verification
+
+- The framework/application workflow validator `MUST` check the input declaration, explicit
+  domain resolution without catalog fallback, domain propagation to package and deployment
+  jobs, and preflight wiring for every OEM-hosting repository it audits. Artifact evidence is
+  checked by the domain-selected post-package readback gate, not inferred from workflow text.
+- The repository `MUST` have a workflow test proving: an empty `oem_domain` and empty
+  `SDKWORK_OEM_DOMAIN` fail; an explicit input wins over the variable; the catalog default is
+  not read; a staged/unknown/ambiguous domain fails; and each packaging lane receives the
+  selected domain. Conformance fixtures live with the rest of the workflow standard suite
+  (`sdkwork-specs/tools/test-github-workflow-standard.mjs` and application-side workflow tests).
+
+## 11. Verification
 
 Application integration verification `MUST` check:
 
@@ -681,7 +817,7 @@ and the repository/application `AGENTS.md` dynamic loading contract.
 package contract, and `--workspace-root` audits every sibling repository in
 one pass for an ecosystem alignment report.
 
-### 10.1 Tracked exceptions
+### 11.1 Tracked exceptions
 
 A repository whose remaining deviation needs a semantic decision — a toolchain
 the reusable verification workflow does not own, a database service, a Rust-only
@@ -738,7 +874,7 @@ Framework verification `MUST` check:
   (`agent-workflow.mjs ci-setup`) and starts no other repository-supplied
   command before the gate scripts.
 
-## 11. Acceptance Checklist
+## 12. Acceptance Checklist
 
 - [ ] Application has `agent.workflow.json`.
 - [ ] Application has a thin `.github/workflows/package.yml` reusable workflow call.
@@ -757,14 +893,18 @@ Framework verification `MUST` check:
 - [ ] Release changelog policy is declared or defaults to `release.changelog.source: auto`, and GitHub Release upload receives framework-rendered notes.
 - [ ] Aggregate Release publication is declared when final manifest/readiness/changelog aggregation is required, and finalization logic lives in `lifecycle.publish` instead of copied local workflow YAML.
 - [ ] Deployment jobs use GitHub Environments when deployments are configured.
+- [ ] An OEM-hosting repository declares an explicit `oem_domain`, never fills it from the
+      catalog default, propagates it to every job, records the OEM identity and config hashes in
+      the artifact, and passes the selected domain through preflight, build, package, readback,
+      and deployment.
 - [ ] Framework changes pass `npm test` and `npm run validate`.
 
-## 12. Governance
+## 13. Governance
 
 This standard is a maintained product with one normative model, an executable
 conformance suite, and debt that expires.
 
-### 12.1 One normative model
+### 13.1 One normative model
 
 `specs/github-workflow/model.json` is the single source of truth for the role
 vocabulary, the entrypoint contract, the runtime-target matrix, the client
@@ -781,7 +921,7 @@ Drift in any of the three is a conformance failure, not an editorial issue.
 Changing a rule means changing the model first, then the framework, then
 regenerating the specification.
 
-### 12.2 Executable conformance suite
+### 13.2 Executable conformance suite
 
 `tools/test-github-workflow-standard.mjs` is the suite: each case builds a
 minimal repository and asserts the validator's verdict for a rule (thin
@@ -789,7 +929,7 @@ entrypoints, bespoke workflow, unpinned reference, unnamed matrix lane, fork
 role, model agreement). A rule without a fixture is not enforced, and a rule
 change that breaks a fixture must update the fixture in the same change.
 
-### 12.3 Debt with a due date
+### 13.3 Debt with a due date
 
 An exception in `tools/github-workflow-exceptions.json` `MUST` carry `reason`,
 `ownerAction`, `owner`, `issue`, and `expiresAt`. The audit reports
@@ -803,7 +943,7 @@ An exception in `tools/github-workflow-exceptions.json` `MUST` carry `reason`,
 The register is the only way to defer a rule; prose exceptions, comments, or
 repository-local "special case" notes have no effect.
 
-### 12.4 Change process
+### 13.4 Change process
 
 A normative change follows the decision register
 (`decisions/2026-11-02-github-workflow-decision-register.md`) and ships as one
@@ -813,7 +953,7 @@ and a deprecation window for any rule that invalidates existing repositories.
 Breaking a rule without a migration path is not a change to the standard; it is
 a new standard.
 
-### 12.5 Fitness functions
+### 13.5 Fitness functions
 
 The standard stays honest by measuring itself, not only the repositories:
 
