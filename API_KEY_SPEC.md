@@ -2,7 +2,7 @@
 
 - Version: 1.0
 - Scope: API key families, wire format, storage record, scope resolution, organization routing, resource allocation, issuance, disclosure, redaction, and verification
-- Related: `IAM_SPEC.md` §5.3, `API_SPEC.md` §10.4–§10.5, `SECURITY_SPEC.md`, `DATABASE_SPEC.md`, `WEB_FRAMEWORK_SPEC.md`, `FRONTEND_SPEC.md` §6
+- Related: `IAM_SPEC.md` §5.3, `API_SPEC.md` §10.4–§10.5, `SECURITY_SPEC.md`, `DATABASE_SPEC.md`, `WEB_FRAMEWORK_SPEC.md`, `FRONTEND_SPEC.md` §6, `BILLING_ACCOUNT_SPEC.md`
 
 This standard is the single authority for SDKWork API key families. A protected
 API operation resolves credentials through one of four credential classes:
@@ -11,7 +11,7 @@ API operation resolves credentials through one of four credential classes:
 | --- | --- | --- |
 | Standard API key | `sk-<secret>` | Console/workspace gateway key; scope comes from the key record. |
 | Platform API key | `sp-<secret>` | Platform-owned gateway key issued by the same key authority; scope comes from the key record. |
-| Enterprise organization key | `ok-<upstream_id>-<secret>` | Organization-scoped key bound to one gateway provider route; issued by the server, never typed by an end user. |
+| Enterprise organization key | `ok-<upstream_id>-<secret>` | Organization-scoped key issued by the server to an authenticated organization member for one gateway provider route; never typed by an end user. |
 | IAM auth token | opaque bearer token | SDKWork login/session credential resolved through the IAM session channel, not an API key. |
 
 All three API key prefixes (`sk-`, `sp-`, `ok-`) are API keys. Any other
@@ -47,13 +47,18 @@ when the key record is invalid.
 - The key's `key_prefix` column stores `ok-<upstream_id>-`. The server MUST treat
   the stored record as authoritative for scope; parsing the prefix is only a
   consistency check and route discriminator.
-- An `ok-` record MUST have `organization_id > 0`. A tenant-level `ok-` record
-  (`organization_id = 0`) is invalid and MUST be rejected at issuance and at
+- An `ok-` record MUST have `organization_id > 0` and `user_id > 0`. The
+  `user_id` is the authenticated organization member for whom the server issued
+  the key; it is the billing/seat subject used by the gateway. A tenant-level
+  `ok-` record (`organization_id = 0`) or a memberless `ok-` record
+  (`user_id = 0`) is invalid and MUST be rejected at issuance and at
   authentication.
+- One member's `ok-` key MUST NOT be shared with another member. Each member's
+  provider document is issued and cached under that member's own key.
 - The raw key MUST NOT be accepted from a caller-supplied field that bypasses the
-  key record lookup. `organization_id` and `upstream_id` are read from the
-  matched record, never inferred from the caller, a request field, or the secret
-  body.
+  key record lookup. `organization_id`, `user_id`, and `upstream_id` are read
+  from the matched record, never inferred from the caller, a request field, or
+  the secret body.
 
 ## 2. Storage Record
 
@@ -64,7 +69,7 @@ table — MUST carry the following logical fields:
 | --- | --- |
 | `tenant_id` | `NOT NULL`; owning tenant is the only tenant authority for the key. |
 | `organization_id` | `NOT NULL DEFAULT 0`; `0` is tenant-level, non-zero is organization-level. For `ok-` keys `organization_id > 0` is mandatory. |
-| `user_id` | `NOT NULL`; owner subject (`0` is permitted for server-issued organization keys that are not owned by a human user). |
+| `user_id` | `NOT NULL`; owner/actor subject. For `ok-` keys it MUST be the positive authenticated organization member id (`0` is only for platform/service keys, never for `ok-`). |
 | `account_group_id` | `NOT NULL`; default account group bound to the key. |
 | `key_prefix` | `NOT NULL`; non-secret display/discriminator prefix. `ok-` keys MUST store `ok-<upstream_id>-`. |
 | `key_display_masked` | `NOT NULL`; masked display value. |
@@ -84,9 +89,10 @@ Rules:
 - The secret body MUST be high entropy; logs, metrics, traces, audit summaries,
   and error messages MUST contain only `key_prefix` / `key_display_masked` or the
   internal key id.
-- Issuance of an `ok-` key for `(tenant_id, organization_id, upstream_id)` MUST
-  be idempotent per active route and MUST return the existing active key when one
-  exists; it MUST NOT mint duplicate active keys for the same scope.
+- Issuance of an `ok-` key for `(tenant_id, organization_id, user_id, upstream_id)`
+  MUST be idempotent per active member route and MUST return that member's
+  existing active key when one exists; it MUST NOT mint duplicate active keys for
+  the same member route, and it MUST NOT reuse another member's key.
 
 ## 3. Resolution and Classification
 
@@ -104,8 +110,9 @@ Rules:
    different tenant or organization scope, when the key is revoked/expired/
    disabled, or when the owning tenant is not active.
 5. For an `ok-` key, validate that the stored `key_prefix` is a well-formed
-   `ok-<upstream_id>-` prefix and that `organization_id > 0`. A malformed prefix
-   or tenant-level `ok-` key MUST fail authentication.
+   `ok-<upstream_id>-` prefix and that `organization_id > 0` and `user_id > 0`.
+   A malformed prefix, tenant-level `ok-` key, or memberless `ok-` key MUST fail
+   authentication.
 
 ## 4. Organization Routing and Resource Allocation
 
@@ -132,13 +139,24 @@ rules in addition to the organization isolation rules of `API_SPEC.md` §10.4:
   an authorization selector for an `ok-` key. A resource belonging to another
   organization or supplier fails with `40304` (scope) or `40404` (not found)
   without disclosing the foreign resource.
+- Billing and Token Bank deduction follow `BILLING_ACCOUNT_SPEC.md`. An `ok-`
+  key resolves the organization billing subject through its issuing member:
+  active organization membership and an active commercial membership team seat
+  are required, positive unreserved organization Token Bank Credits are required
+  unless the account billing policy is explicit BYOK, and every charged debit is
+  written to the organization Token Bank wallet. It MUST NOT fall back to the
+  member's personal wallet, a tenant-global wallet, or the batch/platform bucket.
+  The tenant-unified routing fallback does not move `ok-` billing off the
+  organization.
 
 ## 5. Issuance and Disclosure
 
-- Only an authenticated organization owner/administrator path may obtain the
-  organization's `ok-` keys, normally as part of the organization's server-signed
+- Only an authenticated organization member path may obtain that member's
+  organization `ok-` keys, normally as part of the member's server-signed
   model-provider document served over the app-api. A `TENANT` login MUST receive
-  `40304` and MUST NOT receive keys or provider documents.
+  `40304` and MUST NOT receive keys or provider documents. The provider document
+  and its `ETag` validator are member-specific; another member MUST NOT receive a
+  `304 Not Modified` for a different member's document.
 - The model-provider document MUST scope every provider key to its provider:
   - per-upstream provider: `ok-<supplier_id>-<secret>`;
   - organization-pool provider: provider id is the organization id,
@@ -155,7 +173,11 @@ rules in addition to the organization isolation rules of `API_SPEC.md` §10.4:
 - Clients MUST store received `ok-` keys only in the local credential store
   scoped to the current login identity (organization, user, session), MUST
   withdraw them on sign-out or organization/user/session switch, and MUST NOT
-  log them.
+  log them. A client MUST NOT reuse one member's `ok-` key for another member.
+- Billing/account outcomes for an `ok-` key follow the same rules as any other
+  organization-bound member credential: `BILLING_ACCOUNT_SPEC.md` is the single
+  authority for when a charge and Token Bank deduction happen versus when they
+  are waived.
 
 ## 6. Redaction
 
@@ -168,10 +190,16 @@ of the secret in error messages, traces, audit records, or client responses.
 
 - [ ] Bearer classifier treats `sk-`, `sp-`, and `ok-` as API keys and other
       bearer values as IAM auth tokens.
-- [ ] Key table persists `tenant_id`, `organization_id`, and the non-secret
-      prefix; `ok-` records require `organization_id > 0`.
+- [ ] Key table persists `tenant_id`, `organization_id`, `user_id`, and the
+      non-secret prefix; `ok-` records require `organization_id > 0` and
+      `user_id > 0`.
 - [ ] `ok-<upstream_id>-<secret>` includes the upstream id and matches the
       stored record's route binding.
+- [ ] Each organization member receives a separate idempotent `ok-` key per
+      bound provider; provider document validators are member-isolated.
+- [ ] `ok-` billing resolves the organization subject, requires membership/seat
+      and Credits/BYOK per `BILLING_ACCOUNT_SPEC.md`, and debits the organization
+      Token Bank wallet only.
 - [ ] Upstream-bound `ok-` keys filter routing/resource candidates to the same
       tenant, organization, and supplier; unbound `ok-0-` keys use only the
       organization default pool.
