@@ -1011,6 +1011,13 @@ performs validation and planning without file writes or HTTP requests.
 - `runtime`: refreshes signed runtime tokens through the module binding's own
   `environments.<environment>.iamBaseUrl` and
   `cluster.tokenIssuer.appAccessTokenPath` using the canonical refresh flow.
+  A workspace run issues one credential per token-bearing surface inside the
+  IAM app-api throttle bucket, so the deployment MUST size that bucket for the
+  sync: the gateway bundles ship
+  `SDKWORK_IAM_RATE_LIMIT_MAX_REQUESTS=1000` and
+  `SDKWORK_IAM_RATE_LIMIT_WINDOW_SECONDS=60`, which is also the IAM app-api
+  default. A smaller configured bucket fails the sync with HTTP 429 after the
+  refresher exhausts its `Retry-After`/backoff retries.
   It addresses each target installation by its deterministic
   `installationId` (`tapp_<tenant>_<organization>_<anchor>`) and verifies the
   returned `appId` matches the binding surface anchor. Output is written as 0600
