@@ -117,17 +117,23 @@ Every client route `MUST` be classified and measured against its class budget. T
 | `transactional` (dedicated cashier/auth/reset/callback entry) | <= 120 KiB | <= 10 KiB | <= 130 KiB | <= 32 KiB | <= 32 |
 | `static-web` (content/landing/help) | JS <= 50 KiB when used; content readable without JS | <= 60 KiB | <= 110 KiB | <= 50 KiB | <= 24 |
 | `admin-dense` | inherits `web-desktop`, all admin routes lazy | inherits `web-desktop` | inherits `web-desktop` | inherits `web-desktop` | inherits `web-desktop` |
+| `native-mobile` (Flutter mobile, native Android/iOS/HarmonyOS) | n/a | n/a | n/a | n/a | n/a (`APP_PERFORMANCE_ARCHITECTURE_SPEC.md` §2 non-browser table) |
+| `mini-program` (mini program, uni-app `MP_*`) | n/a | n/a | n/a | n/a | n/a (root package target <= 1.5 MiB under 2 MiB platform limit) |
+| `desktop` (Tauri/Electron/Capacitor desktop renderer) | inherits `web-desktop` where web renderer | inherits `web-desktop` | inherits `web-desktop` | inherits `web-desktop` | inherits `web-desktop` (cold start <= 3 s) |
+| `unity` | n/a | n/a | n/a | n/a | n/a (minimal boot scene, Addressables per feature) |
 
 Rules:
 
 - The first screen `MUST NOT` download unrelated feature modules, admin/console bundles, editors, charts, PDF/office engines, 3D/maps/media players, WASM runtimes, or generated SDKs of other routes (`APP_PERFORMANCE_ARCHITECTURE_SPEC.md` §1, §3).
-- Every PC/pad/H5/web route `MUST` be a dynamic-import/lazy route boundary. Static imports of route implementations in a router or shell are forbidden.
+- Every PC/pad/H5/web route `MUST` be a dynamic-import/lazy route boundary. Static imports of route implementations in a router or shell are forbidden. Auth/sign-in/OAuth pages are their own lazy boundary separate from the authenticated shell.
+- Route/capability feature services and generated SDK clients are also on-demand boundaries: no shell-wide eager service composition or boot-time `Promise.all` of all SDK imports; client getters are memoized per session/auth scope, optional aggregate ports load on invocation, and route load has localized loading plus retryable error state (`APP_PERFORMANCE_ARCHITECTURE_SPEC.md` §1, §3, §9).
 - A normal lazy route chunk `SHOULD` be <= 300 KiB gzip; a single lazy chunk > 500 KiB gzip `MUST` be split or carry a registered exception. Heavy capability chunks are always on-demand.
 - Dedicated transaction pages `MUST` use their own HTML/CSS entry and `MUST NOT` preload framework/console chunks; framework-free entry is preferred where the page does not need the SPA shell.
 - Core Web Vitals targets (field p75 or declared lab baseline): LCP <= 2.5 s, INP <= 200 ms, CLS <= 0.1, TTFB <= 0.8 s, FCP <= 1.8 s. Long main-thread tasks `SHOULD` be <= 50 ms.
 - Every web build `MUST` enforce its budgets in a CI/release gate (`node <sdkwork-specs>/tools/audit-web-app-bundle-budget.mjs --dist <dir> --html <entry> --class <page-class>`, or a repository-local gate that enforces the same or stricter limits and the same initial-graph definition). A build that exceeds the budget or lacks lazy route chunks fails.
-- Static architecture evidence `MUST` pass `node <sdkwork-specs>/tools/check-app-performance-standard.mjs --root <repo-root>`.
-- Native/Flutter/mini-program/desktop/Unity roots: first interactive content p75 <= 2.0 s on the declared mid-tier baseline (desktop cold start <= 3 s), page/route transition <= 300 ms, 60 fps frame budget (16.7 ms) with jank frames < 5%, no first-screen bundle of unopened feature assets; mini-program root package target <= 1.5 MiB under the platform 2 MiB limit with non-startup capabilities in subpackages (`APP_PERFORMANCE_ARCHITECTURE_SPEC.md` §2, §9).
+- Static architecture evidence `MUST` pass `node <sdkwork-specs>/tools/check-app-performance-standard.mjs --root <repo-root>`. Every client application root (browser and non-browser) `MUST` declare `specs/performance.spec.json` with an architecture-matching entry `kind`, page class, budget fields, non-empty `lazyBoundaries`, `gateCommand`, and `evidence`; declared budgets `MUST` be at or below the page-class/startup caps in this section, browser entries `MUST` declare `html`, and lazy-route SPA entries `MUST` require at least one lazy route chunk. The static gate fails on a missing contract, architecture mismatch, missing entry HTML, or a declared budget looser than the standard caps (`APP_PERFORMANCE_ARCHITECTURE_SPEC.md` §9, §11, §14).
+- Non-browser startup defaults (`APP_PERFORMANCE_ARCHITECTURE_SPEC.md` §2, §9): native/Flutter/mini-program first interactive content p75 <= 2.0 s on the declared mid-tier baseline, desktop cold start <= 3 s, page/route transition <= 300 ms, 60 fps frame budget (16.7 ms) with jank frames < 5%, no first-screen bundle of unopened feature assets; mini-program root package target <= 1.5 MiB under the platform 2 MiB limit with non-startup capabilities in subpackages; Unity minimal boot scene with Addressables per feature/scene and platform stripping/compression.
+- Every repository and nested app/module `AGENTS.md` `MUST` carry the current `SDKWORK-APP-PERFORMANCE-STANDARD` managed block (refresh with `node <sdkwork-specs>/tools/sync-agent-app-performance-standard.mjs --workspace <workspace-root> --recursive --apply`; verify with `--recursive --check`).
 
 ### 4.2 Static Delivery, Compression, And Caching
 

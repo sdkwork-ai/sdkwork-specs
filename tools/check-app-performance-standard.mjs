@@ -6,14 +6,16 @@
  * Authority: APP_PERFORMANCE_ARCHITECTURE_SPEC.md section 11,
  * PERFORMANCE_SPEC.md section 4.
  *
- * Checks browser client roots (`-pc`, `-pad`, `-h5`, `-static-web`) for:
- * - route-level lazy loading evidence (non-static-web SPA roots);
- * - no forbidden heavy library statically imported by root `src/`;
- * - presence of an entry-graph bundle budget gate (non-static-web browser roots);
- * - module entry script in the root HTML document (non-static-web).
+ * Checks every client application root (`-pc`, `-pad`, `-h5`, `-static-web`,
+ * `-flutter-mobile`, `-mini-program`, `-uniapp`, `-uniappx`, `-unity`,
+ * `-android-mobile`, `-ios-mobile`, `-harmony-mobile`, `-desktop`) for:
+ * - a valid `specs/performance.spec.json` contract with architecture-matching
+ *   entry kind, budgets, lazy boundaries, gate command, and evidence;
+ * - browser roots: route-level lazy loading evidence, no forbidden heavy library
+ *   statically imported by root `src/`, bundle-budget gate, and module entry.
  *
- * Non-browser roots are reported as not applicable; their architecture specs
- * define their own verification evidence.
+ * Non-client helper modules (`-common`) are reported as not applicable; their
+ * architecture/verification evidence is owned by their consuming roots.
  */
 
 import fs from 'node:fs';
@@ -22,25 +24,81 @@ import process from 'node:process';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
 
-const BROWSER_ARCHITECTURE_SUFFIXES = [
-  { suffix: '-pc', architecture: 'pc', kind: 'web-spa' },
-  { suffix: '-pad', architecture: 'pad', kind: 'web-spa' },
-  { suffix: '-h5', architecture: 'h5', kind: 'web-spa' },
-  { suffix: '-static-web', architecture: 'static-web', kind: 'static-web' },
+const ARCHITECTURE_DEFINITIONS = [
+  { suffix: '-pc', architecture: 'pc', kind: 'web-spa', allowedKinds: ['browser-entry'] },
+  { suffix: '-pad', architecture: 'pad', kind: 'web-spa', allowedKinds: ['browser-entry'] },
+  { suffix: '-h5', architecture: 'h5', kind: 'web-spa', allowedKinds: ['browser-entry'] },
+  { suffix: '-static-web', architecture: 'static-web', kind: 'static-web', allowedKinds: ['browser-entry'] },
+  { suffix: '-flutter-mobile', architecture: 'flutter-mobile', kind: 'client-native', allowedKinds: ['flutter-route'] },
+  { suffix: '-mini-program', architecture: 'mini-program', kind: 'client-mini-program', allowedKinds: ['mini-program-package'] },
+  { suffix: '-uniappx', architecture: 'uniappx', kind: 'client-cross-platform', allowedKinds: ['mini-program-package', 'browser-entry', 'native-route'] },
+  { suffix: '-uniapp', architecture: 'uniapp', kind: 'client-cross-platform', allowedKinds: ['mini-program-package', 'browser-entry', 'native-route'] },
+  { suffix: '-unity', architecture: 'unity', kind: 'client-unity', allowedKinds: ['unity-scene'] },
+  { suffix: '-harmony-mobile', architecture: 'harmony-mobile', kind: 'client-native-route', allowedKinds: ['native-route'] },
+  { suffix: '-android-mobile', architecture: 'android-mobile', kind: 'client-native-route', allowedKinds: ['native-route'] },
+  { suffix: '-ios-mobile', architecture: 'ios-mobile', kind: 'client-native-route', allowedKinds: ['native-route'] },
+  { suffix: '-desktop', architecture: 'desktop', kind: 'client-desktop', allowedKinds: ['desktop-renderer', 'browser-entry'] },
 ];
 
-const NON_BROWSER_SUFFIXES = [
-  '-flutter-mobile',
-  '-mini-program',
-  '-uniappx',
-  '-uniapp',
-  '-unity',
-  '-harmony-mobile',
-  '-android-mobile',
-  '-ios-mobile',
-  '-common',
-  '-desktop',
-];
+const NON_CLIENT_SUFFIXES = ['-common'];
+
+const REQUIRED_BUDGET_FIELDS_BY_KIND = {
+  'browser-entry': ['initialJsGzipBytes', 'initialCssGzipBytes', 'initialTotalGzipBytes', 'largestInitialChunkGzipBytes', 'initialAssetCount', 'minLazyRouteChunks'],
+  'mini-program-package': ['rootPackageBytesMax', 'firstInteractiveMsP75', 'routeTransitionMs', 'jankFrameRatioPercent'],
+  'flutter-route': ['firstInteractiveMsP75', 'routeTransitionMs', 'jankFrameRatioPercent'],
+  'native-route': ['firstInteractiveMsP75', 'routeTransitionMs', 'jankFrameRatioPercent'],
+  'desktop-renderer': ['coldStartMsP75'],
+  'unity-scene': ['startupAssetBytesMax'],
+};
+
+// Declared contract budgets are targets enforced by the release gate. They must
+// never be looser than the page-class caps in PERFORMANCE_SPEC §4.1 and
+// APP_PERFORMANCE_ARCHITECTURE_SPEC §2.
+const PAGE_CLASS_BUDGET_CAPS = {
+  'web-desktop': {
+    initialJsGzipBytes: 400 * 1024,
+    initialCssGzipBytes: 48 * 1024,
+    initialTotalGzipBytes: 448 * 1024,
+    largestInitialChunkGzipBytes: 160 * 1024,
+    initialAssetCount: 96,
+  },
+  'web-mobile': {
+    initialJsGzipBytes: 260 * 1024,
+    initialCssGzipBytes: 40 * 1024,
+    initialTotalGzipBytes: 300 * 1024,
+    largestInitialChunkGzipBytes: 150 * 1024,
+    initialAssetCount: 64,
+  },
+  transactional: {
+    initialJsGzipBytes: 120 * 1024,
+    initialCssGzipBytes: 10 * 1024,
+    initialTotalGzipBytes: 130 * 1024,
+    largestInitialChunkGzipBytes: 32 * 1024,
+    initialAssetCount: 32,
+  },
+  'static-web': {
+    initialJsGzipBytes: 50 * 1024,
+    initialCssGzipBytes: 60 * 1024,
+    initialTotalGzipBytes: 110 * 1024,
+    largestInitialChunkGzipBytes: 50 * 1024,
+    initialAssetCount: 24,
+  },
+  'admin-dense': {
+    initialJsGzipBytes: 400 * 1024,
+    initialCssGzipBytes: 48 * 1024,
+    initialTotalGzipBytes: 448 * 1024,
+    largestInitialChunkGzipBytes: 160 * 1024,
+    initialAssetCount: 96,
+  },
+};
+
+const NON_BROWSER_BUDGET_CAPS = {
+  firstInteractiveMsP75: 2000,
+  routeTransitionMs: 300,
+  jankFrameRatioPercent: 5,
+  coldStartMsP75: 3000,
+  rootPackageBytesMax: Math.floor(1.5 * 1024 * 1024),
+};
 
 export const FORBIDDEN_ENTRY_IMPORT_PACKAGES = [
   'echarts',
@@ -117,10 +175,14 @@ const PERFORMANCE_CONTRACT_KINDS = new Set([
   'unity-scene',
 ]);
 
-function validatePerformanceContract(appRoot) {
+function isNonEmptyString(value) {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+function validatePerformanceContract(appRoot, architecture, allowedKinds) {
   const contractPath = path.join(appRoot, 'specs', 'performance.spec.json');
   if (!fs.existsSync(contractPath)) {
-    return [];
+    return ['missing specs/performance.spec.json; every client application root must declare its page classes, entry kinds, budgets, lazy boundaries, gate command, and evidence'];
   }
   const problems = [];
   const contract = readJson(contractPath);
@@ -137,6 +199,7 @@ function validatePerformanceContract(appRoot) {
     problems.push('entries must be a non-empty array');
     return problems;
   }
+  let architectureEntryCount = 0;
   contract.entries.forEach((entry, index) => {
     const label = `entries[${index}]`;
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
@@ -146,28 +209,99 @@ function validatePerformanceContract(appRoot) {
     if (typeof entry.id !== 'string' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(entry.id)) {
       problems.push(`${label}.id must be lower kebab-case`);
     }
+    if (typeof entry.architecture === 'string' && entry.architecture !== architecture) {
+      problems.push(`${label}.architecture must be "${architecture}" for this application root`);
+    }
     if (!PERFORMANCE_CONTRACT_KINDS.has(entry.kind)) {
       problems.push(`${label}.kind is not a supported entry kind`);
+    } else if (!allowedKinds.includes(entry.kind)) {
+      problems.push(`${label}.kind "${entry.kind}" does not match architecture "${architecture}" (allowed: ${allowedKinds.join(', ')})`);
+    } else {
+      architectureEntryCount += 1;
     }
     if (!PERFORMANCE_CONTRACT_PAGE_CLASSES.has(entry.pageClass)) {
       problems.push(`${label}.pageClass is not a supported page class`);
     }
-    if (!Array.isArray(entry.runtimeTargets) || entry.runtimeTargets.length === 0) {
-      problems.push(`${label}.runtimeTargets must be a non-empty array`);
+    if (entry.kind === 'browser-entry' && !isNonEmptyString(entry.html)) {
+      problems.push(`${label}.html must declare the browser entry HTML path (for example index.html)`);
+    }
+    if (!Array.isArray(entry.runtimeTargets) || entry.runtimeTargets.length === 0
+      || entry.runtimeTargets.some((target) => typeof target !== 'string' || target.trim().length === 0)) {
+      problems.push(`${label}.runtimeTargets must be a non-empty array of non-empty strings`);
+    }
+    if (!Array.isArray(entry.lazyBoundaries) || entry.lazyBoundaries.length === 0
+      || entry.lazyBoundaries.some((boundary) => !isNonEmptyString(boundary))) {
+      problems.push(`${label}.lazyBoundaries must be a non-empty array of non-empty strings`);
+    }
+    if (!isNonEmptyString(entry.gateCommand)) {
+      problems.push(`${label}.gateCommand must be a non-empty string`);
+    }
+    const evidenceValid = isNonEmptyString(entry.evidence)
+      || (Array.isArray(entry.evidence) && entry.evidence.length > 0 && entry.evidence.every((item) => isNonEmptyString(item)));
+    if (!evidenceValid) {
+      problems.push(`${label}.evidence must be a non-empty string or non-empty string array`);
+    }
+    if (PERFORMANCE_CONTRACT_KINDS.has(entry.kind)) {
+      const requiredBudgetFields = REQUIRED_BUDGET_FIELDS_BY_KIND[entry.kind] ?? [];
+      const budget = entry.budget;
+      if (!budget || typeof budget !== 'object' || Array.isArray(budget)) {
+        problems.push(`${label}.budget must declare the ${entry.kind} budget fields (${requiredBudgetFields.join(', ') || 'declared metrics'})`);
+      } else {
+        for (const field of requiredBudgetFields) {
+          const value = budget[field];
+          const valid = field === 'minLazyRouteChunks'
+            ? typeof value === 'number' && Number.isFinite(value) && value >= 0
+            : typeof value === 'number' && Number.isFinite(value) && value > 0;
+          if (!valid) {
+            problems.push(`${label}.budget.${field} must be ${field === 'minLazyRouteChunks' ? 'a non-negative' : 'a positive'} number for kind "${entry.kind}"`);
+          }
+        }
+      }
+      if (budget && typeof budget === 'object' && !Array.isArray(budget)) {
+        if (entry.kind === 'browser-entry') {
+          const caps = PAGE_CLASS_BUDGET_CAPS[entry.pageClass];
+          if (caps) {
+            for (const [field, cap] of Object.entries(caps)) {
+              const value = budget[field];
+              if (typeof value === 'number' && Number.isFinite(value) && value > cap) {
+                problems.push(`${label}.budget.${field} must not exceed the ${entry.pageClass} cap of ${cap} bytes`);
+              }
+            }
+          }
+          if (entry.pageClass !== 'static-web'
+            && typeof budget.minLazyRouteChunks === 'number'
+            && budget.minLazyRouteChunks < 1) {
+            problems.push(`${label}.budget.minLazyRouteChunks must be >= 1 for a lazy-route SPA entry`);
+          }
+        } else {
+          for (const [field, cap] of Object.entries(NON_BROWSER_BUDGET_CAPS)) {
+            const value = budget[field];
+            if (typeof value === 'number' && Number.isFinite(value) && value > cap) {
+              const detail = field === 'rootPackageBytesMax'
+                ? `must stay <= 1.5 MiB target and within the standard cap of ${cap}`
+                : `must stay within the standard cap of ${cap}`;
+              problems.push(`${label}.budget.${field} ${detail}`);
+            }
+          }
+        }
+      }
     }
   });
+  if (architectureEntryCount === 0) {
+    problems.push(`entries must declare at least one entry kind for architecture "${architecture}"`);
+  }
   return problems;
 }
 
 function matchesArchitecture(name) {
-  for (const entry of BROWSER_ARCHITECTURE_SUFFIXES) {
+  for (const entry of ARCHITECTURE_DEFINITIONS) {
     if (name.endsWith(entry.suffix)) {
       return entry;
     }
   }
-  for (const suffix of NON_BROWSER_SUFFIXES) {
+  for (const suffix of NON_CLIENT_SUFFIXES) {
     if (name.endsWith(suffix)) {
-      return { architecture: suffix.slice(1), kind: 'non-browser' };
+      return { architecture: suffix.slice(1), kind: 'non-client', allowedKinds: [] };
     }
   }
   return null;
@@ -308,7 +442,6 @@ function hasBudgetGate(appRoot, packageJson) {
     '.size-limit.mjs',
     'scripts/audit-bundle-budget.mjs',
     'scripts/audit-bundle-budget.cjs',
-    'specs/performance.spec.json',
   ];
   if (directCandidates.some((candidate) => fs.existsSync(path.join(appRoot, candidate)))) {
     return true;
@@ -340,7 +473,7 @@ export function checkAppPerformanceStandard(inputRoot) {
   const checked = [];
   const roots = listApplicationRoots(inputRoot);
   for (const app of roots) {
-    if (app.kind === 'non-browser') {
+    if (app.kind === 'non-client') {
       checked.push({ app: app.relative, kind: app.kind, architecture: app.architecture, applicable: false });
       continue;
     }
@@ -349,7 +482,7 @@ export function checkAppPerformanceStandard(inputRoot) {
       continue;
     }
     const packageJson = readJson(packageJsonPath);
-    for (const problem of validatePerformanceContract(app.root)) {
+    for (const problem of validatePerformanceContract(app.root, app.architecture, app.allowedKinds)) {
       issues.push({
         app: app.relative,
         rule: 'APP-PERF-005',
@@ -476,8 +609,8 @@ function runCli() {
     return;
   }
   console.log(
-    `App performance standard passed: ${applicable.length} browser root(s) checked`
-      + `${checked.length > applicable.length ? `, ${checked.length - applicable.length} non-browser root(s) skipped (architecture-specific verification)` : ''}`,
+    `App performance standard passed: ${applicable.length} client root(s) checked`
+      + `${checked.length > applicable.length ? `, ${checked.length - applicable.length} non-client module(s) skipped` : ''}`,
   );
 }
 
