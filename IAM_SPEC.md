@@ -451,7 +451,7 @@ Rules:
 
 ## 5.3 API Key Context Resolution (Open-api)
 
-Open-api and machine-to-machine flows use API keys when the API contract declares `auth.mode: api-key` or when `open-api-flexible` selects the API key scheme. API key mode is a context-resolution mode, not a bypass around IAM.
+Open-api and machine-to-machine flows use API keys when the API contract declares `auth.mode: api-key` or when `open-api-flexible` selects the API key scheme. API key mode is a context-resolution mode, not a bypass around IAM. API key families (`sk-`, `sp-`, `ok-`, and IAM auth tokens), the persisted `organization_id` requirement, organization/upstream routing isolation, and redaction follow `API_KEY_SPEC.md`.
 
 Rules:
 
