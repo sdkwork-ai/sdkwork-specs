@@ -425,6 +425,7 @@ export function assertOemSurfaceConfigFile({
 export function verifyOemSurfaceConfigSetIntegrity({
   rootDir = process.cwd(),
   domain = '',
+  verifyHashes = true,
 } = {}) {
   const root = path.resolve(rootDir);
   const normalizedDomain = normalizeOemDomain(domain);
@@ -492,14 +493,16 @@ export function verifyOemSurfaceConfigSetIntegrity({
     );
   }
   assertExactDirectory(dirPath, [...expected, manifestName]);
-  for (const entry of manifest.files ?? []) {
-    const filePath = path.join(dirPath, trim(entry.file));
-    const content = readFileSync(filePath);
-    const actual = createHash('sha256').update(content).digest('hex');
-    if (actual !== trim(entry.sha256)) {
-      throw new Error(
-        `OEM surface config ${path.relative(root, filePath).replaceAll('\\', '/')} does not match its manifest hash.`,
-      );
+  if (verifyHashes) {
+    for (const entry of manifest.files ?? []) {
+      const filePath = path.join(dirPath, trim(entry.file));
+      const content = readFileSync(filePath);
+      const actual = createHash('sha256').update(content).digest('hex');
+      if (actual !== trim(entry.sha256)) {
+        throw new Error(
+          `OEM surface config ${path.relative(root, filePath).replaceAll('\\', '/')} does not match its manifest hash.`,
+        );
+      }
     }
   }
   return { manifest, key: selectedOem.key, domain: normalizedDomain, fileCount: expected.length };

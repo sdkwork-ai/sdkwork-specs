@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -248,7 +249,226 @@ function validateClientLocalPolicy(moduleRootDir, manifest, fail) {
   }
 }
 
-function validateLocaleSetManifest(seedManifest, fail) {
+const OEM_SEED_KEY_PATTERN = /^[a-z][a-z0-9-]{0,63}$/u;
+const OEM_SEED_REQUIREMENT_PATTERN = /^(?:module:[a-z][a-z0-9-]{0,63}|feature:[a-z][a-z0-9._-]{0,127})$/u;
+
+function findRepoRootWithOemCatalog(moduleRootDir) {
+  let cursor = path.resolve(moduleRootDir);
+  for (let depth = 0; depth < 5; depth += 1) {
+    if (fs.existsSync(path.join(cursor, 'etc/oem/oem.catalog.json'))) {
+      return cursor;
+    }
+    const parent = path.dirname(cursor);
+    if (parent === cursor) break;
+    cursor = parent;
+  }
+  return null;
+}
+
+function validateOemScriptList(entries, { key, label, locale, declaredFiles, fail }) {
+  if (!Array.isArray(entries)) {
+    fail(`seeds/seed.manifest.json ${label} must be an array`);
+    return;
+  }
+  const expectedPrefix = locale
+    ? `oems/${key}/locales/${locale}/`
+    : `oems/${key}/`;
+  for (const entry of entries) {
+    const file = typeof entry === 'string' ? entry : entry?.file;
+    if (!isNonEmptyString(file)) {
+      fail(`seeds/seed.manifest.json ${label} entries must be a file string or { file, requires }`);
+      continue;
+    }
+    if (file.includes('..') || !file.startsWith(expectedPrefix)) {
+      fail(`seeds/seed.manifest.json ${label} entry ${file} must stay under ${expectedPrefix}`);
+    }
+    if (!locale && file.includes('/locales/')) {
+      fail(`seeds/seed.manifest.json ${label} entry ${file} is locale-specific and belongs in an oems locale list`);
+    }
+    if (!declaredFiles.has(file)) {
+      fail(`seeds/seed.manifest.json ${label} entry ${file} is not declared in oems.${key}.files`);
+    }
+    if (typeof entry === 'object') {
+      if (entry.requires !== undefined) {
+        if (!Array.isArray(entry.requires) || entry.requires.length === 0) {
+          fail(`seeds/seed.manifest.json ${label} entry ${file} requires must be a non-empty array when declared`);
+        } else {
+          for (const requirement of entry.requires) {
+            if (typeof requirement !== 'string' || !OEM_SEED_REQUIREMENT_PATTERN.test(requirement)) {
+              fail(
+                `seeds/seed.manifest.json ${label} entry ${file} has invalid capability requirement ${JSON.stringify(requirement)}`,
+              );
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+function validateOemSeedManifest(moduleRootDir, seedManifest, fail) {
+  const seedsDir = path.join(moduleRootDir, 'seeds');
+  const oemSeedsDir = path.join(seedsDir, 'oems');
+  const repoRoot = findRepoRootWithOemCatalog(moduleRootDir);
+  const declaredOems = seedManifest.oems;
+  if (declaredOems === undefined) {
+    if (repoRoot) {
+      fail('seeds/seed.manifest.json must declare oems for every etc/oem catalog binding');
+    }
+    if (fs.existsSync(oemSeedsDir)) {
+      const stray = fs.readdirSync(oemSeedsDir, { withFileTypes: true }).filter((entry) => entry.isDirectory());
+      for (const entry of stray) {
+        fail(`seeds/oems/${entry.name} exists but seeds/seed.manifest.json declares no oems`);
+      }
+    }
+    return;
+  }
+  if (!declaredOems || typeof declaredOems !== 'object' || Array.isArray(declaredOems)) {
+    fail('seeds/seed.manifest.json oems must be an object');
+    return;
+  }
+  const declaredFilesByOem = new Map();
+  for (const [key, oemSet] of Object.entries(declaredOems)) {
+    if (!OEM_SEED_KEY_PATTERN.test(key)) {
+      fail(`seeds/seed.manifest.json oems key ${key} must be lowercase kebab-case`);
+    }
+    if (!oemSet || typeof oemSet !== 'object' || Array.isArray(oemSet)) {
+      fail(`seeds/seed.manifest.json oems.${key} must be an object`);
+      continue;
+    }
+    if (!isNonEmptyString(oemSet.version) || !SEMVER_PATTERN.test(oemSet.version)) {
+      fail(`seeds/seed.manifest.json oems.${key}.version must be semantic`);
+    }
+    if (!isNonEmptyString(oemSet.checksum) || !/^sha256:[0-9a-f]{64}$/u.test(oemSet.checksum)) {
+      fail(`seeds/seed.manifest.json oems.${key}.checksum must be a sha256:<64 hex> digest`);
+    }
+    if (!Array.isArray(oemSet.files)) {
+      fail(`seeds/seed.manifest.json oems.${key}.files must be an array`);
+      continue;
+    }
+    const declaredFiles = new Set();
+    const hash = createHash('sha256');
+    for (const file of oemSet.files) {
+      if (!isNonEmptyString(file)) {
+        fail(`seeds/seed.manifest.json oems.${key}.files entries must be non-empty paths`);
+        continue;
+      }
+      if (file.includes('..') || !file.startsWith(`oems/${key}/`)) {
+        fail(`seeds/seed.manifest.json oems.${key} file ${file} must stay under oems/${key}/`);
+        continue;
+      }
+      if (declaredFiles.has(file)) {
+        fail(`seeds/seed.manifest.json oems.${key} declares duplicate file ${file}`);
+        continue;
+      }
+      declaredFiles.add(file);
+      const absolute = path.join(seedsDir, file);
+      if (!fs.existsSync(absolute)) {
+        fail(`seeds/seed.manifest.json oems.${key} references a missing seed file: ${file}`);
+        continue;
+      }
+      hash.update(fs.readFileSync(absolute, 'utf8').replaceAll('\r\n', '\n'), 'utf8');
+    }
+    declaredFilesByOem.set(key, declaredFiles);
+    if (isNonEmptyString(oemSet.checksum) && /^sha256:[0-9a-f]{64}$/u.test(oemSet.checksum)) {
+      const actual = `sha256:${hash.digest('hex')}`;
+      if (actual !== oemSet.checksum) {
+        fail(`seeds/seed.manifest.json oems.${key}.checksum does not match its declared seed files`);
+      }
+    }
+  }
+  if (fs.existsSync(oemSeedsDir)) {
+    for (const entry of fs.readdirSync(oemSeedsDir, { withFileTypes: true })) {
+      if (entry.isDirectory() && !Object.hasOwn(declaredOems, entry.name)) {
+        fail(`seeds/oems/${entry.name} is not declared in seeds/seed.manifest.json oems`);
+      }
+    }
+  }
+  if (repoRoot) {
+    try {
+      const catalog = JSON.parse(
+        fs.readFileSync(path.join(repoRoot, 'etc/oem/oem.catalog.json'), 'utf8').replace(/^\uFEFF/u, ''),
+      );
+      for (const key of Object.keys(catalog.oems ?? {})) {
+        if (!Object.hasOwn(declaredOems, key)) {
+          fail(`seeds/seed.manifest.json oems must declare catalog OEM binding ${key}`);
+        }
+      }
+    } catch (error) {
+      fail(`etc/oem/oem.catalog.json must be valid JSON (${error.message})`);
+    }
+  }
+  const executedFilesByOem = new Map();
+  const rememberExecuted = (key, entries) => {
+    if (!Array.isArray(entries)) return;
+    let executed = executedFilesByOem.get(key);
+    if (!executed) {
+      executed = new Set();
+      executedFilesByOem.set(key, executed);
+    }
+    for (const entry of entries) {
+      const file = typeof entry === 'string' ? entry : entry?.file;
+      if (isNonEmptyString(file)) executed.add(file);
+    }
+  };
+  for (const [profileName, profile] of Object.entries(seedManifest.profiles ?? {})) {
+    if (!profile || typeof profile !== 'object' || profile.oems === undefined) {
+      continue;
+    }
+    if (!profile.oems || typeof profile.oems !== 'object' || Array.isArray(profile.oems)) {
+      fail(`seeds/seed.manifest.json profiles.${profileName}.oems must be an object`);
+      continue;
+    }
+    for (const [key, oemProfile] of Object.entries(profile.oems)) {
+      if (!Object.hasOwn(declaredOems, key)) {
+        fail(`seeds/seed.manifest.json profiles.${profileName}.oems.${key} is not declared in oems`);
+        continue;
+      }
+      if (!oemProfile || typeof oemProfile !== 'object' || Array.isArray(oemProfile)) {
+        fail(`seeds/seed.manifest.json profiles.${profileName}.oems.${key} must be an object`);
+        continue;
+      }
+      const declaredFiles = declaredFilesByOem.get(key) ?? new Set();
+      validateOemScriptList(oemProfile.common ?? [], {
+        key,
+        label: `profiles.${profileName}.oems.${key}.common`,
+        locale: null,
+        declaredFiles,
+        fail,
+      });
+      rememberExecuted(key, oemProfile.common ?? []);
+      if (
+        oemProfile.locales !== undefined
+        && (typeof oemProfile.locales !== 'object' || Array.isArray(oemProfile.locales))
+      ) {
+        fail(`seeds/seed.manifest.json profiles.${profileName}.oems.${key}.locales must be an object`);
+        continue;
+      }
+      for (const [locale, files] of Object.entries(oemProfile.locales ?? {})) {
+        validateOemScriptList(files, {
+          key,
+          label: `profiles.${profileName}.oems.${key}.locales.${locale}`,
+          locale,
+          declaredFiles,
+          fail,
+        });
+        rememberExecuted(key, files);
+      }
+    }
+  }
+  for (const [key, declaredFiles] of declaredFilesByOem) {
+    const executed = executedFilesByOem.get(key) ?? new Set();
+    for (const file of declaredFiles) {
+      if (!executed.has(file)) {
+        fail(
+          `seeds/seed.manifest.json oems.${key} file ${file} is not executed by any profile oems.${key} entry`,
+        );
+      }
+    }
+  }
+}
+
+function validateLocaleSetManifest(seedManifest, fail, moduleRootDir) {
   if (!isNonEmptyString(seedManifest.i18nVersion)) {
     fail('seeds/seed.manifest.json i18nVersion must be defined');
   }
@@ -266,6 +486,109 @@ function validateLocaleSetManifest(seedManifest, fail) {
   for (const locale of [seedManifest.defaultLocale, seedManifest.fallbackLocale, ...activeLocales]) {
     if (locale && !supportedLocales.includes(locale)) {
       fail(`seeds/seed.manifest.json locale ${locale} must be listed in supportedLocales`);
+    }
+  }
+  for (const [profileName, profile] of Object.entries(seedManifest.profiles ?? {})) {
+    if (!profile || typeof profile !== 'object' || Array.isArray(profile)) {
+      fail(`seeds/seed.manifest.json profiles.${profileName} must be an object`);
+      continue;
+    }
+    if (
+      profile.locales !== undefined
+      && (typeof profile.locales !== 'object' || Array.isArray(profile.locales))
+    ) {
+      fail(`seeds/seed.manifest.json profiles.${profileName}.locales must be an object`);
+      continue;
+    }
+    const profileLocales = profile.locales ?? {};
+    for (const locale of activeLocales) {
+      if (!Object.hasOwn(profileLocales, locale)) {
+        fail(
+          `seeds/seed.manifest.json profiles.${profileName}.locales.${locale} must be declared for an active locale`,
+        );
+      }
+    }
+    for (const locale of Object.keys(profileLocales)) {
+      if (!activeLocales.includes(locale)) {
+        fail(
+          `seeds/seed.manifest.json profiles.${profileName}.locales.${locale} must not declare an inactive locale`,
+        );
+      }
+    }
+    if (!Array.isArray(profile.common)) {
+      fail(`seeds/seed.manifest.json profiles.${profileName}.common must be an array`);
+    } else {
+      for (const file of profile.common) {
+        if (!isNonEmptyString(file)) {
+          fail(`seeds/seed.manifest.json profiles.${profileName}.common entries must be non-empty paths`);
+          continue;
+        }
+        const normalized = file.replaceAll('\\', '/').replace(/^\.\//u, '');
+        if (normalized.includes('..') || normalized.includes('/locales/')) {
+          fail(
+            `seeds/seed.manifest.json profiles.${profileName}.common entry ${file} must stay under seeds/common/`,
+          );
+          continue;
+        }
+        const resolved = normalized.startsWith('common/') ? normalized : `common/${normalized}`;
+        if (!fs.existsSync(path.join(moduleRootDir, 'seeds', resolved))) {
+          fail(
+            `seeds/seed.manifest.json profiles.${profileName}.common references a missing seed file: ${file}`,
+          );
+        }
+      }
+    }
+    for (const [locale, files] of Object.entries(profileLocales)) {
+      if (!Array.isArray(files)) {
+        fail(`seeds/seed.manifest.json profiles.${profileName}.locales.${locale} must be an array`);
+        continue;
+      }
+      for (const file of files) {
+        if (!isNonEmptyString(file)) {
+          fail(
+            `seeds/seed.manifest.json profiles.${profileName}.locales.${locale} entries must be non-empty paths`,
+          );
+          continue;
+        }
+        const normalized = file.replaceAll('\\', '/').replace(/^\.\//u, '');
+        const localePrefix = `locales/${locale}/`;
+        if (
+          normalized.includes('..')
+          || (normalized.startsWith('locales/') && !normalized.startsWith(localePrefix))
+        ) {
+          fail(
+            `seeds/seed.manifest.json profiles.${profileName}.locales.${locale} entry ${file} must stay under ${localePrefix}`,
+          );
+          continue;
+        }
+        const resolved = normalized.startsWith(localePrefix)
+          ? normalized
+          : `${localePrefix}${normalized}`;
+        if (!fs.existsSync(path.join(moduleRootDir, 'seeds', resolved))) {
+          fail(
+            `seeds/seed.manifest.json profiles.${profileName}.locales.${locale} references a missing seed file: ${file}`,
+          );
+        }
+      }
+    }
+  }
+  if (fs.existsSync(path.join(moduleRootDir, 'database.manifest.json'))) {
+    const databaseManifest = readJsonAt(moduleRootDir, 'database.manifest.json');
+    const databaseActiveLocales = databaseManifest?.lifecycle?.activeSeedLocales;
+    if (Array.isArray(databaseActiveLocales)) {
+      const left = [...new Set(databaseActiveLocales)].sort();
+      const right = [...new Set(activeLocales)].sort();
+      if (JSON.stringify(left) !== JSON.stringify(right)) {
+        fail(
+          `database.manifest.json lifecycle.activeSeedLocales (${JSON.stringify(databaseActiveLocales)}) must match seeds/seed.manifest.json activeLocales (${JSON.stringify(activeLocales)})`,
+        );
+      }
+    }
+    const defaultSeedLocale = databaseManifest?.lifecycle?.defaultSeedLocale;
+    if (isNonEmptyString(defaultSeedLocale) && defaultSeedLocale !== seedManifest.defaultLocale) {
+      fail(
+        `database.manifest.json lifecycle.defaultSeedLocale (${defaultSeedLocale}) must match seeds/seed.manifest.json defaultLocale (${seedManifest.defaultLocale})`,
+      );
     }
   }
   if (!seedManifest.localeSets || typeof seedManifest.localeSets !== 'object' || Array.isArray(seedManifest.localeSets)) {
@@ -286,8 +609,38 @@ function validateLocaleSetManifest(seedManifest, fail) {
     }
     if (!Array.isArray(localeSet.files)) {
       fail(`seeds/seed.manifest.json localeSets.${locale}.files must be an array`);
+      continue;
+    }
+    const hash = createHash('sha256');
+    let filesValid = true;
+    for (const file of localeSet.files) {
+      if (!isNonEmptyString(file)) {
+        fail(`seeds/seed.manifest.json localeSets.${locale}.files entries must be non-empty paths`);
+        filesValid = false;
+        continue;
+      }
+      const normalized = file.replaceAll('\\', '/');
+      if (normalized.includes('..') || !normalized.startsWith(`locales/${locale}/`)) {
+        fail(`seeds/seed.manifest.json localeSets.${locale} file ${file} must stay under locales/${locale}/`);
+        filesValid = false;
+        continue;
+      }
+      const absolute = path.join(moduleRootDir, 'seeds', file);
+      if (!fs.existsSync(absolute)) {
+        fail(`seeds/seed.manifest.json localeSets.${locale} references a missing seed file: ${file}`);
+        filesValid = false;
+        continue;
+      }
+      hash.update(fs.readFileSync(absolute, 'utf8').replaceAll('\r\n', '\n'), 'utf8');
+    }
+    if (filesValid && isNonEmptyString(localeSet.checksum)) {
+      const actual = `sha256:${hash.digest('hex')}`;
+      if (localeSet.checksum !== actual) {
+        fail(`seeds/seed.manifest.json localeSets.${locale}.checksum does not match its declared seed files`);
+      }
     }
   }
+  validateOemSeedManifest(moduleRootDir, seedManifest, fail);
 }
 
 function listBaselineSqlFiles(moduleRootDir, engine) {
@@ -864,12 +1217,27 @@ export function validateDatabaseModuleLayout(moduleRootDir, requiredRole = null)
       if (seedManifest.defaultLocale !== 'zh-CN') {
         fail('seeds/seed.manifest.json defaultLocale must be zh-CN');
       }
-      validateLocaleSetManifest(seedManifest, fail);
+      validateLocaleSetManifest(seedManifest, fail, moduleRootDir);
     } catch (error) {
       fail(`seeds/seed.manifest.json must be valid JSON (${error.message})`);
     }
   } else if (databaseRole === CLIENT_LOCAL_ROLE && manifest) {
     validateClientLocalPolicy(moduleRootDir, manifest, fail);
+    const seedManifestPath = path.join(moduleRootDir, 'seeds/seed.manifest.json');
+    if (fs.existsSync(seedManifestPath)) {
+      try {
+        const seedManifest = readJsonAt(moduleRootDir, 'seeds/seed.manifest.json');
+        if (seedManifest.kind !== 'sdkwork.database.seed') {
+          fail('seeds/seed.manifest.json kind must be sdkwork.database.seed');
+        }
+        if (seedManifest.defaultLocale !== 'zh-CN') {
+          fail('seeds/seed.manifest.json defaultLocale must be zh-CN');
+        }
+        validateLocaleSetManifest(seedManifest, fail, moduleRootDir);
+      } catch (error) {
+        fail(`seeds/seed.manifest.json must be valid JSON (${error.message})`);
+      }
+    }
   }
 
   return { ok: failures.length === 0, failures, databaseRole };
@@ -921,6 +1289,17 @@ export function validateDatabaseFramework(rootDir) {
       ...validateDatabaseModuleContract(boundedRoot).failures,
     ];
     for (const failure of boundedFailures) {
+      failures.push(`${label}: ${failure}`);
+    }
+  }
+  const clientLocalRoot = path.join(rootDir, 'database-client-local');
+  if (fs.existsSync(path.join(clientLocalRoot, 'database.manifest.json'))) {
+    const label = path.relative(rootDir, clientLocalRoot).split(path.sep).join('/');
+    const clientLocalFailures = [
+      ...validateDatabaseModuleLayout(clientLocalRoot, CLIENT_LOCAL_ROLE).failures,
+      ...validateDatabaseModuleContract(clientLocalRoot).failures,
+    ];
+    for (const failure of clientLocalFailures) {
       failures.push(`${label}: ${failure}`);
     }
   }

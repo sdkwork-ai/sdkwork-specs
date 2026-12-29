@@ -308,9 +308,19 @@ modules use a domain-separated path so sibling bundles can coexist.
     demo.env / demo.env.example
     production.env / production.env.example
     <environment>.i<index>.env    # per-instance overlays (generated on demand)
+  iam-account                     # server-only account operator adapter
+  app-access-token                # server-only public access-token generator
+  ops/                            # canonical tool scripts used by the adapters
   README.md                       # install steps, port plan, health checks
   sha256sums.txt                  # bundle integrity evidence
 ```
+
+- Every bundle ships the server-only `iam-account` and `app-access-token`
+  adapters and their `ops/` scripts (`APP_ACCESS_TOKEN_SPEC.md` §10), for both
+  standalone and cloud deployment profiles. They read the deployed env/oem
+  files, never expose an HTTP listener, and generate TENANT (`organization_id
+  0`) or ORGANIZATION (non-zero organization id) public application access
+  tokens plus canonical system-developer account operations.
 
 Rules:
 

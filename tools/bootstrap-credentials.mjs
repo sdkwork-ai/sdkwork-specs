@@ -11,7 +11,7 @@
  *   node sdkwork-specs/tools/bootstrap-credentials.mjs \
  *     --iam-base-url http://127.0.0.1:3901 \
  *     --deploy-base-url http://127.0.0.1:3900 \
- *     --username operator --password "$SDKWORK_IAM_OPERATOR_PASSWORD" \
+ *     --username developer --password "$SDKWORK_IAM_DEVELOPER_PASSWORD" \
  *     --out .run/registration.env
  */
 

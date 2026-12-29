@@ -21,7 +21,7 @@ function deployClient(baseUrl, overrides = {}) {
 function iamClient(baseUrl, overrides = {}) {
   return createIamApplicationClient({
     baseUrl,
-    auth: { authToken: 'operator-token' },
+    auth: { authToken: 'developer-token' },
     timeoutMs: 2_000,
     ...overrides,
   });
@@ -361,7 +361,7 @@ test('IAM provision and enable drive the bootstrap-body routes', async () => {
     assert.equal(provisioned.status, 'draft');
     const posts = stack.requestsFor('POST', '/backend/v3/api/iam/installations');
     assert.equal(posts.length, 1);
-    assert.equal(posts[0].body.authToken, 'operator-token');
+    assert.equal(posts[0].body.authToken, 'developer-token');
     assert.equal(posts[0].body.deployApplicationId, '1001');
     assert.equal(posts[0].body.primaryDomain, 'demo.sdkwork.com');
     assert.equal(
@@ -465,7 +465,7 @@ test('the installation environment upsert uses the dual-token route and upserts 
   }
 });
 
-test('the environment upsert mints a dual-token session from the operator password', async () => {
+test('the environment upsert mints a dual-token session from the developer password', async () => {
   const stack = await startFakeStack();
   try {
     const client = iamClient(stack.baseUrl, {
@@ -527,7 +527,7 @@ test('the environment upsert fails closed when no dual-token credential exists',
       (error) => error instanceof IamApiError
         && error.kind === 'invalid-settings'
         && /SDKWORK_IAM_MANAGEMENT_ACCESS_TOKEN/u.test(error.message)
-        && /SDKWORK_IAM_BOOTSTRAP_OPERATOR_USERNAME/u.test(error.message),
+        && /SDKWORK_IAM_BOOTSTRAP_DEVELOPER_USERNAME/u.test(error.message),
     );
     assert.equal(stack.environmentRequests().length, 0, 'no unauthenticated request is sent');
   } finally {
@@ -559,7 +559,7 @@ test('the environment upsert refuses an empty primary domain before calling IAM'
 test('IAM client refuses a body-only client without bootstrap credentials', () => {
   assert.throws(
     () => createIamApplicationClient({ baseUrl: 'http://127.0.0.1:1', auth: {} }),
-    /SDKWORK_IAM_BOOTSTRAP_OPERATOR_AUTH_TOKEN/u,
+    /SDKWORK_IAM_BOOTSTRAP_DEVELOPER_AUTH_TOKEN/u,
   );
 });
 

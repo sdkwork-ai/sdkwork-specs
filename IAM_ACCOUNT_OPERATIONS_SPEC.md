@@ -14,7 +14,7 @@ new image build or deployment for each account.
 ## 1. Ownership And Topology
 
 - `sdkwork-iam` owns the account-operation contract and the reusable
-  implementation under `tools/operators/iam-account/`.
+  implementation under `tools/account-operations/iam-account/`.
 - An application backend deployment owns only the thin adapter that maps its
   deployed configuration to the generic operation inputs and installs it on
   the server.
@@ -27,9 +27,9 @@ new image build or deployment for each account.
   consumes the generic deployment profile rather than gateway-owned database
   connection details.
 - Every backend integration MUST expose the deployed environment and database
-  name in its non-secret operation profile so the operator can prove which
-  production target is receiving the change. Those values are evidence, not
-  authorization selectors.
+  name in its non-secret operation profile so the account administrator can
+  prove which production target is receiving the change. Those values are
+  evidence, not authorization selectors.
 
 ## 2. Command Contract
 
@@ -56,7 +56,13 @@ invalid-scope conflicts MUST remain failures.
   implementation.
 - The catalog is versioned JSON with `schemaVersion: 1` and maps each type to a
   non-empty array of IAM role codes.
-- The built-in catalog MUST cover `admin`, `operator`, and `ops`.
+- The built-in catalog lives with the implementation
+  (`tools/account-operations/iam-account/account-types.json`) and MUST cover
+  `admin`, `developer`, and `ops`, plus the
+  shipped privileged and operational subjects (`manager`, `open_developer`,
+  `finance`, `content_operator`, `publisher`). The retired `operator` account
+  type MUST NOT exist: it fails closed with a retirement message instead of
+  selecting another account type.
 - A deployment MUST be able to merge an external catalog overlay without
   editing or redeploying the executable. Future account types therefore need
   only a declaration plus valid IAM roles.
@@ -70,7 +76,7 @@ name, empty role list, or non-string role.
 ## 4. Password Reset And First Credential
 
 Normal password reset uses the authenticated IAM backend user-update authority.
-The operator MUST already hold a real administrative IAM session. The handler
+The account administrator MUST already hold a real administrative IAM session. The handler
 is responsible for Argon2 hashing, lockout clearing, audit, and status reasons;
 the command MUST NOT reproduce that logic.
 
@@ -100,7 +106,7 @@ is forbidden outside explicit development IAM deployments.
 - Passwords and tokens MUST NOT enter argv, process titles, generated profiles,
   committed files, or command output.
 - Interactive input MUST suppress echo. Non-interactive input MUST use stdin or
-  a protected file descriptor/file readable only by the operator. Output MUST
+  a protected file descriptor/file readable only by the account administrator. Output MUST
   contain only safe ids, states, role codes, counts, and evidence.
 - The credential-entry bootstrap MUST use the documented `Access-Token`
   contract from `APP_ACCESS_TOKEN_SPEC.md` and `IAM_CREDENTIAL_ENTRY_SPEC.md`.
@@ -123,19 +129,20 @@ checks:
 - no user, password hash, credential, membership, or role binding was written
   by raw SQL;
 - `register` verifies a real login and current-session role codes unless the
-  operator explicitly selected the constrained verification escape hatch;
+  account administrator explicitly selected the constrained verification escape hatch;
 - `reset-password` verifies the replacement password with a real login;
 - repeated registration does not overwrite the existing password;
 - the command has no listening socket and is unavailable as a remote HTTP API;
-- `admin`, `operator`, and `ops` resolve from the declarative catalog, and an
-  overlay can add a new type without code changes.
+- `admin`, `developer`, and `ops` resolve from the declarative catalog, the
+  retired `operator` type fails closed, and an overlay can add a new type
+  without code changes.
 
 Required focused gates:
 
 ```bash
-node /path/to/sdkwork-iam/tools/operators/iam-account/iam-account.test.mjs
+node /path/to/sdkwork-iam/tools/account-operations/iam-account/iam-account.test.mjs
 node tools/sync-agent-iam-account-operations-standard.mjs --root <repo> --check
 ```
 
-The first command is the canonical IAM operator test suite. The second proves
+The first command is the canonical IAM account-operations test suite. The second proves
 that the application's agent entrypoint still routes to this standard.

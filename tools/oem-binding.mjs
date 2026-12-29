@@ -242,7 +242,7 @@ export function oemBindingPath(rootDir, catalogEntry) {
   return path.join(path.resolve(rootDir), 'etc', 'oem', trim(catalogEntry.binding));
 }
 
-export function loadOemBinding(rootDir, key, { catalog } = {}) {
+export function loadOemBinding(rootDir, key, { catalog, materialization } = {}) {
   const loadedCatalog = catalog ?? loadOemCatalog(rootDir);
   if (!loadedCatalog) {
     throw new OemBindingError(
@@ -271,7 +271,7 @@ export function loadOemBinding(rootDir, key, { catalog } = {}) {
     key,
     bindingPath,
     rootDir,
-    materialization: readMaterialization(rootDir),
+    materialization: materialization === undefined ? readMaterialization(rootDir) : materialization,
   });
   return binding;
 }
@@ -285,7 +285,13 @@ export function loadOemBinding(rootDir, key, { catalog } = {}) {
  * @param options - repository root, domain, env, and optional catalog
  * @returns the catalog key
  */
-export function resolveOemKeyByDomain({ rootDir, domain = '', env = process.env, catalog } = {}) {
+export function resolveOemKeyByDomain({
+  rootDir,
+  domain = '',
+  env = process.env,
+  catalog,
+  materialization,
+} = {}) {
   const loadedCatalog = catalog ?? loadOemCatalog(rootDir);
   if (!loadedCatalog) {
     const explicit = trim(domain) || trim(env?.[OEM_DOMAIN_ENV]);
@@ -303,7 +309,10 @@ export function resolveOemKeyByDomain({ rootDir, domain = '', env = process.env,
   const normalized = normalizeOemDomain(explicit);
   const matches = [];
   for (const key of Object.keys(loadedCatalog.oems)) {
-    const binding = loadOemBinding(rootDir, key, { catalog: loadedCatalog });
+    const binding = loadOemBinding(rootDir, key, {
+      catalog: loadedCatalog,
+      ...(materialization !== undefined ? { materialization } : {}),
+    });
     if (normalizeOemDomain(binding.brand?.primaryDomain) === normalized) {
       matches.push(key);
     }
@@ -323,9 +332,21 @@ export function resolveOemKeyByDomain({ rootDir, domain = '', env = process.env,
   return matches[0];
 }
 
-export function resolveOemKey({ rootDir, domain = '', env = process.env, catalog } = {}) {
+export function resolveOemKey({
+  rootDir,
+  domain = '',
+  env = process.env,
+  catalog,
+  materialization,
+} = {}) {
   const loadedCatalog = catalog ?? loadOemCatalog(rootDir);
-  const domainKey = resolveOemKeyByDomain({ rootDir, domain, env, catalog: loadedCatalog });
+  const domainKey = resolveOemKeyByDomain({
+    rootDir,
+    domain,
+    env,
+    catalog: loadedCatalog,
+    materialization,
+  });
   if (!loadedCatalog) {
     return null;
   }
@@ -348,7 +369,12 @@ export function resolveOemKey({ rootDir, domain = '', env = process.env, catalog
  * Resolve the selected binding. Returns null when the repository has no OEM
  * catalog and no explicit selection; legacy repositories keep their behavior.
  */
-export function resolveSelectedOem({ rootDir, domain = '', env = process.env } = {}) {
+export function resolveSelectedOem({
+  rootDir,
+  domain = '',
+  env = process.env,
+  materialization,
+} = {}) {
   const catalog = loadOemCatalog(rootDir);
   if (!catalog) {
     if (trim(domain) || trim(env?.[OEM_DOMAIN_ENV])) {
@@ -358,8 +384,11 @@ export function resolveSelectedOem({ rootDir, domain = '', env = process.env } =
     }
     return null;
   }
-  const key = resolveOemKey({ rootDir, domain, env, catalog });
-  const binding = loadOemBinding(rootDir, key, { catalog });
+  const key = resolveOemKey({ rootDir, domain, env, catalog, materialization });
+  const binding = loadOemBinding(rootDir, key, {
+    catalog,
+    ...(materialization !== undefined ? { materialization } : {}),
+  });
   return {
     key,
     catalog,
@@ -560,6 +589,62 @@ function tokenBearingSurfaces(materialization) {
   );
 }
 
+const OEM_MODULE_CAPABILITY_PATTERN = /^[a-z][a-z0-9-]{0,63}$/u;
+const OEM_FEATURE_CAPABILITY_PATTERN = /^[a-z][a-z0-9._-]{0,127}$/u;
+
+function normalizeCapabilityTokens(value, label, pattern) {
+  if (value === undefined || value === null) return undefined;
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new OemBindingError(`${label} must be a non-empty array when declared.`);
+  }
+  const normalized = value.map((token, index) => {
+    const text = trim(token);
+    if (!pattern.test(text)) {
+      throw new OemBindingError(
+        `${label}[${index}] ${JSON.stringify(token)} is not a valid capability token.`,
+      );
+    }
+    return text;
+  });
+  if (new Set(normalized).size !== normalized.length) {
+    throw new OemBindingError(`${label} must not declare duplicate capability tokens.`);
+  }
+  return normalized;
+}
+
+function validateOemCapabilities(value, bindingPath) {
+  if (value === undefined) return undefined;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new OemBindingError(`${bindingPath}.capabilities must be an object when declared.`);
+  }
+  for (const key of Object.keys(value)) {
+    if (!['modules', 'features'].includes(key)) {
+      throw new OemBindingError(
+        `${bindingPath}.capabilities.${key} is not a declared capability field; use modules or features.`,
+      );
+    }
+  }
+  const modules = normalizeCapabilityTokens(
+    value.modules,
+    `${bindingPath}.capabilities.modules`,
+    OEM_MODULE_CAPABILITY_PATTERN,
+  );
+  const features = normalizeCapabilityTokens(
+    value.features,
+    `${bindingPath}.capabilities.features`,
+    OEM_FEATURE_CAPABILITY_PATTERN,
+  );
+  if (!modules && !features) {
+    throw new OemBindingError(
+      `${bindingPath}.capabilities must declare modules or features when present.`,
+    );
+  }
+  return {
+    ...(modules ? { modules } : {}),
+    ...(features ? { features } : {}),
+  };
+}
+
 function normalizeBrandLocaleMap(value, label) {
   if (value === undefined || value === null) return undefined;
   if (typeof value !== 'object' || Array.isArray(value)) {
@@ -670,6 +755,8 @@ export function validateOemBinding(binding, {
   if (cluster.shared !== undefined && typeof cluster.shared !== 'boolean') {
     throw new OemBindingError(`${bindingPath}.cluster.shared must be a boolean when declared.`);
   }
+
+  const capabilities = validateOemCapabilities(binding.capabilities, bindingPath);
 
   if (!binding.environments || typeof binding.environments !== 'object' || Array.isArray(binding.environments)) {
     throw new OemBindingError(`${bindingPath} must declare an environments object.`);
@@ -916,6 +1003,7 @@ export function validateOemBinding(binding, {
     domainPattern,
     clusterId,
     databaseProfileRef,
+    capabilities,
     issuerService,
     issuerPath,
     repositoryAnchor,
@@ -1077,12 +1165,24 @@ export function oemBindingEnvironmentValues(binding, profileId, {
   const apiBaseUrl = deploymentProfile === 'cloud'
     ? trim(envBinding.apiBaseUrl)
     : standaloneValue();
+  const capabilityModules = normalizeCapabilityTokens(
+    binding.capabilities?.modules,
+    `$binding(${binding.key}).capabilities.modules`,
+    OEM_MODULE_CAPABILITY_PATTERN,
+  );
+  const capabilityFeatures = normalizeCapabilityTokens(
+    binding.capabilities?.features,
+    `$binding(${binding.key}).capabilities.features`,
+    OEM_FEATURE_CAPABILITY_PATTERN,
+  );
   const values = {
     SDKWORK_OEM: binding.key,
     [OEM_DOMAIN_ENV]: binding.brand.primaryDomain,
     SDKWORK_OEM_BRAND_NAME: binding.brand.displayName,
     SDKWORK_OEM_VENDOR_NAME: binding.brand.vendorName,
     SDKWORK_OEM_PRIMARY_DOMAIN: binding.brand.primaryDomain,
+    ...(capabilityModules ? { SDKWORK_OEM_CAPABILITIES_MODULES: capabilityModules.join(';') } : {}),
+    ...(capabilityFeatures ? { SDKWORK_OEM_CAPABILITIES_FEATURES: capabilityFeatures.join(';') } : {}),
     SDKWORK_OEM_DOMAIN_CLASS: trim(binding.domainClass)
       || trim(binding.brand.domainClass)
       || 'family',

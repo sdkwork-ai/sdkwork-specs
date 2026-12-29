@@ -419,11 +419,12 @@ Rules:
 
 Rules:
 
-- The hosted renderer `MUST` follow the matching client root performance architecture: route-level dynamic imports, no forbidden heavy library/admin bundle in the entry graph, explicit vendor chunks, static chunk cycle guard, and the `web-desktop` (PC/pad) or `web-mobile` budgets for its first route. Desktop packaging ships the built renderer under `dist/<profile>/<envAlias>/`; it `MUST NOT` bundle separate unminified/development assets or public source maps.
+- The hosted renderer `MUST` follow the matching client root performance architecture: route-level dynamic imports, route/service/SDK lazy boundaries, no forbidden heavy library/admin bundle in the entry graph, explicit vendor chunks (no broad sibling-repo catch-all chunk), static chunk cycle guard, and the `web-desktop` (PC/pad) or `web-mobile` budgets for its first route. Desktop packaging ships the built renderer under `dist/<profile>/<envAlias>/`; it `MUST NOT` bundle separate unminified/development assets or public source maps.
 - The renderer `MUST` load static assets from the packaged local app resource as immutable local files with the same precompressed/hashed artifact set and CSP-compatible boot shaping; remote origins are limited to the selected deployment's API surfaces. Renderer startup must not wait on host-side native capability calls or local runtime processes beyond the bounded bootstrap sequence.
 - Native host bridge calls `MUST NOT` block the renderer main thread; long-running local operations are async with timeouts and progress/error states, and the renderer shell must paint its loading fallback before host capabilities resolve.
 - Cold start `SHOULD` be <= 3 s on the declared baseline hardware; first route interactive content, route transition, and frame/jank evidence follow `APP_PERFORMANCE_ARCHITECTURE_SPEC.md` §2 and §11. Auto-updates `SHOULD` use compressed/delta artifacts where supported and `MUST` preserve code-signing verification.
 - The host app and renderer `MUST` provide the same bundle-budget verification evidence as browser builds; host security baselines (Electron `contextIsolation`/`sandbox`, Tauri capabilities, Capacitor security defaults, CSP) remain enforced.
+- The desktop root `MUST` declare `specs/performance.spec.json` entries with `architecture: "desktop"`, `kind: "desktop-renderer"` (or `browser-entry` for the hosted web renderer contract) and budget fields `coldStartMsP75` (<= 3000) plus web renderer page-class budgets/renderer evidence fields as applicable, non-empty `lazyBoundaries`, `gateCommand`, and `evidence`; the static performance gate and managed `AGENTS.md` sync check must pass.
 
 ## 7. Config And Runtime Modes
 

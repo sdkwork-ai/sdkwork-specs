@@ -41,8 +41,8 @@ Rules:
 
 - Bootstrap operations `MUST NOT` require dual-token headers.
 - `installations.retrieve` is an authenticated admin read (dual-token) for runtime inspection; it is not part of the bootstrap-body flow and returns redacted `runtimeConfig` (including `[redacted]` for `oauth.relyingParty.clientSecretHash`).
-- Bootstrap body authentication `MUST` use bootstrap operator credentials in the JSON body through `authToken` or username/email/phone plus `password`. Development often uses the platform super-admin account, but the auth profile directory and env keys `MUST NOT` assume that role name.
-- Handlers `MUST` enforce bootstrap-operator checks, per-operation permission codes, and tenant scope before business rules run.
+- Bootstrap body authentication `MUST` use bootstrap developer credentials in the JSON body through `authToken` or username/email/phone plus `password`. Development often uses the platform super-admin account, but the auth profile directory and env keys `MUST NOT` assume that role name.
+- Handlers `MUST` enforce bootstrap-developer checks, per-operation permission codes, and tenant scope before business rules run.
 - Consumers `MUST NOT` hand-craft raw HTTP to these paths when `@sdkwork/iam-application-bootstrap` or generated backend SDK clients are available.
 
 Required permission codes:
@@ -58,7 +58,7 @@ Admin read permission for `installations.retrieve` reuses `iam.installations.upd
 
 ### 2.1 Authenticated Tenant Application Administration
 
-Backend-admin browser surfaces must not collect or forward bootstrap operator credentials. Tenant
+Backend-admin browser surfaces must not collect or forward bootstrap developer credentials. Tenant
 application management in those surfaces uses a separate dual-token operation family that reuses
 the canonical installation domain service and permission codes:
 
@@ -74,7 +74,7 @@ the canonical installation domain service and permission codes:
 Rules:
 
 - These operations require the standard backend-admin dual-token request context and tenant
-  isolation. Platform operators may target another tenant only through the governed platform
+  isolation. Platform developers may target another tenant only through the governed platform
   tenant access rule.
 - Management provisioning takes the same deploy-application attributes (`deployApplicationId`,
   `applicationType`, `instanceKey`, `displayName`, `environment`, `accessPermissions`,
@@ -182,13 +182,13 @@ Bootstrap has two different principals and they must not be conflated:
 
 | Principal | Purpose | Allowed lifetime |
 | --- | --- | --- |
-| Bootstrap operator | Provisions/enables the installation and issues initial access credentials | Operational action only; credentials come from a secret store or interactive operator auth |
+| Bootstrap developer | Provisions/enables the installation and issues initial access credentials | Operational action only; credentials come from a secret store or interactive developer auth |
 | Application bootstrap owner | First tenant/organization owner or invite target for the new application | Runtime subject with ordinary `org_admin` or application-owned owner role, never implicit platform authority |
 
 Rules:
 
-- Production bootstrap `MUST NOT` create a live `platform_super_admin` user, default password, default API key, or unbounded bootstrap token.
-- Production bootstrap owner creation `MUST` use an explicit owner subject, invitation, or operator-approved binding in the deployment profile. Demo defaults are allowed only in dev/test profiles.
+- Production bootstrap `MUST NOT` create a `platform_super_admin` user with a default/static password, default API key, or unbounded bootstrap token. The default system installation's canonical system accounts are provisioned only by §6.3 with a per-installation cryptographically generated password whose plaintext is delivered solely through the restricted local initial-credential log; consumer application bootstrap still follows the explicit owner subject/invitation rule below.
+- Production bootstrap owner creation `MUST` use an explicit owner subject, invitation, or developer-approved binding in the deployment profile. Demo defaults are allowed only in dev/test profiles.
 - `backend.accessTokenPermissionScope` is a bootstrap transport allowlist. It `MUST` be minimal, standard-formatted, and limited to credential-entry/pre-login or explicitly documented bootstrap calls. It must not duplicate entire module catalogs.
 - `backend.accessPermissionGroups` links the application's capability groups; the effective
   installation access set is `accessPermissions ∪ expand(accessPermissionGroups)` against the
@@ -235,55 +235,56 @@ Rules:
 - Embedded bootstrap `MUST` derive `instance_key` through `tenant_application_instance_key(runtime_app_id, environment)` so installations do not collide with platform defaults such as `default`.
 - Embedded bootstrap `MUST` upsert installations by stable row id and reconcile the deploy application anchor, runtime app id, and instance-key conflicts before enable.
 
-### 5.2 Bootstrap Operator Auth Profile
+### 5.2 Bootstrap Developer Auth Profile
 
-Bootstrap operator credentials are operational secrets. They `MUST NOT` live in tracked manifests, `.env.example`, or repository scripts.
+Bootstrap developer credentials are operational secrets. They `MUST NOT` live in tracked manifests, `.env.example`, or repository scripts.
 
 | Location | Purpose |
 | --- | --- |
-| `~/.sdkwork/iam-bootstrap/<oem-domain>/<lifecycle>.json` | Canonical OEM-domain-grouped operator auth profile when `SDKWORK_OEM_DOMAIN` is selected (`username`, `email`, `password`, optional `authToken`) |
+| `~/.sdkwork/iam-bootstrap/<oem-domain>/<lifecycle>.json` | Canonical OEM-domain-grouped developer auth profile when `SDKWORK_OEM_DOMAIN` is selected (`username`, `email`, `password`, optional `authToken`, optional `accountKind`/`developerType`). Usernames `developer` (system) and `open_developer` (open-platform) classify without metadata; any other username `MUST` declare `accountKind`/`developerType`, and non-developer accounts (`admin`, `ops`, `finance`, `content_operator`, `publisher`, legacy `operator`) are rejected by the developer tooling |
 | `~/.sdkwork/iam-bootstrap/<lifecycle>.json` | Single-identity/legacy flat profile only; MUST NOT be read when an OEM domain is selected |
 | `~/.sdkwork/users/<stem>.json` | Legacy fallback only; `super-admin` stem is retired as the primary path |
-| `SDKWORK_IAM_BOOTSTRAP_OPERATOR_USERNAME` / `SDKWORK_IAM_BOOTSTRAP_OPERATOR_PASSWORD` | Process env override for CI or one-shot commands |
-| `SDKWORK_IAM_BOOTSTRAP_OPERATOR_PROFILE` | Selects a profile file stem under `iam-bootstrap/` (or `iam-bootstrap/<domain>/` when the OEM domain is selected) |
+| `SDKWORK_IAM_BOOTSTRAP_DEVELOPER_USERNAME` / `SDKWORK_IAM_BOOTSTRAP_DEVELOPER_PASSWORD` | Process env override for CI or one-shot commands |
+| `SDKWORK_IAM_BOOTSTRAP_DEVELOPER_PROFILE` | Selects a profile file stem under `iam-bootstrap/` (or `iam-bootstrap/<domain>/` when the OEM domain is selected) |
 
 Rules:
 
 - The canonical loader is `@sdkwork/iam-application-bootstrap` `loadBootstrapAuthProfileFromHome(...)`. Application and workspace scripts `MUST NOT` fork profile resolution or hard-code `~/.sdkwork/users/super-admin.json` as the primary source.
 - Rust embedded IAM startup `MUST` read the same `iam-bootstrap` directory through `sdkwork-iam-web-adapter` bootstrap auth helpers.
-- Local operator profiles `MUST` be partitioned by OEM domain: when `SDKWORK_OEM_DOMAIN` is set, both the TypeScript and Rust loaders read only `iam-bootstrap/<normalized-domain>/<lifecycle|profile>.json`. They `MUST NOT` fall back to the flat `iam-bootstrap/<stem>.json` or legacy users directory, and `MUST NOT` read another domain's directory. A missing profile in the selected domain is an operator error (the token/registration lane MUST fail closed), never an invitation to use a fixture or a sibling domain's operator.
+- Local developer profiles `MUST` be partitioned by OEM domain: when `SDKWORK_OEM_DOMAIN` is set, both the TypeScript and Rust loaders read only `iam-bootstrap/<normalized-domain>/<lifecycle|profile>.json`. They `MUST NOT` fall back to the flat `iam-bootstrap/<stem>.json` or legacy users directory, and `MUST NOT` read another domain's directory. A missing profile in the selected domain is a developer error (the token/registration lane MUST fail closed), never an invitation to use a fixture or a sibling domain's developer.
 - The domain is normalized exactly as the OEM resolver does (lowercase; DNS-label characters only; no path separators, empty labels, `..`, leading/trailing dot, scheme, port, or wildcard). An invalid `SDKWORK_OEM_DOMAIN` is an error, not a path fragment.
-- Per-domain operator profiles remain secrets outside every checkout; they are not part of the domain-named surface-config set and must not be copied into an artifact.
+- Per-domain developer profiles remain secrets outside every checkout; they are not part of the domain-named surface-config set and must not be copied into an artifact.
+- Application access-token generation, default `TENANT`/`ORGANIZATION` registration and OEM workspace token sync `MUST` use a system developer profile (`developer` / `developerType=system` / `accountKind=developer`). An open-platform developer profile (`open_developer` / `developerType=open-platform`) is accepted only for `USER`-owned applications associated with its own user id; passing it to tenant-level token or registration lanes `MUST` fail closed. Legacy `operator` profiles `MUST` be rejected until migrated to the system `developer` account.
 - Development identity defaults: username `admin`, email `admin@sdkwork.com`. Passwords `MUST` stay in the ignored home profile file.
 - The server login policy defaults to invite-free login: the IAM invite policy stores
   `login_required=false` (and the Rust `InvitePolicy::default()` keeps it false), so an ordinary
   account does not need an invite code to log in by default. This login-free default `MUST NOT`
-  be treated as an operator-credential fallback: OEM token refresh/registration still requires
-  the domain-local operator profile and `MUST` fail when it is absent.
+  be treated as a developer-credential fallback: OEM token refresh/registration still requires
+  the domain-local developer profile and `MUST` fail when it is absent.
 - Batch bootstrap and token ensure `MUST` map workspace profile aliases (`dev`, `test`, `staging`, `prod`) to lifecycle names (`development`, `test`, `staging`, `production`) before selecting profile files.
 
 ### 5.3 Lifecycle Access Token Ensure
 
-Start, build, test, check, verify, and clean commands that call protected app-api or backend-api surfaces `MUST` resolve `SDKWORK_ACCESS_TOKEN` before spawning child processes. The public application access token defined by `APP_ACCESS_TOKEN_SPEC.md` is the primary source and is committed in every per-scope env file; a missing or mismatched public token fails the command. Private operator bootstrap credentials are a fallback for CLI/development tooling only.
+Start, build, test, check, verify, and clean commands that call protected app-api or backend-api surfaces `MUST` resolve `SDKWORK_ACCESS_TOKEN` before spawning child processes. The public application access token defined by `APP_ACCESS_TOKEN_SPEC.md` is the primary source and is committed in every per-scope env file; a missing or mismatched public token fails the command. Private developer bootstrap credentials are a fallback for CLI/development tooling only.
 
 Resolution order:
 
 1. The selected profile's committed per-scope env file `SDKWORK_ACCESS_TOKEN` (public application access token; primary).
-2. Process env when the token is reusable: a signed operator credential, or a local fixture JWT where the selected lifecycle permits one.
-3. The user-private credential bundle: `~/.sdkwork/<application-code>/credentials/<profile-id>.json` (§5.4.1). No repository env file carries a private operator token; a composed name such as `.env.<deployment-profile>.<lifecycle>.bootstrap.local` `MUST` be rejected with a diagnostic naming the bundle, never read.
+2. Process env when the token is reusable: a signed developer credential, or a local fixture JWT where the selected lifecycle permits one.
+3. The user-private credential bundle: `~/.sdkwork/<application-code>/credentials/<profile-id>.json` (§5.4.1). No repository env file carries a private developer token; a composed name such as `.env.<deployment-profile>.<lifecycle>.bootstrap.local` `MUST` be rejected with a diagnostic naming the bundle, never read.
 4. Legacy unscoped registration output `.sdkwork.local.env`, only when its token validates for the selected lifecycle and deployment identity.
-5. IAM application bootstrap through `@sdkwork/iam-application-bootstrap` `ensureRepoBootstrapAccessToken(...)` when bootstrap operator credentials exist.
+5. IAM application bootstrap through `@sdkwork/iam-application-bootstrap` `ensureRepoBootstrapAccessToken(...)` when bootstrap developer credentials exist.
 6. Credential-entry fixture generation through `@sdkwork/iam-credential-entry/node-bootstrap` for `development`, or an isolated `test` runner with the explicit test-generation opt-in and a loopback gateway.
 
-Remote gateway backends `MUST` reject `alg:none` fixture JWTs in `staging` and `production`. Operators `SHOULD` register a real token through IAM bootstrap or supply a signed JWT from a secret store for any shared or remote gateway; a development fixture is disposable and expires within 24 hours.
+Remote gateway backends `MUST` reject `alg:none` fixture JWTs in `staging` and `production`. Developers `SHOULD` register a real token through IAM bootstrap or supply a signed JWT from a secret store for any shared or remote gateway; a development fixture is disposable and expires within 24 hours.
 
 ### 5.4 Per-Repository Access Token Reuse And Regeneration
 
-Each independent Git repository owns its private operator bootstrap credential (where a lifecycle lane still uses one). A multi-surface repository `MAY` own one private operator credential per manifest-bearing application root when those surfaces declare distinct `backend.appId` values. Private operator credentials `MUST NOT` be shared between repositories, between lifecycle environments, between deployment profiles, or between surfaces with different application identities.
+Each independent Git repository owns its private developer bootstrap credential (where a lifecycle lane still uses one). A multi-surface repository `MAY` own one private developer credential per manifest-bearing application root when those surfaces declare distinct `backend.appId` values. Private developer credentials `MUST NOT` be shared between repositories, between lifecycle environments, between deployment profiles, or between surfaces with different application identities.
 
 The **public application access token** is a different credential class and is
 governed by `APP_ACCESS_TOKEN_SPEC.md`: it is committed in every per-scope env
-file, is unique per application root and profile, and is not a private operator
+file, is unique per application root and profile, and is not a private developer
 bootstrap credential. This section's private cache, reuse, and regeneration rules
 do not apply to it.
 
@@ -300,13 +301,13 @@ do not apply to it.
 | Write discipline | Writers `MUST` write a temporary file in the same directory and rename it over the target. Readers `MUST` never observe a partially written bundle. |
 | Scope | Exactly one active token per manifest root (repository root or `apps/<surface>` application root), profile id, backend origin, and manifest `backend.appId` |
 
-A private operator bootstrap credential `MUST` live only in the user-private store. The public application access token is separate: it lives in the app root's committed per-scope env file and is resolved by `APP_ACCESS_TOKEN_SPEC.md`; a repository that resolves a private operator token from a workspace-level shared file is non-conforming.
+A private developer bootstrap credential `MUST` live only in the user-private store. The public application access token is separate: it lives in the app root's committed per-scope env file and is resolved by `APP_ACCESS_TOKEN_SPEC.md`; a repository that resolves a private developer token from a workspace-level shared file is non-conforming.
 
 #### 5.4.2 Reuse Contract
 
 Before any IAM provisioning, fixture signing, or artifact write, the resolver `MUST` inspect every candidate token and reuse the first one that satisfies all of these conditions:
 
-- It is non-empty. A token that is not a three-part JWT is treated as an opaque operator-supplied value and is reused without rewriting; the runtime JWT parser still rejects it if the backend requires a JWT.
+- It is non-empty. A token that is not a three-part JWT is treated as an opaque developer-supplied value and is reused without rewriting; the runtime JWT parser still rejects it if the backend requires a JWT.
 - `exp` is absent or the current time is earlier than `exp` minus the configured clock skew. Implementations `MUST` use a skew of at least 60 seconds and `SHOULD` use 300 seconds.
 - `nbf` is absent or already satisfied.
 - The `environment` claim, when present on a JWT, normalizes to the selected lifecycle (`dev`/`local` normalize to `development`, `prod` to `production`) and matches it. A JWT that omits the claim cannot be scope-validated for that dimension and is treated as opaque.
@@ -336,10 +337,10 @@ Regeneration is an exception, not the per-start default. A resolver `MUST` regen
 - the token claims contradict the selected lifecycle, manifest application identity, or tenant/organization,
 - the artifact metadata records a different backend origin,
 - the token is a fixture that the selected environment may not use,
-- an operator explicitly passes `--refresh` / `refresh: true`, or
+- a developer explicitly passes `--refresh` / `refresh: true`, or
 - IAM revokes or rotates the credential and the next authenticated request fails with the declared credential error.
 
-On regeneration the resolver `MUST` use the same repository, deployment profile, and lifecycle scope, replace only that scope's artifact, and `MUST NOT` delete or overwrite another environment's artifact. If operator credentials allow IAM application bootstrap, that path runs before fixture generation. `staging` and `production` `MUST` fail closed instead of generating a fixture.
+On regeneration the resolver `MUST` use the same repository, deployment profile, and lifecycle scope, replace only that scope's artifact, and `MUST NOT` delete or overwrite another environment's artifact. If developer credentials allow IAM application bootstrap, that path runs before fixture generation. `staging` and `production` `MUST` fail closed instead of generating a fixture.
 
 #### 5.4.4 Concurrency And Diagnostics
 
@@ -357,7 +358,7 @@ Rules:
 - Packaging `MUST NOT` register, provision, enable, sign, generate a fixture, refresh, or rewrite a credential, and `MUST NOT` read `~/.sdkwork/<application-code>/credentials/` or `SDKWORK_IAM_BOOTSTRAP_*`. The private cache is a CLI/resolve-phase input only and `MUST` stay out of every packaged artifact.
 - The embedded token `MUST` be the committed public application access token, byte-identical to the value in the selected per-scope file. Packaging copies it; it never normalizes, re-signs, or re-encodes it.
 - A missing, empty, malformed, or identity-mismatched token `MUST` fail the packaging command before the platform packaging step, with a diagnostic naming the app root, the profile file, the profile id, and the canonical materializer command (`node <sdkwork-specs>/tools/materialize-client-env.mjs --root <repository>`). It `MUST NOT` warn and continue.
-- The packaged artifact `MUST NOT` carry a private release environment file, an operator bootstrap credential, a session access token, an auth token, a refresh token, or a provider API key (`ENVIRONMENT_SPEC.md` §6.1.1).
+- The packaged artifact `MUST NOT` carry a private release environment file, a developer bootstrap credential, a session access token, an auth token, a refresh token, or a provider API key (`ENVIRONMENT_SPEC.md` §6.1.1).
 - Diagnostics `MUST` follow the §5.4.4 shape — repository, lifecycle, source file, outcome (`present`, `absent`) — and `MUST NOT` include the token value.
 - Verification `MUST` cover the three packaging cases: a complete identity-matched token is embedded unchanged, a missing or mismatched token fails with the materializer hint, and the built artifact carries no private credential of any kind.
 
@@ -476,7 +477,7 @@ Rules:
 The repository script above is for an application's own development/release console. A
 deployment that owns a composed IAM database (for example the all-in-one
 `sdkwork-api-cloud-gateway`) additionally `MUST` expose account administration commands in its
-deployment binary, so an operator can create the canonical accounts and rotate one password
+deployment binary, so a developer can create the canonical accounts and rotate one password
 without running the whole database seed pipeline or editing SQL by hand:
 
 ```text
@@ -485,13 +486,41 @@ without running the whole database seed pipeline or editing SQL by hand:
 <deployment-binary> --account-status <kind>
 ```
 
-The canonical initial kinds are `admin` (platform super administrator), `manager` (organization
-manager) and `operator` (operations administrator). They `MUST` resolve from one account
+The canonical account kinds are:
+
+| Kind | Username | Purpose | Canonical roles (tenant scope unless noted) |
+| --- | --- | --- | --- |
+| `admin` | `admin` | platform super administrator | `org_admin` (organization scope), `platform_super_admin`, `app_user` |
+| `manager` | `manager` | organization manager | `org_admin`, `app_user` |
+| `developer` | `developer` | built-in system developer; operates every application and bootstrap capability | `platform_developer`, `app_user` |
+| `open_developer` | `open_developer` | open-platform developer; operates only applications associated with its own user id | `open_platform_developer`, `app_user` |
+| `publisher` | `publisher` | application release publisher | `app_publisher` |
+| `ops` | `ops` | system operations account (runtime, audit and deployment operations) | `platform_ops`, `app_user` |
+| `finance` | `finance` | default finance operator (billing, settlement, payment, invoice, revenue) | `platform_finance`, `app_user` |
+| `content_operator` | `content_operator` | default content operations account (content / catalog / app metadata entry and edit) | `platform_content_operator`, `app_user` |
+
+The historical role/account name `operator` is retired and `MUST NOT` be provisioned or accepted as
+an account kind; its former identity converges to the built-in system `developer` account and its
+local profile material moves to developer naming. The accounts `MUST` resolve from one account
 descriptor registry owned by `sdkwork-iam-bootstrap` (or the equivalent IAM bootstrap library):
 kind, canonical username/email/display name, tenant/organization membership kinds, and the role
 binding profile are declared together. Adding a future subject `MUST` be a descriptor and
 role-binding-profile addition in that registry; a deployment host or tool `MUST NOT` duplicate
 account SQL or hard-code a second list of usernames.
+
+Developer authority is enforced server-side, never by client convention:
+
+- `platform_developer` is the system developer role: it can operate every application, application
+  token, installation, credential and deployment capability of the tenant without the super-admin
+  `*` grant.
+- `open_platform_developer` can operate only applications associated with its own user
+  (`USER` ownership with `owner_user_id` equal to the developer's user id). It `MUST NOT` issue
+  credentials for another user's, an organization's or a tenant-wide application.
+- `platform_ops`, `platform_finance` and `platform_content_operator` carry only their operational
+  capability families; finance and content operators never gain platform administration, app
+  registration or bootstrap permissions implicitly.
+- The baseline `app_user` role `MUST NOT` include `iam.app_tokens.create`; application access token
+  exchange requires developer classification (see `APP_ACCESS_TOKEN_SPEC.md` §8).
 
 Rules:
 
@@ -510,9 +539,10 @@ Rules:
   `locked_until = NULL`, and `MUST` read the stored credential back and verify it against the
   requested password with IAM's Argon2id parameters before reporting success. The same
   lockout-clearing rule applies to bootstrap password rotation in the seeds.
-- The names `admin`, `operator`, `manager`, their usernames, ids and roles are the canonical
-  IAM subjects, not a new privilege model. `admin` keeps its super-admin grant; `operator`
-  keeps its platform system-admin role without `platform_super_admin`.
+- The canonical account names and usernames above are the IAM subjects, not a new privilege
+  model. `admin` keeps its super-admin grant; `developer` holds `platform_developer` without
+  `platform_super_admin`; each operational account holds only its declared role family and never
+  inherits another subject's bootstrap secret.
 - `--account-status <kind>` is redacted evidence (kind, username, existence, whether a password
   credential exists). It never prints a hash, token or password.
 - These commands require an already migrated/initialized IAM schema and a reachable PostgreSQL
@@ -521,9 +551,61 @@ Rules:
   tenant or another OEM domain.
 - Running the command inside the deployed container (for example through
   `ssh ubuntu@api.<brand.primaryDomain>` and the deployment's normal container entry) is
-  permitted; the deployment config selects the authoritative IAM database. The operator
-  credential created by this command is then written to the domain-isolated local operator
+  permitted; the deployment config selects the authoritative IAM database. The developer
+  credential created by this command is then written to the domain-isolated local developer
   profile path from §5.2, never to a shared flat file or source control.
+
+### 6.3 Default System Account Initialization And Initial Credential Delivery
+
+Default system installation (database lifecycle `seed` / `bootstrap` / `init` followed by the
+IAM post-bootstrap account hook) `MUST` initialize **every** canonical system account declared
+by the deployment account descriptor registry: `admin` (platform super administrator),
+`manager` (organization manager), `developer` (system developer), `open_developer` (open-platform
+developer), `ops` (system operations), `finance` (finance operator), `content_operator`
+(content operator), and `publisher` (application publisher). Each account receives only its
+declared canonical role set; no account inherits another subject's password or privilege.
+
+Rules:
+
+- Seed SQL, tracked manifests, source code, and repository env files `MUST NOT` contain system
+  account passwords, password hashes, or fixed default credentials. `iam_credential` stores only
+  the Argon2id password hash generated by the bootstrap path.
+- When the account does not yet have an active password credential and no explicit bootstrap
+  password environment variable is provided, the initializer `MUST` generate a unique
+  cryptographically random password per account (at least 128 bits of entropy, at least 20
+  characters, mixed upper/lower/digit/symbol classes) using the OS CSPRNG at initialization
+  time. Explicit environment overrides are optional automation inputs only and `MUST` never be
+  written to the initial-credential log.
+- Generated plaintext passwords `MUST` be appended only to the local restricted initial-credential
+  log file `bootstrap-credentials.log` in the resolved log directory
+  (`SDKWORK_IAM_LOG_DIR`, or the canonical user-private log directory from
+  `RUNTIME_DIRECTORY_SPEC.md`; an explicit file override may use
+  `SDKWORK_IAM_BOOTSTRAP_CREDENTIAL_LOG`). On POSIX the directory `MUST` be `0700` and the file
+  `0600`; the record is JSON Lines with account kind, username, user id, tenant/organization,
+  roles, password, and a notice to rotate/remove the credential after first login.
+- Generated plaintext passwords `MUST NOT` appear in standard stdout/stderr logs, API responses,
+  error responses, audit detail, security-event detail, metrics, traces, tracked files, or
+  packaged artifacts. Standard logs may name the credential log path and that initial credentials
+  were generated, but never the secret value or its hash.
+- The bootstrap initializer `MUST` write redacted `iam_audit_event`
+  (`action = iam.bootstrap.system_account.provisioned`, resource type `iam_user`) and
+  `iam_security_event` (`event_type = bootstrap.system_account.provisioned`) evidence for each
+  provisioned system account with account kind, username, roles, tenant, and
+  `credentialGenerated`/`credentialLogWritten` flags. The evidence `MUST NOT` include the
+  password, credential hash, token, or full secret payload.
+- Initialization `MUST` be idempotent and non-rotating: an account that already has an active
+  password credential is reported as existing, its password is never silently changed, and no
+  new initial-credential log record is written. Password rotation uses the explicit governed
+  recovery/account-password command path and its own secret delivery policy.
+- The explicit known bootstrap password overrides (`SDKWORK_IAM_SUPER_ADMIN_PASSWORD` /
+  `SDKWORK_IAM_BOOTSTRAP_PASSWORD` for `admin`, `SDKWORK_IAM_MANAGER_PASSWORD` /
+  `SDKWORK_IAM_BOOTSTRAP_PASSWORD` for `manager`, and each operational account's own
+  `SDKWORK_IAM_<ACCOUNT>_PASSWORD`) remain separate per subject; an operational account
+  `MUST NOT` fall back to the super-admin or shared bootstrap secret.
+- Operators `MUST` read the initial credential log only from the local host/container during
+  installation, change every generated password on first login, and restrict or remove the log
+  file after handover. The log file `MUST NOT` be exposed through a web endpoint, shipped in an
+  artifact, or included in external diagnostic exports.
 
 ## 7. Verification
 
@@ -569,7 +651,7 @@ Each embedded IAM repository `MUST` provide `scripts/dev/*-iam-application-boots
 - [ ] For embedded standalone/installer runtimes, delegate to `sdkwork-iam-embedded-application-bootstrap` instead of local SQL/bootstrap copies.
 - [ ] Document `admin:bootstrap:app`, `env:token:ensure`, or approved `sdkwork-app` lifecycle wiring in the app runbook.
 - [ ] Keep one environment-scoped bootstrap artifact per repository and verify that a second start reuses it without provisioning or regenerating.
-- [ ] Store bootstrap operator credentials under `~/.sdkwork/iam-bootstrap/<oem-domain>/<lifecycle>.json` (single-identity: `<lifecycle>.json`) or approved secret store; do not commit passwords, and when an OEM domain is selected do not accept a flat or sibling-domain file.
+- [ ] Store bootstrap developer credentials under `~/.sdkwork/iam-bootstrap/<oem-domain>/<lifecycle>.json` (single-identity: `<lifecycle>.json`) or approved secret store; do not commit passwords, and when an OEM domain is selected do not accept a flat or sibling-domain file.
 - [ ] Run `check-iam-application-bootstrap-standard.mjs` before merge.
 - [ ] For embedded IAM runtimes, run `audit-iam-embedded-bootstrap-workspace.mjs` and the repository `*-iam-application-bootstrap-standard.test.mjs` governance test before merge.
 - [ ] Run `@sdkwork/iam-application-bootstrap` contract tests when the framework package is present in the workspace.

@@ -108,4 +108,23 @@ assert.match(
 const validation = validateDatabaseFramework(root);
 assert.equal(validation.ok, true, validation.failures.join('\n'));
 
+// Aligning an active locale must materialize its profile locale entry and locale set,
+// so a future locale activation cannot leave profiles.*.locales incomplete.
+const seedManifestPath = path.join(root, 'database/seeds/seed.manifest.json');
+const seedManifest = JSON.parse(fs.readFileSync(seedManifestPath, 'utf8'));
+seedManifest.activeLocales = ['zh-CN', 'en-US'];
+delete seedManifest.profiles.standard.locales['zh-CN'];
+fs.writeFileSync(seedManifestPath, `${JSON.stringify(seedManifest, null, 2)}\n`, 'utf8');
+alignDatabaseLayout(root, {});
+const alignedSeedManifest = JSON.parse(fs.readFileSync(seedManifestPath, 'utf8'));
+assert.deepEqual(alignedSeedManifest.profiles.standard.locales['zh-CN'], []);
+assert.deepEqual(alignedSeedManifest.profiles.standard.locales['en-US'], []);
+assert.equal(alignedSeedManifest.localeSets['en-US'].checksum.startsWith('sha256:'), true);
+const validationAfterLocaleAlign = validateDatabaseFramework(root);
+assert.equal(
+  validationAfterLocaleAlign.ok,
+  true,
+  validationAfterLocaleAlign.failures.join('\n'),
+);
+
 process.stdout.write('align-database-framework-workspace.test.mjs passed\n');

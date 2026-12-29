@@ -9,7 +9,7 @@
  * The public application access token matrix is still materialized locally by
  * `materialize-client-env.mjs` and must name the OEM domain. This tool is the
  * separate signed runtime credential path: it resolves the OEM domain binding,
- * requires that domain's local operator credential, logs into the binding's
+ * requires that domain's local developer credential, logs into the binding's
  * `iamBaseUrl`, and calls its `cluster.tokenIssuer.appAccessTokenPath`
  * (`appAccessTokens.create`) for the selected surface anchors. It writes the
  * returned signed token to a domain-isolated private directory; it never edits
@@ -33,12 +33,20 @@ import {
   OEM_DOMAIN_ENV,
   resolveReleaseOem,
 } from './oem-binding.mjs';
-import { loadOemOperatorProfile, requireOemOperatorProfile } from './lib/oem-operator-profile.mjs';
+import {
+  classifyDeveloperIdentity,
+  loadOemDeveloperProfile,
+  requireOemDeveloperProfile,
+  requireSystemDeveloperIdentity,
+} from './lib/oem-developer-profile.mjs';
 
 const DEFAULT_ENVIRONMENT = 'production';
-const DEFAULT_OPERATOR_APP_ID = 'sdkwork-iam';
+const DEFAULT_DEVELOPER_APP_ID = 'sdkwork-iam';
 const DEFAULT_TIMEOUT_MS = 10_000;
 const DEFAULT_MAX_ATTEMPTS = 2;
+const DEFAULT_TOKEN_REQUEST_MAX_ATTEMPTS = 5;
+const DEFAULT_TOKEN_REQUEST_RETRY_MS = 1000;
+const MAX_TOKEN_REQUEST_RETRY_MS = 20_000;
 
 function trim(value) {
   return String(value ?? '').trim();
@@ -51,10 +59,10 @@ function parseArgs(argv) {
     environment: DEFAULT_ENVIRONMENT,
     deploymentProfile: 'cloud',
     surfaceIds: [],
-    operatorProfile: '',
+    developerProfile: '',
     username: '',
     password: '',
-    operatorAppId: '',
+    developerAppId: '',
     outputDir: '',
     dryRun: false,
     json: false,
@@ -75,14 +83,15 @@ function parseArgs(argv) {
     }
     if ([
       '--root', '--oem-domain', '--environment', '--deployment-profile',
-      '--operator-profile', '--username', '--password', '--operator-app-id', '--output-dir',
+      '--developer-profile', '--username', '--password', '--developer-type', '--account-kind',
+      '--developer-app-id', '--output-dir',
     ].includes(token)) {
       const value = trim(argv[index + 1]);
       if (!value) throw new Error(`${token} requires a value.`);
       const key = token === '--oem-domain' ? 'oemDomain'
         : token === '--deployment-profile' ? 'deploymentProfile'
-          : token === '--operator-profile' ? 'operatorProfile'
-            : token === '--operator-app-id' ? 'operatorAppId'
+          : token === '--developer-profile' ? 'developerProfile'
+            : token === '--developer-app-id' ? 'developerAppId'
               : token === '--output-dir' ? 'outputDir'
                 : token.slice(2);
       options[key] = value;
@@ -98,15 +107,22 @@ function defaultOutputDirectory(domain, key, environment) {
   return path.join(os.homedir(), '.sdkwork', 'oem-access-tokens', domain, key, environment);
 }
 
-function resolveOperatorCredential(options, env) {
+function resolveDeveloperCredential(options, env) {
   const explicitUsername = trim(options.username);
   const explicitPassword = trim(options.password);
   if (explicitUsername && explicitPassword) {
+    const identity = classifyDeveloperIdentity({
+      username: explicitUsername,
+      developerType: options.developerType,
+      accountKind: options.accountKind,
+      source: 'explicit developer options',
+    });
     return {
       username: explicitUsername,
       password: explicitPassword,
-      authToken: trim(env.SDKWORK_IAM_BOOTSTRAP_OPERATOR_AUTH_TOKEN)
-        || trim(env.SDKWORK_IAM_BOOTSTRAP_AUTH_TOKEN),
+      authToken: trim(env.SDKWORK_IAM_BOOTSTRAP_DEVELOPER_AUTH_TOKEN),
+      developerType: identity.developerType,
+      accountKind: identity.accountKind,
       source: 'explicit-options',
     };
   }
@@ -116,40 +132,53 @@ function resolveOperatorCredential(options, env) {
     environment: options.environment,
     deploymentProfile: options.deploymentProfile,
     profileId: `${options.deploymentProfile}.${options.environment}`,
-    profileName: options.operatorProfile,
+    profileName: options.developerProfile,
   };
-  // A domain-local operator profile wins over ambient bootstrap env vars: a
+  // A domain-local developer profile wins over ambient bootstrap env vars: a
   // process-wide env credential must not override the selected OEM's own
-  // operator directory. The env fallback remains for CI one-shot use only when
-  // no domain profile exists.
-  const loaded = loadOemOperatorProfile(profileOptions);
+  // developer directory. The env fallback remains for CI one-shot use only when
+  // no domain profile exists and names the developer-owned variables only.
+  const loaded = loadOemDeveloperProfile(profileOptions);
   if (loaded) {
     return {
       username: loaded.username,
       password: loaded.password,
       authToken: loaded.authToken
-        || trim(env.SDKWORK_IAM_BOOTSTRAP_OPERATOR_AUTH_TOKEN)
-        || trim(env.SDKWORK_IAM_BOOTSTRAP_AUTH_TOKEN),
+        || trim(env.SDKWORK_IAM_BOOTSTRAP_DEVELOPER_AUTH_TOKEN),
+      developerType: loaded.developerType,
+      accountKind: loaded.accountKind,
       source: loaded.path,
-      operatorProfilePath: loaded.path,
+      developerProfilePath: loaded.path,
     };
   }
-  const username = trim(env.SDKWORK_IAM_BOOTSTRAP_OPERATOR_USERNAME)
-    || trim(env.SDKWORK_IAM_BOOTSTRAP_USERNAME);
-  const password = trim(env.SDKWORK_IAM_BOOTSTRAP_OPERATOR_PASSWORD)
-    || trim(env.SDKWORK_IAM_BOOTSTRAP_PASSWORD);
-  const authToken = trim(env.SDKWORK_IAM_BOOTSTRAP_OPERATOR_AUTH_TOKEN)
-    || trim(env.SDKWORK_IAM_BOOTSTRAP_AUTH_TOKEN);
+  const username = trim(env.SDKWORK_IAM_BOOTSTRAP_DEVELOPER_USERNAME);
+  const password = trim(env.SDKWORK_IAM_BOOTSTRAP_DEVELOPER_PASSWORD);
+  const authToken = trim(env.SDKWORK_IAM_BOOTSTRAP_DEVELOPER_AUTH_TOKEN);
   if (username && password) {
-    return { username, password, authToken, source: 'explicit-env' };
+    const identity = classifyDeveloperIdentity({
+      username,
+      developerType: options.developerType,
+      accountKind: options.accountKind,
+      source: 'developer environment credentials',
+    });
+    return {
+      username,
+      password,
+      authToken,
+      developerType: identity.developerType,
+      accountKind: identity.accountKind,
+      source: 'explicit-env',
+    };
   }
-  const missing = requireOemOperatorProfile(profileOptions);
+  const missing = requireOemDeveloperProfile(profileOptions);
   return {
     username: missing.username,
     password: missing.password,
     authToken: missing.authToken || authToken,
+    developerType: missing.developerType,
+    accountKind: missing.accountKind,
     source: missing.path,
-    operatorProfilePath: missing.path,
+    developerProfilePath: missing.path,
   };
 }
 
@@ -162,16 +191,73 @@ function atomicPrivateWrite(filePath, content) {
   if (existsSync(filePath)) chmodSync(filePath, 0o600);
 }
 
+/**
+ * Mint the developer management session used by OEM access-token issuance.
+ *
+ * The workspace tool mints one session per `(domain, environment, developer,
+ * endpoints)` and reuses it across modules, so a 91-module sync does not repeat
+ * the bootstrap-credential and password-login round trips.
+ * @param options - developer credential, endpoints, and scope
+ * @returns `{ accessToken, authToken }`
+ */
+export async function mintOemDeveloperManagementSession({
+  iamBaseUrl = '',
+  deployBaseUrl = '',
+  username = '',
+  password = '',
+  authToken = '',
+  developerAppId = '',
+  tenantId = '100001',
+  organizationId = '0',
+  deviceId = '',
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+  maxAttempts = DEFAULT_MAX_ATTEMPTS,
+  fetchImpl = null,
+} = {}) {
+  const origin = trim(iamBaseUrl);
+  if (!origin) throw new Error('OEM developer management-session mint requires iamBaseUrl.');
+  if (!trim(username) || !trim(password)) {
+    throw new Error(
+      'OEM developer management-session mint needs username/password developer credentials; '
+      + 'authToken-only credentials cannot mint the management session.',
+    );
+  }
+  const client = createBootstrapCredentialClient({
+    iamBaseUrl: origin,
+    deployBaseUrl: trim(deployBaseUrl),
+    username: trim(username),
+    password: trim(password),
+    authToken: trim(authToken),
+    appId: trim(developerAppId) || DEFAULT_DEVELOPER_APP_ID,
+    tenantId: trim(tenantId) || '100001',
+    organizationId: trim(organizationId) || '0',
+    deviceId: trim(deviceId) || 'sdkwork-oem-access-token-refresh',
+    timeoutMs,
+    maxAttempts,
+  }, ...(fetchImpl ? [{ fetchImpl }] : []));
+  const deploy = await client.mintDeployCredential();
+  const management = await client.mintManagementSession();
+  return {
+    accessToken: trim(management.accessToken),
+    authToken: trim(management.authToken),
+    deployAccessToken: trim(deploy.accessToken),
+    deployAuthToken: trim(deploy.authToken),
+  };
+}
+
 export async function refreshOemAccessTokens({
   rootDir = process.cwd(),
   oemDomain = '',
   environment = DEFAULT_ENVIRONMENT,
   deploymentProfile = 'cloud',
   surfaceIds = [],
-  operatorProfile = '',
+  developerProfile = '',
   username = '',
   password = '',
-  operatorAppId = '',
+  developerType = '',
+  accountKind = '',
+  developerAppId = '',
+  managementSession = null,
   outputDir = '',
   dryRun = false,
   env = process.env,
@@ -202,20 +288,52 @@ export async function refreshOemAccessTokens({
   if (surfaces.length === 0) {
     throw new Error(`OEM binding ${selected.key} has no token-bearing surfaces for ${environment}.`);
   }
-  const credential = resolveOperatorCredential(
-    {
-      oemDomain: domain,
-      environment,
-      deploymentProfile,
-      operatorProfile,
-      username,
-      password,
-    },
-    env,
-  );
-  const resolvedOperatorAppId = trim(operatorAppId)
+  const prebuiltSession = managementSession
+    ? {
+      accessToken: trim(managementSession.accessToken),
+      authToken: trim(managementSession.authToken),
+    }
+    : null;
+  const hasPrebuiltSession = Boolean(prebuiltSession?.accessToken && prebuiltSession?.authToken);
+  let credential;
+  try {
+    credential = resolveDeveloperCredential(
+      {
+        oemDomain: domain,
+        environment,
+        deploymentProfile,
+        developerProfile,
+        username,
+        password,
+        developerType,
+        accountKind,
+      },
+      env,
+    );
+  } catch (error) {
+    if (!hasPrebuiltSession) throw error;
+    credential = {
+      username: '',
+      password: '',
+      authToken: '',
+      developerType: 'prebuilt-session',
+      accountKind: 'developer',
+      source: 'management-session',
+    };
+  }
+  if (credential.developerType !== 'prebuilt-session') {
+    requireSystemDeveloperIdentity({
+      username: credential.username,
+      developerType: credential.developerType,
+      accountKind: credential.accountKind,
+      source: `OEM developer credential ${credential.source}`,
+    });
+  }
+  const resolvedDeveloperAppId = trim(developerAppId)
     || trim(env.SDKWORK_IAM_BOOTSTRAP_APP_ID)
-    || DEFAULT_OPERATOR_APP_ID;
+    || trim(binding.repository?.deployApplicationId)
+    || trim(declaredSurfaces[0]?.[1]?.deployApplicationId)
+    || DEFAULT_DEVELOPER_APP_ID;
   const plan = {
     key: selected.key,
     domain,
@@ -224,60 +342,88 @@ export async function refreshOemAccessTokens({
     deploymentProfile,
     iamBaseUrl,
     tokenPath: binding.cluster?.tokenIssuer?.appAccessTokenPath ?? '/app/v3/api/iam/app_access_tokens',
-    operator: { source: credential.source, ...(credential.operatorProfilePath ? { profilePath: credential.operatorProfilePath } : {}) },
+    developer: {
+      source: credential.source,
+      type: credential.developerType,
+      accountKind: credential.accountKind,
+      ...(credential.developerProfilePath ? { profilePath: credential.developerProfilePath } : {}),
+    },
     surfaces,
     outputDir: outputDir || defaultOutputDirectory(domain, selected.key, environment),
     dryRun: dryRun === true,
   };
   if (dryRun) return { ok: true, plan, written: [], requests: [] };
-  if (!credential.username || !credential.password) {
-    throw new Error(
-      `OEM access-token refresh needs username/password operator credentials for ${domain}; `
-      + 'authToken-only credentials cannot mint the management session.',
-    );
+  let management;
+  if (hasPrebuiltSession) {
+    management = prebuiltSession;
+  } else {
+    if (!credential.username || !credential.password) {
+      throw new Error(
+        `OEM access-token refresh needs username/password developer credentials for ${domain}; `
+        + 'authToken-only credentials cannot mint the management session.',
+      );
+    }
+    management = await mintOemDeveloperManagementSession({
+      iamBaseUrl,
+      deployBaseUrl: trim(envBinding.deployBaseUrl),
+      username: credential.username,
+      password: credential.password,
+      authToken: credential.authToken || '',
+      developerAppId: resolvedDeveloperAppId,
+      tenantId: trim(envBinding.tenantId),
+      organizationId: trim(envBinding.organizationId),
+      deviceId: `sdkwork-oem-access-token-refresh-${domain}-${process.pid}`,
+      fetchImpl,
+    });
   }
-
-  const client = createBootstrapCredentialClient({
-    iamBaseUrl,
-    deployBaseUrl: trim(envBinding.deployBaseUrl),
-    username: credential.username,
-    password: credential.password,
-    authToken: credential.authToken || '',
-    appId: resolvedOperatorAppId,
-    tenantId: trim(envBinding.tenantId),
-    organizationId: trim(envBinding.organizationId),
-    deviceId: `sdkwork-oem-access-token-refresh-${domain}`,
-    timeoutMs: DEFAULT_TIMEOUT_MS,
-    maxAttempts: DEFAULT_MAX_ATTEMPTS,
-  }, ...(fetchImpl ? [{ fetchImpl }] : []));
-  const management = await client.mintManagementSession();
   const origin = resolveIamOrigin(iamBaseUrl);
   const tokenPath = plan.tokenPath.startsWith('/') ? plan.tokenPath : `/${plan.tokenPath}`;
   const url = `${origin}${tokenPath}`;
   const written = [];
   const requests = [];
-  for (const surface of surfaces) {
-    const body = {
-      appId: surface.anchor,
-      environment,
-      ...(binding.tokens?.ownershipScope ? { ownershipScope: binding.tokens.ownershipScope } : {}),
-    };
-    const serialized = serializeRequestBody(body);
-    const signal = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
-      ? AbortSignal.timeout(DEFAULT_TIMEOUT_MS)
-      : undefined;
-    const payload = await (fetchImpl ?? fetch)(url, {
-      method: 'POST',
-      headers: {
-        accept: 'application/json',
-        'content-type': 'application/json',
-        authorization: `Bearer ${management.authToken}`,
-        'access-token': management.accessToken,
-        ...bodyFingerprintHeaders(serialized),
-      },
-      body: serialized,
-      ...(signal ? { signal } : {}),
-    }).then(async (response) => {
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const retryAfterMs = (response) => {
+    const raw = response?.headers?.get?.('retry-after');
+    if (!raw) return 0;
+    const seconds = Number(raw);
+    if (Number.isFinite(seconds) && seconds >= 0) return seconds * 1000;
+    const parsed = Date.parse(raw);
+    return Number.isFinite(parsed) ? Math.max(0, parsed - Date.now()) : 0;
+  };
+  async function requestAccessToken(surface, serialized) {
+    // IAM throttles app-token minting per (tenant, user) over its rate-limit
+    // window (default 10 requests / 60 seconds). A workspace sync can exceed one
+    // window, so 429 retries wait for the window instead of exhausting a short
+    // exponential budget.
+    const maxAttempts = DEFAULT_TOKEN_REQUEST_MAX_ATTEMPTS + 2;
+    for (let attempt = 1; ; attempt += 1) {
+      const signal = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+        ? AbortSignal.timeout(DEFAULT_TIMEOUT_MS)
+        : undefined;
+      let response;
+      try {
+        response = await (fetchImpl ?? fetch)(url, {
+          method: 'POST',
+          headers: {
+            accept: 'application/json',
+            'content-type': 'application/json',
+            authorization: `Bearer ${management.authToken}`,
+            'access-token': management.accessToken,
+            ...bodyFingerprintHeaders(serialized),
+          },
+          body: serialized,
+          ...(signal ? { signal } : {}),
+        });
+      } catch (error) {
+        if (attempt < maxAttempts) {
+          await sleep(Math.min(DEFAULT_TOKEN_REQUEST_RETRY_MS * attempt, MAX_TOKEN_REQUEST_RETRY_MS));
+          continue;
+        }
+        throw new Error(
+          `OEM IAM appAccessTokens.create request for ${surface.surfaceId} is unreachable at ${url}: `
+          + `${error instanceof Error ? error.message : String(error)}.`,
+        );
+      }
       const text = await response.text().catch(() => '');
       let parsed = {};
       if (text.trim()) {
@@ -285,15 +431,42 @@ export async function refreshOemAccessTokens({
           throw new Error(`OEM IAM answered HTTP ${response.status} with a non-JSON body at ${url}.`);
         }
       }
-      if (!response.ok) {
-        const detail = trim(parsed?.detail) || trim(parsed?.title) || trim(parsed?.message);
-        throw new Error(
-          `OEM IAM rejected appAccessTokens.create for ${surface.surfaceId} with HTTP ${response.status}`
-          + `${detail ? `: ${detail}` : ''}.`,
-        );
+      if (response.ok) return parsed;
+      const retryable = response.status === 429 || response.status >= 500;
+      if (response.status === 429 && attempt < maxAttempts) {
+        const announced = retryAfterMs(response);
+        await sleep(announced > 0 ? announced : 61_000);
+        continue;
       }
-      return parsed;
-    });
+      if (retryable && attempt < maxAttempts) {
+        const announced = retryAfterMs(response);
+        const backoff = Math.min(
+          DEFAULT_TOKEN_REQUEST_RETRY_MS * (2 ** (attempt - 1)),
+          MAX_TOKEN_REQUEST_RETRY_MS,
+        );
+        await sleep(Math.min(Math.max(announced, backoff), MAX_TOKEN_REQUEST_RETRY_MS));
+        continue;
+      }
+      const detail = trim(parsed?.detail) || trim(parsed?.title) || trim(parsed?.message);
+      throw new Error(
+        `OEM IAM rejected appAccessTokens.create for ${surface.surfaceId} with HTTP ${response.status}`
+        + `${detail ? `: ${detail}` : ''}.`,
+      );
+    }
+  }
+  for (const surface of surfaces) {
+    // Name the installation by the deterministic IAM row id
+    // (`tapp_<tenant>_<organization>_<deploy anchor>`). `appId` is the
+    // deployment anchor and remains the sentinel the response echoes, but the
+    // app-api client-context guard rejects an `appId` request body key.
+    const installationId = `tapp_${trim(envBinding.tenantId)}_${trim(envBinding.organizationId) || '0'}_${surface.anchor}`;
+    const body = {
+      installationId,
+      environment,
+      ...(binding.tokens?.ownershipScope ? { ownershipScope: binding.tokens.ownershipScope } : {}),
+    };
+    const serialized = serializeRequestBody(body);
+    const payload = await requestAccessToken(surface, serialized);
     const item = payload?.data?.item ?? payload?.data ?? payload?.item ?? payload;
     if (!item || typeof item !== 'object' || !trim(item.accessToken ?? item.access_token)) {
       throw new Error(`OEM IAM returned no signed accessToken for ${surface.surfaceId}.`);
@@ -346,13 +519,13 @@ materialized locally by materialize-client-env.mjs and must name the OEM domain.
 Options:
   --oem-domain <domain>       Required OEM domain (or SDKWORK_OEM_DOMAIN)
   --environment <name>        Lifecycle environment (default ${DEFAULT_ENVIRONMENT})
-  --deployment-profile <p>    Operator/profile directory context (default cloud)
+  --deployment-profile <p>    Developer/profile directory context (default cloud)
   --surface <id[,id]>         Surface id(s); default all anchored binding surfaces
-  --operator-profile <stem>   Profile stem inside ~/.sdkwork/iam-bootstrap/<domain>/
-  --username/--password       Explicit operator credential (or bootstrap env)
-  --operator-app-id <anchor>  Anchor of the installation issuing the operator credential
+  --developer-profile <stem>   Profile stem inside ~/.sdkwork/iam-bootstrap/<domain>/
+  --username/--password       Explicit developer credential (or bootstrap env)
+  --developer-app-id <anchor>  Anchor of the installation issuing the developer credential
   --output-dir <dir>          Domain-isolated private token directory
-  --dry-run                   Validate binding/operator and print the plan without HTTP
+  --dry-run                   Validate binding/developer and print the plan without HTTP
   --json                      Print machine-readable result (token values are never printed)
 `);
 }
@@ -366,10 +539,12 @@ async function main() {
     environment: options.environment,
     deploymentProfile: options.deploymentProfile,
     surfaceIds: options.surfaceIds,
-    operatorProfile: options.operatorProfile,
+    developerProfile: options.developerProfile,
     username: options.username,
     password: options.password,
-    operatorAppId: options.operatorAppId,
+    developerType: options.developerType,
+    accountKind: options.accountKind,
+    developerAppId: options.developerAppId,
     outputDir: options.outputDir,
     dryRun: options.dryRun,
   });

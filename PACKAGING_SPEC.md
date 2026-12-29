@@ -288,6 +288,17 @@ Rules:
 - Mobile bundles `MUST` exclude source maps, debug symbols, and dev signing
   profiles unless declared; store-upload metadata follows
   `APP_MANIFEST_SPEC.md`.
+- A Flutter APK/AAB/IPA release bundle `MUST` include the generated
+  `assets/sdkwork/oem-build-record.json` and byte-identical
+  `assets/sdkwork/oem-runtime-env.json` Flutter assets for its selected OEM
+  surface/profile/carrier, and `MUST` pass `check-flutter-oem-artifact.mjs`
+  after packaging (OEM-hosting roots). `tools/package-flutter-oem.mjs` is the
+  standard package lane for this sequence; app-specific wrappers may add
+  signing, flavors, or version flags but must keep the prepare → carrier build
+  → isolated copy → readback order. The build record/carrier are the only
+  developer/OEM verification assets added to the Flutter asset bundle; temporary
+  build/CI state, unselected `env/sdkwork.*.json` carriers, and signing
+  material `MUST NOT` be packaged.
 - Web/static packages `MUST` contain only built assets (`dist/` output),
   runtime config templates, and the install manifest; source maps may ship
   only as declared opt-in artifacts.

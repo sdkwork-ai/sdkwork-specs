@@ -73,7 +73,7 @@ function scaffoldValidDatabaseRoot(rootDir, contractVersion = '5.0.0') {
         'zh-CN': {
           version: '1.0.0',
           required: true,
-          checksum: 'sha256:test',
+          checksum: 'sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
           files: [],
         },
       },
@@ -980,6 +980,106 @@ assert.equal(
   true,
   'a directory without a manifest is not a bounded module root: '
     + JSON.stringify(noManifestInModules.failures),
+);
+
+const activeLocaleProfileRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'sdkwork-db-framework-'));
+scaffoldValidDatabaseRoot(activeLocaleProfileRoot);
+writeJson(
+  'database/seeds/seed.manifest.json',
+  {
+    schemaVersion: 1,
+    kind: 'sdkwork.database.seed',
+    i18nVersion: '1.0.0',
+    defaultLocale: 'zh-CN',
+    fallbackLocale: 'zh-CN',
+    supportedLocales: ['zh-CN', 'en-US', 'ja-JP', 'de-DE', 'fr-FR', 'ru-RU', 'ko-KR'],
+    activeLocales: ['zh-CN', 'en-US'],
+    localeSets: {
+      'zh-CN': {
+        version: '1.0.0',
+        required: true,
+        checksum: 'sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+        files: [],
+      },
+      'en-US': {
+        version: '1.0.0',
+        required: true,
+        checksum: 'sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+        files: [],
+      },
+    },
+    profiles: {
+      standard: {
+        common: [],
+        locales: { 'zh-CN': [] },
+      },
+    },
+  },
+  activeLocaleProfileRoot,
+);
+const missingActiveLocaleProfile = validateDatabaseFramework(activeLocaleProfileRoot);
+assert.equal(
+  missingActiveLocaleProfile.ok,
+  false,
+  'an active locale missing from profiles.*.locales must fail',
+);
+assert.ok(
+  missingActiveLocaleProfile.failures.some((item) =>
+    item.includes('profiles.standard.locales.en-US must be declared for an active locale')),
+  'failure must identify the missing active profile locale: '
+    + JSON.stringify(missingActiveLocaleProfile.failures),
+);
+
+const inactiveLocaleProfileRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'sdkwork-db-framework-'));
+scaffoldValidDatabaseRoot(inactiveLocaleProfileRoot);
+const inactiveLocaleSeedPath = path.join(
+  inactiveLocaleProfileRoot,
+  'database/seeds/seed.manifest.json',
+);
+const inactiveLocaleSeed = JSON.parse(fs.readFileSync(inactiveLocaleSeedPath, 'utf8'));
+inactiveLocaleSeed.profiles.standard.locales['ja-JP'] = [];
+fs.writeFileSync(
+  inactiveLocaleSeedPath,
+  `${JSON.stringify(inactiveLocaleSeed, null, 2)}\n`,
+  'utf8',
+);
+const inactiveLocaleProfile = validateDatabaseFramework(inactiveLocaleProfileRoot);
+assert.equal(
+  inactiveLocaleProfile.ok,
+  false,
+  'an inactive locale declared in profiles.*.locales must fail',
+);
+assert.ok(
+  inactiveLocaleProfile.failures.some((item) =>
+    item.includes('profiles.standard.locales.ja-JP must not declare an inactive locale')),
+  'failure must identify the inactive profile locale: '
+    + JSON.stringify(inactiveLocaleProfile.failures),
+);
+
+const missingProfileSeedRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'sdkwork-db-framework-'));
+scaffoldValidDatabaseRoot(missingProfileSeedRoot);
+const missingProfileSeedPath = path.join(
+  missingProfileSeedRoot,
+  'database/seeds/seed.manifest.json',
+);
+const missingProfileSeed = JSON.parse(fs.readFileSync(missingProfileSeedPath, 'utf8'));
+missingProfileSeed.profiles.standard.common = ['999_missing_seed.sql'];
+fs.writeFileSync(
+  missingProfileSeedPath,
+  `${JSON.stringify(missingProfileSeed, null, 2)}\n`,
+  'utf8',
+);
+const missingProfileSeedValidation = validateDatabaseFramework(missingProfileSeedRoot);
+assert.equal(
+  missingProfileSeedValidation.ok,
+  false,
+  'a profile common seed that does not exist on disk must fail',
+);
+assert.ok(
+  missingProfileSeedValidation.failures.some((item) =>
+    item.includes('profiles.standard.common references a missing seed file')),
+  'failure must identify the missing profile common seed: '
+    + JSON.stringify(missingProfileSeedValidation.failures),
 );
 
 process.stdout.write('check-database-framework-standard.test.mjs passed\n');

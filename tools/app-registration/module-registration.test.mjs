@@ -130,26 +130,27 @@ test('password login sends the app credential and returns the dual-token session
   assert.equal(session.identity.userId, '42');
 });
 
-test('parseModuleArgs accepts the user and OEM flags', () => {
+test('parseModuleArgs accepts the open-developer and OEM flags', () => {
   const options = parseModuleArgs([
-    '--auth', 'user',
-    '--username', 'alice',
+    '--auth', 'open-developer',
+    '--username', 'open_developer',
     '--password', 'secret',
     '--access-token', 'app-token',
-    '--operator-username', 'operator',
-    '--operator-password', 'op-secret',
+    '--developer-username', 'developer',
+    '--developer-password', 'dev-secret',
     '--api-domain', 'api.example.com',
     '--domain-suffix', 'example.com',
     '--module-root', '.',
     '--dry-run',
   ]);
-  assert.equal(options.auth, 'user');
-  assert.equal(options.username, 'alice');
-  assert.equal(options.operatorUsername, 'operator');
+  assert.equal(options.auth, 'open-developer');
+  assert.equal(options.username, 'open_developer');
+  assert.equal(options.developerUsername, 'developer');
   assert.equal(options.apiDomain, 'api.example.com');
   assert.equal(options.domainSuffix, 'example.com');
   assert.equal(options.dryRun, true);
   assert.throws(() => parseModuleArgs(['--nope']), /unsupported option/u);
+  assert.throws(() => parseModuleArgs(['--operator-username', 'operator']), /unsupported option/u);
 });
 
 test('the IAM provision body carries USER ownership only with an owner user id', () => {
@@ -184,20 +185,53 @@ test('audit classifies the module roots without credentials', () => {
   assert.equal(audit.entries.length, 3);
 });
 
-test('organization ownership requires an operator and a positive organization id', async () => {
+test('organization ownership requires the system developer and a positive organization id', async () => {
   const { moduleRoot } = temporaryModule();
   await assert.rejects(
-    registerModule({ moduleRoot, auth: 'operator', ownership: 'organization', dryRun: true }),
+    registerModule({ moduleRoot, auth: 'developer', ownership: 'organization', dryRun: true }),
     /positive --organization-id/u,
   );
   await assert.rejects(
-    registerModule({ moduleRoot, auth: 'user', ownership: 'organization', organizationId: '100002', dryRun: true }),
-    /requires --auth operator/u,
+    registerModule({ moduleRoot, auth: 'open-developer', ownership: 'organization', organizationId: '100002', dryRun: true }),
+    /requires --auth developer/u,
   );
   await assert.rejects(
-    registerModule({ moduleRoot, auth: 'operator', ownership: 'user', ownerUserId: '1', dryRun: true }),
-    /requires --auth user/u,
+    registerModule({ moduleRoot, auth: 'developer', ownership: 'user', ownerUserId: '1', dryRun: true }),
+    /requires --auth open-developer/u,
   );
+  await assert.rejects(
+    registerModule({ moduleRoot, auth: 'operator', dryRun: true }),
+    /--auth operator is retired/u,
+  );
+  await assert.rejects(
+    registerModule({ moduleRoot, auth: 'user', dryRun: true }),
+    /--auth user is retired/u,
+  );
+});
+
+test('open-developer registration requires open_developer and keeps the owner equal to its session user', async () => {
+  const { moduleRoot } = temporaryModule();
+  await assert.rejects(
+    registerModule({ moduleRoot, auth: 'open-developer', username: 'developer', dryRun: true }),
+    /requires the open_developer account/u,
+  );
+  await assert.rejects(
+    registerModule({
+      moduleRoot,
+      auth: 'open-developer',
+      username: 'open_developer',
+      ownerUserId: '99',
+      dryRun: true,
+    }),
+    /may create only applications owned by its own user id/u,
+  );
+  const { report } = await registerModule({
+    moduleRoot,
+    auth: 'open-developer',
+    username: 'open_developer',
+    dryRun: true,
+  });
+  assert.equal(report.counts?.failed ?? 0, 0);
 });
 
 test('parse accepts ownership, fallback, and audit flags', () => {

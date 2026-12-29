@@ -19,7 +19,7 @@
  *     servers with its own tenant.
  *
  * The brand is not releasable until its deploy applications are registered with
- * that brand's own operator credential and the returned anchors are written into
+ * that brand's own developer credential and the returned anchors are written into
  * the binding. See OEM_DEPLOYMENT_SPEC.md §10.3.
  *
  * Options:
@@ -176,9 +176,9 @@ function buildBinding(options) {
     const suffix = ENVIRONMENT_SUFFIX[environment];
     return [environment, {
       // The SDKWork OEM deployment colocated its API, Deploy and IAM roles on
-      // the platform gateway role host; remote operator access is key-based
+      // the platform gateway role host; remote developer access is key-based
       // `ssh ubuntu@api[-tier].<domain>` (SDKWORK_DEPLOY_SPEC §16). Keep the
-      // three origins on that same role host unless an operator explicitly
+      // three origins on that same role host unless a developer explicitly
       // splits the roles after scaffolding (the binding schema allows it).
       apiBaseUrl: `https://api${suffix}.${primaryDomain}`,
       deployBaseUrl: `https://api${suffix}.${primaryDomain}`,

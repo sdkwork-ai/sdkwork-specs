@@ -105,6 +105,25 @@
         "production": { "$ref": "#/$defs/environment" }
       }
     },
+    "capabilities": {
+      "type": "object",
+      "description": "OEM capability set consumed by database seed selection and IAM module materialization (OEM_DEPLOYMENT_SPEC.md section 3, DATABASE_FRAMEWORK_SPEC.md section 8.5).",
+      "additionalProperties": false,
+      "properties": {
+        "modules": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]{0,63}$" }
+        },
+        "features": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[a-z][a-z0-9._-]{0,127}$" }
+        }
+      }
+    },
     "repository": {
       "type": "object",
       "required": ["deployApplicationId"],

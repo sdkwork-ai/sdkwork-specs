@@ -127,7 +127,7 @@ function settingsFor(stack, options = {}) {
     },
     iam: {
       baseUrl: stack.baseUrl,
-      auth: { authToken: 'operator-token' },
+      auth: { authToken: 'developer-token' },
       management: options.management === false
         ? { accessToken: '', authToken: '', username: '', password: '' }
         : { accessToken: 'management-access', authToken: 'management-auth' },
@@ -739,7 +739,7 @@ test('a client face without a materialization fails on that configuration, not o
     assert.doesNotMatch(
       dryEntry.defects[0],
       /accessTokenPermissionScope is empty/u,
-      'the scope error would point the operator at the wrong file',
+      'the scope error would point the developer at the wrong file',
     );
 
     const real = await runRegistration({ workspaceRoot: workspace.root, stack });
@@ -1196,7 +1196,7 @@ test('without a dual-token session the item fails before enable leaves the insta
       management: false,
     });
     assert.equal(report.counts.failed, 1);
-    assert.match(report.entries[0].error, /dual-token operator session/u);
+    assert.match(report.entries[0].error, /dual-token developer session/u);
     assert.equal(stack.environmentRequests().length, 0);
     assert.equal(
       stack.requests.filter((entry) => entry.method === 'POST' && entry.path.endsWith('/enable')).length,

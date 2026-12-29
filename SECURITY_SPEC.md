@@ -23,7 +23,11 @@ Rules:
 - Current-session bootstrap `MUST` validate stored dual-token state through the appbase current-session SDK resource when available. A failed or incomplete current-session validation clears local session/token/context state and remains anonymous; cached tokens or profiles are not sufficient to report authenticated state.
 - Registration and password-reset services `MUST NOT` synthesize a missing confirmation by copying the password into `confirmPassword`; they `MUST` reject explicitly mismatched password confirmation values before calling SDK resources, and backend handlers `MUST` enforce the same rule.
 - Development verification-code values may prefill UI fields only. They `MUST NOT` bypass SDK verification, challenge creation, session creation, registration creation, or password reset completion.
-- Tokens and secrets `MUST NOT` be logged.
+- Tokens and secrets `MUST NOT` be logged, with one narrow bootstrap exception: the generated
+  one-time initial system-account passwords defined by `IAM_APPLICATION_BOOTSTRAP_SPEC.md` §6.3
+  `MAY` be written only to the restricted local `bootstrap-credentials.log` file (`0600`/`0700`
+  permissions, never standard logs, API responses, audit payloads, or artifacts). All other
+  secrets and token values remain forbidden in every log.
 - Protected open-api requests `MUST` resolve API keys through a server-side API key lookup service when the route declares `api-key` or flexible mode selects API key. The API key record, not the raw submitted key alone, supplies tenant, organization scope (`0` or non-zero), user, app, data scope, and permission scope, per `API_SPEC.md` section 10.5 and `IAM_SPEC.md` section 5.3.1. API key families, `ok-` organization/upstream binding, routing isolation, and redaction follow `API_KEY_SPEC.md`.
 - Protected open-api requests `MUST` resolve OAuth bearer tokens through a server-side OAuth token lookup service when the route declares `oauth` or flexible mode selects OAuth bearer. Verified token/session metadata, not the raw bearer value alone, supplies tenant, organization scope (`0` or non-zero), user, app, data scope, and permission scope.
 - Protected open-api requests using `api-key-or-dual-token` `MUST` accept only an API key alone or a complete matching auth/access token pair. API key/token mixtures and incomplete token pairs are credential contamination and `MUST` be rejected before authentication or business logic. The dual-token branch uses the same signature, claim-consistency, tenant/app isolation, expiry, revocation, and scope validation required by `dual-token`.
@@ -158,6 +162,10 @@ Rules:
 
 - Logs `MUST` include correlation IDs and tenant context where safe.
 - Logs `MUST NOT` contain secrets, passwords, raw tokens, verification codes, or full private payloads.
+  The sole exception is the dedicated restricted `bootstrap-credentials.log` initial-credential
+  file defined by `IAM_APPLICATION_BOOTSTRAP_SPEC.md` §6.3; it is a local secret-bearing delivery
+  channel, not a general application log, and `MUST NOT` be exposed through log APIs, exports,
+  stdout/stderr, or diagnostic bundles.
 - Error log records `MUST` follow `LOG_SPEC.md`: redact messages, causes, paths, and attributes at
   emission; treat technical stack traces as internal diagnostic data that `MUST NOT` be returned to
   clients or users.

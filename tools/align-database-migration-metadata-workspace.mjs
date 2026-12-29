@@ -33,11 +33,16 @@ function isTrackedMigration(filePath) {
     return false;
   }
 
-  const repositoryPath = path.relative(repositoryRoot, filePath).replaceAll('\\', '/');
+  // Windows temp directories often arrive as 8.3 short paths while git reports
+  // the canonical long path; normalize both before computing the repo-relative
+  // pathspec so tracked migrations are not mistaken for untracked files.
+  const canonicalRoot = fs.realpathSync.native(repositoryRoot);
+  const canonicalFile = fs.realpathSync.native(filePath);
+  const repositoryPath = path.relative(canonicalRoot, canonicalFile).replaceAll('\\', '/');
   try {
     execFileSync(
       'git',
-      ['-C', repositoryRoot, 'ls-files', '--error-unmatch', '--', repositoryPath],
+      ['-C', canonicalRoot, 'ls-files', '--error-unmatch', '--', repositoryPath],
       { stdio: 'ignore' },
     );
     return true;

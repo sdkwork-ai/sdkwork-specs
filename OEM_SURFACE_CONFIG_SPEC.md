@@ -36,7 +36,7 @@ paths independent of the selected OEM.
 The framework has five layers. Each layer has one owner and one job.
 
 1. **Binding** — `etc/oem/<key>/oem.json` (and `etc/oem/oem.catalog.json`). Owned by the
-   deployment/operator. It is the only hand-authored OEM value authority: brand, domain, lifecycle
+   deployment/developer. It is the only hand-authored OEM value authority: brand, domain, lifecycle
    origins, tenant/organization, cluster reference, and per-surface anchors.
 2. **Surface declaration** — `etc/client-env.materialization.json` (and each app's
    `agent.app.config.json`). Owned by the application. It declares the application roots, formats,
@@ -285,6 +285,21 @@ Build and package rules:
   The post-package gate MUST reopen the artifact (not only the staging directory) and compare the
   packaged runtime carrier and metadata with this record. A release artifact without it is not
   releasable.
+- **Flutter Android/iOS (APK/AAB/IPA) readback.** A domain-selected Flutter build MUST embed the
+  generated `assets/sdkwork/oem-build-record.json` (kind `sdkwork.flutter.oem-build-record`) and
+  the byte-identical selected carrier copy `assets/sdkwork/oem-runtime-env.json` in the Flutter
+  asset bundle. The standard gate
+  `check-flutter-oem-artifact.mjs --root <repo> --artifact <apk|aab|ipa|dir> --oem-domain <domain>
+  [--surface <id>] [--profile <profileId>]` reopens the artifact, resolves the record, and verifies
+  `oem.key`, `oem.domain`, `oem.bindingSha256`, `surfaceId`, `runtimeTarget`, `profileId`,
+  `surfaceConfigFile`, `surfaceConfigSha256`, and `carrierSha256` against the selected binding,
+  surface declaration, and domain-named surface config, plus byte equality of the bundled carrier.
+  Flutter build/package lanes MUST run it after packaging and distribution lanes MUST run it before
+  upload; a missing record/carrier, foreign digest/domain, wrong surface/profile/runtime target, or
+  tampered carrier fails closed (`FLUTTER_APP_MOBILE_ARCHITECTURE_SPEC.md` §9.2).
+- Flutter package outputs MUST be isolated by domain, profile, and surface (for example
+  `dist/<domain>/<profileId>/<surfaceId>/`) and published names must carry the domain or brand
+  artifact prefix; a canonical carrier name inside the app remains OEM-free.
 
 ## 6. Token Matrix Rules (Normative)
 
@@ -307,9 +322,9 @@ Build and package rules:
 - Public-token generation (materialization) `MUST` receive the OEM domain explicitly; the catalog
   default and any binding-key selector MUST NOT be accepted for a generation run. The signed runtime
   credential `MUST` be regenerated through the same binding's `iamBaseUrl` and
-  `appAccessTokenPath`, using the domain-local operator credential under
-  `~/.sdkwork/iam-bootstrap/<domain>/`; a missing operator `MUST` fail closed, never fall back to
-  a fixture, a flat operator profile, or another domain. The standard tool is
+  `appAccessTokenPath`, using the domain-local developer credential under
+  `~/.sdkwork/iam-bootstrap/<domain>/`; a missing developer `MUST` fail closed, never fall back to
+  a fixture, a flat developer profile, or another domain. The standard tool is
   `tools/oem-access-token-refresh.mjs`.
 - A service that accepts the token MUST also resolve the installation for that anchor; the token
   alone never proves the caller's entitlements. The OEM IAM server for the anchor is the
@@ -326,9 +341,12 @@ The standard tool family is:
 | `oem-build-context.mjs` | one-shot materialize/check of topology + client carriers + domain surface set |
 | `oem-release-env.mjs` | render binding-owned server/container runtime env without touching a tracked topology carrier |
 | `oem-surface-config.mjs` | generate/verify the domain-named surface-config set; assert one build's file matches its carrier |
-| `oem-access-token-refresh.mjs` | regenerate a signed runtime access token by calling the selected OEM domain's `appAccessTokens.create` API with the domain-local operator credential |
+| `oem-access-token-refresh.mjs` | regenerate a signed runtime access token by calling the selected OEM domain's `appAccessTokens.create` API with the domain-local developer credential |
 | `materialize-topology-env.mjs` / `materialize-client-env.mjs` | accept `--oem-domain` / `SDKWORK_OEM_DOMAIN` and resolve by primary domain only; token generation requires an explicit domain, and check mode may read recorded `SDKWORK_OEM_DOMAIN` |
 | `build-browser-client.mjs` | accepts `--oem-domain`; validates the selected surface config before compiling |
+| `prepare-flutter-oem-build.mjs` | runs the Flutter OEM build context and access-token hook for one domain/surface/profile, asserts the surface config matches the canonical carrier, writes the two generated Flutter build evidence assets, or cleans them (`--cleanup`) |
+| `package-flutter-oem.mjs` | standard domain-selected Flutter package lane: prepares the build assets, runs `flutter build <apk\|appbundle\|ipa>` with `--dart-define-from-file`, copies into `<output-dir>/<domain>/<profileId>/<surfaceId>/`, verifies with `check-flutter-oem-artifact.mjs`, writes the `.oem.json` sidecar, and cleans generated source assets |
+| `check-flutter-oem-artifact.mjs` | reopens a Flutter APK/AAB/IPA or unpacked artifact and verifies the embedded OEM build record and bundled carrier against the selected binding, surface, profile, and domain-named surface config |
 | `check-app-access-token-env.mjs` / `check-release-access-token-env.mjs` | accept `--oem-domain`; verify the binding before token claims |
 | `check-oem-binding-standard.mjs` | catalog/set validation and resolved-profile provenance |
 | `register-module.mjs` | accepts `--oem-domain` to select the binding for registration and materialization; `--oem-config` remains a registration JSON override |
@@ -350,12 +368,15 @@ error, never a skip.
 - [ ] Each architecture target with a distinct runtime target/anchor/carrier is its own declared surface.
 - [ ] Token anchors, tenant, environment, deployment profile, and runtime target match the selected binding/surface/profile.
 - [ ] Public-token materialization requires an explicit OEM domain; a binding-key selector or catalog default cannot generate.
-- [ ] Signed runtime access-token refresh calls the selected domain's own IAM API with the domain-local operator profile; a missing operator fails closed and never produces a token.
+- [ ] Signed runtime access-token refresh calls the selected domain's own IAM API with the domain-local developer profile; a missing developer fails closed and never produces a token.
 - [ ] A domain-selected browser build asserts the surface config and carrier before compiling.
 - [ ] The generated OEM env file carries the selected binding's API base URL and application
       entry URL; no build or deployment step patches a canonical build's base URL or token after
       compilation (the default token paired with a customer API yields `40103 invalid or expired
       IAM access token`).
+- [ ] A Flutter APK/AAB/IPA carries `assets/sdkwork/oem-build-record.json` and the byte-identical
+      `assets/sdkwork/oem-runtime-env.json`, passes `check-flutter-oem-artifact.mjs`, lives under a
+      domain-isolated output path, and is verified again before mobile distribution/upload.
 - [ ] Deployment resolves the same `--oem-domain` as the build, verifies the built runtime
       document's OEM key, binding digest, API origin, and application origin, and prints the OEM
       env configuration path it verified. A missing domain or foreign artifact fails before
@@ -378,3 +399,5 @@ error, never a skip.
 - `PACKAGING_SPEC.md` / `RELEASE_SPEC.md` / `GITHUB_WORKFLOW_SPEC.md`: the artifact identity fields
   above are the minimum OEM release evidence; release lanes must forward the domain input and
   publish only after the post-package readback passes.
+- `FLUTTER_APP_MOBILE_ARCHITECTURE_SPEC.md` §9.2 owns the Flutter build record, bundled carrier,
+  package isolation, and mobile distribution verification.

@@ -276,6 +276,7 @@ Rules:
 - Scene/route transitions `MUST` be measured on the declared target hardware baseline: first interactive content should appear within the declared startup budget (mid-tier mobile p75 <= 2.0 s where applicable; desktop <= 3 s cold), scene/route transition <= 300 ms loading overhead, and frame work within 16.7 ms (60 fps) with jank frames < 5%.
 - Object pooling, LODs, occlusion/culling, texture atlas/sprite batching, and bounded GC allocations apply to interactive scenes; avoid per-frame allocations and synchronous `Resources.Load` in hot paths.
 - Network/session rules follow `PERFORMANCE_SPEC.md` §4.3 (timeouts, bounded jittered retries, single-flight token refresh, P0 cache/invalidation, paginated lists). Mini-game delivery follows `MINI_PROGRAM_APP_ARCHITECTURE_SPEC.md` package-size budgets.
+- The Unity root `MUST` declare `specs/performance.spec.json` entries with `architecture: "unity"`, `kind: "unity-scene"`, `pageClass: "unity"`, budget field `startupAssetBytesMax` plus startup/scene-load evidence, non-empty `lazyBoundaries` (Addressables per feature/scene), `gateCommand`, and `evidence`; the static performance gate and managed `AGENTS.md` sync check must pass.
 
 ## 10. Standard Commands
 

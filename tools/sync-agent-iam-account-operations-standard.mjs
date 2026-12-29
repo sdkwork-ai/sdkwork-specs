@@ -52,17 +52,19 @@ Authority: \`${specsRel}/IAM_ACCOUNT_OPERATIONS_SPEC.md\` (also
 \`IAM_SPEC.md\`, \`SECURITY_SPEC.md\`, \`APP_ACCESS_TOKEN_SPEC.md\`, and
 \`OPERATIONS_SPEC.md\`).
 
-Before registering \`admin\`, \`operator\`, \`ops\`, or any future account type,
+Before registering \`admin\`, \`developer\`, \`ops\`, or any future account type,
 resetting a password, or assigning account roles in a deployed backend:
 
 - Use the server-only \`iam-account\` command supplied by the deployment bundle.
-  It is owned by \`sdkwork-iam/tools/operators/iam-account/\`, has no listener,
+  It is owned by \`sdkwork-iam/tools/account-operations/iam-account/\`, has no listener,
   must not be exposed through HTTP/CGI/an agent tool, and reuses the deployed
   production configuration instead of a new database URL.
 - \`register\` creates or idempotently resolves an account, expands declarative
-  \`--account-type\` roles (\`admin\`, \`operator\`, \`ops\` built in), applies any
-  explicit \`--role\` additions, and verifies a real login. Adding a future type
-  is a catalog overlay, not a code branch or redeployment.
+  \`--account-type\` roles (\`admin\`, \`developer\`, \`ops\` built in, plus
+  \`manager\`, \`open_developer\`, \`finance\`, \`content_operator\`, and
+  \`publisher\`), applies any explicit \`--role\` additions, and verifies a real
+  login. The retired \`operator\` type fails closed. Adding a future type is a
+  catalog overlay, not a code branch or redeployment.
 - Password reset is explicit:
   \`sudo ./iam-account reset-password --actor <admin> --user <account-or-email>\`.
   It uses the official IAM backend user update with Argon2 hashing and lockout

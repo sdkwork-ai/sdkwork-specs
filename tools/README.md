@@ -6,6 +6,7 @@ Rules:
 
 - Tools in this directory are standards-owned and application-neutral.
 - Application repositories may call these tools through thin `package.json` scripts.
+- `check-app-performance-standard.mjs --root <repo|app-root>` validates every client architecture root's `specs/performance.spec.json` contract (architecture-matching entry kind, page class, required budget fields, non-empty lazy boundaries, gate command, and evidence), browser route-level lazy loading evidence, entry-file heavy-import hygiene, HTML module entry, and bundle-budget gate wiring; non-client `-common` helpers are reported as not applicable. `audit-web-app-bundle-budget.mjs` enforces the built HTML entry-graph page-class budgets and precompressed sidecars. `sync-agent-app-performance-standard.mjs` propagates the tool-owned `SDKWORK-APP-PERFORMANCE-STANDARD` managed block into every repository and nested `AGENTS.md` (`--workspace <workspace-root> --recursive --apply|--check`, or `--root <repo-root> --recursive --apply|--check`); its block includes per-architecture default split rules and the contract/AGENTS gates from `APP_PERFORMANCE_ARCHITECTURE_SPEC.md` §9, §11, §14.
 - `check-workspace-layout.mjs` validates authored top-level directory names and rejects
   repository/app/module `.runtime/` directories even when defensively ignored. Tool-native generated
   directories remain outside authored capability validation.
@@ -71,12 +72,47 @@ Rules:
   domain-named surface-config set; `--check` verifies all three. A release lane
   must not fall back to the catalog default (`OEM_SURFACE_CONFIG_SPEC.md` §2/§5).
 - `oem-access-token-refresh.mjs --root . --oem-domain <domain>` regenerates the signed runtime
-  access token by authenticating the domain-local operator (`~/.sdkwork/iam-bootstrap/<domain>/`)
+  access token by authenticating the domain-local developer (`~/.sdkwork/iam-bootstrap/<domain>/`)
   against the selected binding's `iamBaseUrl` and calling
-  `POST /app/v3/api/iam/app_access_tokens`. It fails when the OEM domain or that operator profile
+  `POST /app/v3/api/iam/app_access_tokens`. It fails when the OEM domain or that developer profile
   is missing, never prints the token, and writes a 0600 private record outside every checkout.
   It does not modify the committed public-token matrix; public-token generation itself now
-  requires `--oem-domain`/`SDKWORK_OEM_DOMAIN` when the repository has an OEM catalog.
+  requires `--oem-domain`/`SDKWORK_OEM_DOMAIN` when the repository has an OEM catalog. When no
+  explicit developer installation anchor is supplied, it uses the binding's repository anchor, then
+  its first anchored surface, before the `sdkwork-iam` fallback.
+- `oem-developer-recovery.mjs --oem-domain <domain>` verifies the domain-local system
+  developer profile and, when missing or rejected, uses passwordless SSH to
+  `ubuntu@api.<domain>` to create/repair the canonical `developer` account and
+  write the 0600 profile (`APP_ACCESS_TOKEN_SPEC.md` §10).
+- `oem-workspace-access-tokens.mjs --workspace <root> --oem-domain <domain>` (or `--all-oems`) is
+  the workspace-wide orchestrator (`APP_ACCESS_TOKEN_SPEC.md` §9). It performs one shallow metadata
+  scan to discover `sdkwork-*` module app roots and per-module OEM catalogs, plans deterministic
+  `(module, domain)` tasks for every matching binding, and runs the canonical flows in process:
+  `register` (standard `register-module` developer sync with one pre-minted Deploy+IAM credential
+  pair reused across modules; it can read an enabled binding before a newly declared
+  `etc/client-env.materialization.json` surface has its anchor and writes the returned anchor),
+  `public` (`oem-build-context.mjs`), `runtime`
+  (`oem-access-token-refresh.mjs` reusing the same domain developer session), and `check`
+  (read-only build-context verification). `--sync`/`--stage all` runs `register,public,runtime`;
+  `--stage register` or `--stage public` runs only that stage; `--discover`/`--list-apps` prints the
+  fast app/module/OEM inventory without network or writes. Different modules may declare different
+  OEM sets; modules without the selected binding are reported as skipped, staged bindings fail
+  closed, modules run with bounded concurrency, and each module's OEM domains run sequentially so
+  the canonical single-OEM carrier never races. `--dry-run` plans without writes/HTTP, `--json`/
+  `--report` emit a deterministic secret-free report, and developer credentials always come from
+  the selected domain's isolated local profile; the developer bootstrap anchor defaults to that
+  domain's `sdkwork-api-cloud-gateway` binding anchor unless overridden. `--all-oems`/`--include-single-identity` also
+  covers token-bearing modules without an OEM catalog through the canonical no-OEM materializers
+  (`register`/`runtime` report skipped). `--coverage` is the fast read-only module/app coverage
+  audit (undeclared `apps/*` surfaces, missing binding anchors, domain surface-config sets; add
+  `--coverage-deep` for SHA-256 verification). `--discover` reports undeclared app roots as well.
+  ```bash
+  node tools/oem-workspace-access-tokens.mjs --workspace .. --oem-domain acme.com --sync
+  node tools/oem-workspace-access-tokens.mjs --workspace .. --oem-domain acme.com --app acme/apps/acme-pc --sync
+  node tools/oem-workspace-access-tokens.mjs --workspace .. --all-oems --stage public
+  node tools/oem-workspace-access-tokens.mjs --workspace .. --coverage --json
+  node tools/oem-workspace-access-tokens.mjs --workspace .. --discover --json
+  ```
 - `release-access-token-hook.mjs --root <repo> [--app-root <app>] [--profile <profileId>]
   [--oem-domain <domain>]` is the pre-package/pre-release interception hook for every application
   architecture and OS: it requires the explicit OEM domain, proves the domain-named surface-config
@@ -86,6 +122,26 @@ Rules:
   `publish-app.mjs`, `build-browser-client.mjs`, and `simulate-release-build.mjs`; the reusable
   package workflow runs the equivalent release-token preflight with anchor enforcement and OEM
   domain input (`PACKAGING_SPEC.md` §4.0).
+- `prepare-flutter-oem-build.mjs --root <repo> --app-root <app> --oem-domain <domain>
+  --surface <surfaceId> --profile <profileId>` is the Flutter pre-build step: it materializes and
+  verifies the OEM build context, runs the release access-token hook, asserts the domain-named
+  surface config equals the canonical carrier byte-for-byte, and writes the generated
+  `assets/sdkwork/oem-build-record.json` + `assets/sdkwork/oem-runtime-env.json` assets for the
+  Flutter build. `--cleanup` removes only those two generated assets
+  (`FLUTTER_APP_MOBILE_ARCHITECTURE_SPEC.md` §9.2).
+- `package-flutter-oem.mjs --root <repo> --app-root <app> --oem-domain <domain>
+  --surface <surfaceId> --profile <profileId> --target apk|appbundle|ipa [-- <flutter flags>]`
+  is the standard Flutter package lane: it prepares and validates the OEM build assets, runs
+  `flutter build` with only the selected `env/sdkwork.<profileId>.json` carrier, copies the
+  artifact to `<output-dir>/<domain>/<profileId>/<surfaceId>/` under a domain-prefixed name,
+  reopens it through `check-flutter-oem-artifact.mjs`, writes the `.oem.json` sidecar, and always
+  cleans the generated source assets. App-specific wrappers may add signing, flavors, or version
+  flags around the same prepare → build → isolated copy → readback order.
+- `check-flutter-oem-artifact.mjs --root <repo> --artifact <apk|aab|ipa|dir> --oem-domain <domain>
+  [--surface <surfaceId>] [--profile <profileId>]` reopens a packaged Flutter artifact (or an
+  unpacked directory) and proves the embedded OEM build record and bundled carrier match the
+  selected binding, surface, profile, and domain-named surface config. A missing or tampered
+  record/carrier, foreign digest/domain, or mismatched identity fails closed.
 - `check-fast-release-readiness.mjs --root <app-root> [--oem-domain <domain>]
   [--production-ledger <file>]` is the read-only pre-build gate for
   `FAST_RELEASE_DEPLOYMENT_SPEC.md`. It checks release-version consistency, clean
@@ -137,12 +193,14 @@ Rules:
 - `register-module.mjs` (implementation in `app-registration/module-registration.mjs`)
   is the universal one-command module initializer. It discovers the module root
   manifest and every `apps/*` manifest, registers all of them, and is the same
-  command for every `sdkwork-*` repository. `--auth operator` creates `TENANT`
-  applications and materializes the committed profile matrix; `--auth user`
-  runs the Deploy calls as the signed-in user (or a password-grant session) and
-  provisions the installation as `USER` with `ownerUserId`, leaving the shared
-  anchors untouched unless `--materialize-user` asks for a local
-  materialization. `--ownership organization --organization-id <org>` registers the same module at organization isolation (IAM `ownershipScope=ORGANIZATION`, data scope `organization:<org>`). OEM clusters switch one configuration: `--api-domain`
+  command for every `sdkwork-*` repository. `--auth developer` (built-in system
+  developer) creates `TENANT` applications and materializes the committed profile
+  matrix; `--auth open-developer` runs the Deploy calls as the signed-in
+  open-platform developer (`open_developer`, holding `open_platform_developer`)
+  and provisions the installation as `USER` with that developer's own
+  `ownerUserId`, leaving the shared anchors untouched unless `--materialize-user`
+  asks for a local materialization. Legacy `--auth operator` and plain-user
+  `--auth user` are retired. `--ownership organization --organization-id <org>` registers the same module at organization isolation (IAM `ownershipScope=ORGANIZATION`, data scope `organization:<org>`). OEM clusters switch one configuration: `--api-domain`
   (Deploy + IAM origin), `--brand`, `--domain-suffix`/`--domain-pattern`, or one
   `--oem-config` JSON (`oem.example.json` in the tool directory). A repository OEM
   binding is selected only with `--oem-domain <domain>` (or `SDKWORK_OEM_DOMAIN`);
@@ -153,12 +211,12 @@ Rules:
 
 - `register-workspace.mjs` runs that same module initializer for every
   `sdkwork-*` repository in the workspace, so a new module needs no bespoke
-  command. It forwards operator and OEM domain flags (including `--oem-domain`),
+  command. It forwards developer and OEM domain flags (including `--oem-domain`),
   stops on the first failing module
   in the summary, and `--print-audiences` emits the
   `GATEWAY_IAM_ALLOWED_AUDIENCES=<anchors>` line an OEM cluster must merge.
-  USER self-publication stays per module (`--auth user`) because the login token
-  belongs to that module's installation.
+  Open-platform developer USER publication stays per module (`--auth open-developer`)
+  because the login token belongs to that module's installation.
 
 - `register-applications.mjs` (implementation in `app-registration/`) registers
   every application root of a workspace into Deploy and IAM and hands the
@@ -375,7 +433,7 @@ Rules:
   deployment/release guide into every repository `AGENTS.md` as the
   `SDKWORK-OEM-DEPLOYMENT-STANDARD` managed block. The block is a router (load
   the listed OEM authority sections only when the task reaches them), covering
-  explicit OEM-domain release/token inputs, domain-isolated operator profiles
+  explicit OEM-domain release/token inputs, domain-isolated developer profiles
   and bundles, the release access-token hook, and key-based
   `ssh ubuntu@api.<brand.primaryDomain>` deployment. Use `--root` or `--workspace`
   with `--apply`; verify with `--check` (and `--recursive` for nested component
@@ -433,32 +491,33 @@ manifest and every `apps/*` manifest, so there is no per-module id list and ever
 `sdkwork-*` repository uses the same command.
 
 ```bash
-# Operator/admin: TENANT-owned apps, committed anchors, materialized tokens
+# Developer/admin: TENANT-owned apps, committed anchors, materialized tokens
 node ../sdkwork-specs/tools/register-module.mjs \
-  --environment production --auth operator \
+  --environment production --auth developer \
   --api-domain api.example.com --domain-suffix example.com \
-  --username operator --password "$SDKWORK_IAM_OPERATOR_PASSWORD"
+  --username developer --password "$SDKWORK_IAM_DEVELOPER_PASSWORD"
 
-# Signed-in user: USER-owned self-published apps; the operator enables the
-# installation, the user's own app center lists the result. The shared committed
-# matrix is not rewritten unless --materialize-user is passed.
+# Open-platform developer: USER-owned self-published apps associated with its own
+# user id; the system developer enables the installation, the developer's own app
+# center lists the result. The shared committed matrix is not rewritten unless
+# --materialize-user is passed.
 node ../sdkwork-specs/tools/register-module.mjs \
-  --environment production --auth user \
-  --username alice --password "$SDKWORK_USER_PASSWORD" \
+  --environment production --auth open-developer \
+  --username open_developer --password "$SDKWORK_OPEN_DEVELOPER_PASSWORD" \
   --access-token "$SDKWORK_ACCESS_TOKEN" \
-  --operator-username operator --operator-password "$SDKWORK_IAM_OPERATOR_PASSWORD" \
+  --developer-username developer --developer-password "$SDKWORK_IAM_DEVELOPER_PASSWORD" \
   --api-domain api.example.com --domain-suffix example.com
 
 # OEM cluster: one config replaces the API domain and the public suffix
 node ../sdkwork-specs/tools/register-module.mjs \
-  --environment production --auth operator \
+  --environment production --auth developer \
   --oem-config ../sdkwork-specs/tools/app-registration/oem.example.json \
-  --username operator --password "$SDKWORK_IAM_OPERATOR_PASSWORD"
+  --username developer --password "$SDKWORK_IAM_DEVELOPER_PASSWORD"
 
 # OEM customer binding: endpoints, tenant, domain, and anchors from etc/oem/<key>/oem.json
 node ../sdkwork-specs/tools/register-module.mjs \
-  --environment production --auth operator --oem-domain acme.example.com \
-  --username operator --password "$SDKWORK_IAM_OPERATOR_PASSWORD"
+  --environment production --auth developer --oem-domain acme.example.com \
+  --username developer --password "$SDKWORK_IAM_DEVELOPER_PASSWORD"
 
 # Verify one OEM binding and its resolved profiles
 node ../sdkwork-specs/tools/check-oem-binding-standard.mjs --root . --oem-domain acme.example.com
@@ -473,28 +532,28 @@ node ../sdkwork-specs/tools/build-browser-client.mjs --root . --architecture pc 
 
 # Organization isolation: non-zero organization id, ORGANIZATION ownership
 node ../sdkwork-specs/tools/register-module.mjs \
-  --environment production --auth operator --ownership organization \
+  --environment production --auth developer --ownership organization \
   --organization-id 100002 \
   --api-domain api.example.com --domain-suffix example.com \
-  --username operator --password "$SDKWORK_IAM_OPERATOR_PASSWORD"
+  --username developer --password "$SDKWORK_IAM_DEVELOPER_PASSWORD"
 
 # Audit the module roots before registering (no credentials needed)
 node ../sdkwork-specs/tools/register-module.mjs --audit
 
-# Whole workspace (operator): every module, then the gateway audience line
+# Whole workspace (developer): every module, then the gateway audience line
 node ../sdkwork-specs/tools/register-workspace.mjs \
-  --environment production --auth operator \
+  --environment production --auth developer \
   --api-domain api.example.com --domain-suffix example.com \
-  --username operator --password "$SDKWORK_IAM_OPERATOR_PASSWORD" \
+  --username developer --password "$SDKWORK_IAM_DEVELOPER_PASSWORD" \
   --print-audiences
 
 # Plan only
-node ../sdkwork-specs/tools/register-module.mjs --dry-run --auth operator --api-domain api.example.com
+node ../sdkwork-specs/tools/register-module.mjs --dry-run --auth developer --api-domain api.example.com
 ```
 
 A client that is already signed in can pass `--user-access-token`/`--user-auth-token`
 instead of the password grant; the token must belong to the same tenant and, for
-`--auth user`, carry the owner's `user_id`.
+`--auth open-developer`, carry the open-platform developer's own `user_id`.
 
 After a successful run, add every registered deploy anchor to the gateway's
 `GATEWAY_IAM_ALLOWED_AUDIENCES` (or the OEM cluster config): tenant anchors and

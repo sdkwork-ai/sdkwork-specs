@@ -208,6 +208,19 @@ test('the surface resolver fails closed instead of defaulting to an API service'
   assert.equal(multiApp.deployAppKind, '');
   assert.match(multiApp.defects.join(' '), /uni-app delivers/u);
 
+  const multiAppDefault = resolveDeployAppSurface({
+    appType: 'APP_UNIAPP',
+    runtimeFamily: 'mobile',
+    runtimeFramework: 'uni-app-x',
+    defaultPlatform: 'APP_ANDROID',
+    clientArchitectures: ['uniappx'],
+    publishPlatforms: ['APP_ANDROID', 'APP_IOS', 'APP_HARMONY'],
+  });
+  assert.equal(multiAppDefault.deployAppKind, 'ANDROID_APP');
+  assert.equal(multiAppDefault.applicationType, 'android');
+  assert.equal(multiAppDefault.canonicalAppType, 'APP_UNIAPP');
+  assert.deepEqual(multiAppDefault.defects, []);
+
   const bothMiniPrograms = resolveDeployAppSurface({
     runtimeFamily: 'mini-program',
     runtimeFramework: 'multi-mini-program',
@@ -584,7 +597,7 @@ test('settings resolution names every missing variable at once', () => {
       assert.match(error.message, /SDKWORK_DEPLOY_BACKEND_ACCESS_TOKEN/u);
       assert.match(error.message, /SDKWORK_DEPLOY_BACKEND_AUTH_TOKEN/u);
       assert.match(error.message, /SDKWORK_IAM_BACKEND_API_BASE_URL/u);
-      assert.match(error.message, /SDKWORK_IAM_BOOTSTRAP_OPERATOR_AUTH_TOKEN/u);
+      assert.match(error.message, /SDKWORK_IAM_BOOTSTRAP_DEVELOPER_AUTH_TOKEN/u);
       assert.equal(error.details.missing.length, 5);
       return true;
     },
@@ -597,8 +610,8 @@ test('settings resolution accepts either IAM auth shape and validates URLs', () 
     SDKWORK_DEPLOY_BACKEND_ACCESS_TOKEN: 'access',
     SDKWORK_DEPLOY_BACKEND_AUTH_TOKEN: 'auth',
     SDKWORK_IAM_BACKEND_API_BASE_URL: 'http://127.0.0.1:3901/backend/v3/api',
-    SDKWORK_IAM_BOOTSTRAP_OPERATOR_USERNAME: 'admin',
-    SDKWORK_IAM_BOOTSTRAP_OPERATOR_PASSWORD: 'secret',
+    SDKWORK_IAM_BOOTSTRAP_DEVELOPER_USERNAME: 'admin',
+    SDKWORK_IAM_BOOTSTRAP_DEVELOPER_PASSWORD: 'secret',
     SDKWORK_TENANT_ID: '100001',
     SDKWORK_ORGANIZATION_ID: '0',
   };
@@ -611,11 +624,11 @@ test('settings resolution accepts either IAM auth shape and validates URLs', () 
 
   const tokenSettings = resolveRegistrationSettings({
     ...base,
-    SDKWORK_IAM_BOOTSTRAP_OPERATOR_USERNAME: '',
-    SDKWORK_IAM_BOOTSTRAP_OPERATOR_PASSWORD: '',
-    SDKWORK_IAM_BOOTSTRAP_OPERATOR_AUTH_TOKEN: 'operator-jwt',
+    SDKWORK_IAM_BOOTSTRAP_DEVELOPER_USERNAME: '',
+    SDKWORK_IAM_BOOTSTRAP_DEVELOPER_PASSWORD: '',
+    SDKWORK_IAM_BOOTSTRAP_DEVELOPER_AUTH_TOKEN: 'developer-jwt',
   });
-  assert.deepEqual(tokenSettings.iam.auth, { authToken: 'operator-jwt' });
+  assert.deepEqual(tokenSettings.iam.auth, { authToken: 'developer-jwt' });
 
   assert.throws(
     () => resolveRegistrationSettings({ ...base, SDKWORK_DEPLOY_BACKEND_API_BASE_URL: '127.0.0.1:3902' }),
@@ -633,11 +646,11 @@ test('the settings carry the optional dual-token management credentials', () => 
     SDKWORK_DEPLOY_BACKEND_ACCESS_TOKEN: 'access',
     SDKWORK_DEPLOY_BACKEND_AUTH_TOKEN: 'auth',
     SDKWORK_IAM_BACKEND_API_BASE_URL: 'http://127.0.0.1:3901',
-    SDKWORK_IAM_BOOTSTRAP_OPERATOR_USERNAME: 'admin',
-    SDKWORK_IAM_BOOTSTRAP_OPERATOR_PASSWORD: 'secret',
+    SDKWORK_IAM_BOOTSTRAP_DEVELOPER_USERNAME: 'admin',
+    SDKWORK_IAM_BOOTSTRAP_DEVELOPER_PASSWORD: 'secret',
   };
-  const withOperatorPassword = resolveRegistrationSettings(base);
-  assert.deepEqual(withOperatorPassword.iam.management, {
+  const withDeveloperPassword = resolveRegistrationSettings(base);
+  assert.deepEqual(withDeveloperPassword.iam.management, {
     accessToken: '',
     authToken: '',
     username: 'admin',

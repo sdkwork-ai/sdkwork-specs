@@ -287,6 +287,7 @@ Rules:
 - Lists `MUST` virtualise (`RecyclerView`/`LazyColumn`), images `MUST` be downsampled to rendered size and cached; no main-thread disk/network/bitmap/JSON work; CPU-heavy work uses coroutines/workers.
 - Startup/first-frame evidence `MUST` be recorded on the declared mid-tier device baseline: first interactive content p75 <= 2.0 s, route transition <= 300 ms, 60 fps frame budget with jank frames < 5%. Baseline profiles / startup profiles `SHOULD` be used for hot startup paths.
 - Network/session rules follow `PERFORMANCE_SPEC.md` §4.3 (timeouts, bounded jittered retries, single-flight token refresh, P0 cache/invalidation, paginated lists).
+- The Android root `MUST` declare `specs/performance.spec.json` entries with `architecture: "android-mobile"`, `kind: "native-route"`, `pageClass: "native-mobile"`, budget fields `firstInteractiveMsP75`/`routeTransitionMs`/`jankFrameRatioPercent`, non-empty `lazyBoundaries`, `gateCommand`, and `evidence` (release shrink/App Bundle and device-baseline startup/jank evidence); the static performance gate and managed `AGENTS.md` sync check must pass.
 
 ## 10. Standard Commands
 

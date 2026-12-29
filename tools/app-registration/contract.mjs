@@ -145,7 +145,7 @@ const DEFAULT_DEPLOYMENT_PROFILE_BY_ENVIRONMENT = new Map([
  *
  * The Deploy names are the ones the shipped installer already reads
  * (`deploy_application.rs`), so one deployment configures both tools; the IAM
- * names are the canonical bootstrap-operator names from
+ * names are the canonical bootstrap-developer names from
  * `IAM_APPLICATION_BOOTSTRAP_SPEC` §5.2.
  */
 export const REGISTRATION_SETTINGS_ENV = Object.freeze({
@@ -158,15 +158,15 @@ export const REGISTRATION_SETTINGS_ENV = Object.freeze({
   iam: Object.freeze({
     baseUrlCandidates: ['SDKWORK_IAM_BACKEND_API_BASE_URL', 'SDKWORK_BACKEND_BASE_URL'],
     authTokenCandidates: [
-      'SDKWORK_IAM_BOOTSTRAP_OPERATOR_AUTH_TOKEN',
+      'SDKWORK_IAM_BOOTSTRAP_DEVELOPER_AUTH_TOKEN',
       'SDKWORK_IAM_BOOTSTRAP_AUTH_TOKEN',
     ],
     usernameCandidates: [
-      'SDKWORK_IAM_BOOTSTRAP_OPERATOR_USERNAME',
+      'SDKWORK_IAM_BOOTSTRAP_DEVELOPER_USERNAME',
       'SDKWORK_IAM_BOOTSTRAP_USERNAME',
     ],
     passwordCandidates: [
-      'SDKWORK_IAM_BOOTSTRAP_OPERATOR_PASSWORD',
+      'SDKWORK_IAM_BOOTSTRAP_DEVELOPER_PASSWORD',
       'SDKWORK_IAM_BOOTSTRAP_PASSWORD',
     ],
     timeoutMs: 'SDKWORK_IAM_BACKEND_TIMEOUT_MS',
@@ -180,8 +180,8 @@ export const REGISTRATION_SETTINGS_ENV = Object.freeze({
  *
  * `installations.environments.update` is a `dual-token` route, unlike the
  * bootstrap-body provision/enable routes, so the environment row cannot be
- * written with the operator body credentials. When these are absent the client
- * mints a session from the bootstrap operator username + password instead; when
+ * written with the developer body credentials. When these are absent the client
+ * mints a session from the bootstrap developer username + password instead; when
  * neither exists the registrar fails the item before enabling an installation
  * whose environment row it could not write.
  */
@@ -193,7 +193,7 @@ export const IAM_MANAGEMENT_SETTINGS_ENV = Object.freeze({
   authTokenCandidates: [
     'SDKWORK_IAM_MANAGEMENT_AUTH_TOKEN',
     'SDKWORK_IAM_BACKEND_AUTH_TOKEN',
-    'SDKWORK_IAM_BOOTSTRAP_OPERATOR_AUTH_TOKEN',
+    'SDKWORK_IAM_BOOTSTRAP_DEVELOPER_AUTH_TOKEN',
     'SDKWORK_IAM_BOOTSTRAP_AUTH_TOKEN',
   ],
 });
@@ -201,7 +201,7 @@ export const IAM_MANAGEMENT_SETTINGS_ENV = Object.freeze({
 /** Raised when registration cannot start because configuration is missing. */
 export class RegistrationConfigurationError extends Error {
   /**
-   * @param message - operator-facing message
+   * @param message - developer-facing message
    * @param details - structured detail (missing variables, offending values)
    */
   constructor(message, details = {}) {
@@ -478,6 +478,7 @@ export function resolveDeployAppSurface(input = {}) {
   const appType = trimToValue(input.appType).toUpperCase();
   const family = trimToValue(input.runtimeFamily).toLowerCase();
   const framework = trimToValue(input.runtimeFramework).toLowerCase();
+  const defaultPlatform = trimToValue(input.defaultPlatform).toUpperCase();
   const architectures = new Set(asLowerList(input.clientArchitectures));
   const platforms = new Set(asUpperList(input.publishPlatforms));
   const runtimeTargets = new Set(asLowerList(input.runtimeTargets));
@@ -602,10 +603,20 @@ export function resolveDeployAppSurface(input = {}) {
     } else if (isUniApp) {
       const declared = [...platforms].filter((platform) => platform.startsWith('APP_'));
       const kinds = [...new Set(declared.map((platform) => MOBILE_APP_KIND_BY_PLATFORM[platform]))];
-      if (kinds.length > 1) {
+      const multiTargetUniAppX = framework === 'uni-app-x' && kinds.length > 1;
+      if (multiTargetUniAppX && defaultPlatform && declared.includes(defaultPlatform)
+        && MOBILE_APP_KIND_BY_PLATFORM[defaultPlatform]) {
+        deployAppKind = MOBILE_APP_KIND_BY_PLATFORM[defaultPlatform];
+        source = `runtime.defaultPlatform=${defaultPlatform}`;
+        notes.push(
+          `uni-app x root delivers ${declared.join(', ')} from one source root; the deploy `
+          + `application uses runtime.defaultPlatform=${defaultPlatform} (${deployAppKind})`,
+        );
+      } else if (kinds.length > 1) {
         defects.push(
           `uni-app delivers ${declared.join(', ')} in one root; each of those platforms is its own `
-          + 'deploy application surface, so split them into separate application roots',
+          + 'deploy application surface, so split them into separate application roots or declare '
+          + 'runtime.defaultPlatform inside the delivered platforms for a uni-app x root',
         );
       } else if (kinds.length === 1 && kinds[0]) {
         deployAppKind = kinds[0];
@@ -1203,7 +1214,7 @@ export function buildDeployAppCreateBody(input) {
  * action instead of adopting the wrong row and wiring a token to it.
  * @param item - deploy application item (`readDeployAppItem` output)
  * @param expectedKind - kind resolved from the manifest
- * @param label - operator-facing item label
+ * @param label - developer-facing item label
  * @returns `''` when the row agrees or cannot be proven, else a defect message
  */
 export function verifyDeployAppKind(item, expectedKind, label = 'application') {
@@ -1222,7 +1233,7 @@ export function verifyDeployAppKind(item, expectedKind, label = 'application') {
 /**
  * IAM application type implied by one deploy kind.
  *
- * Used when an operator resolves an ambiguous surface with an explicit
+ * Used when a developer resolves an ambiguous surface with an explicit
  * `--deploy-app-kind` override, so the IAM provisioning type still follows the
  * deploy kind instead of an unrelated declared value.
  * @param deployAppKind - deploy `AppKind`
@@ -1330,7 +1341,7 @@ export function describeSurfaceNameMismatch(appDir, deployAppKind) {
  * The registrar never edits a manifest implicitly. This helper exists for the
  * explicit `--fix-app-types` repair: the declared type contradicts the surface
  * the runtime facts prove (for example `APP_HTML` on a Flutter root), and the
- * operator asked for the derivation to be written back. Only the `appType`
+ * developer asked for the derivation to be written back. Only the `appType`
  * string token inside the top-level `app` object is rewritten, so key order,
  * indentation, and every unrelated authored value survive byte-for-byte; the
  * result is re-parsed and compared before it is returned.
@@ -1414,11 +1425,11 @@ export function replaceManifestAppType(manifestText, nextAppType) {
 /**
  * Build the IAM `installations.create` body.
  *
- * The bootstrap operator credentials travel in the body (that is the route's
+ * The bootstrap developer credentials travel in the body (that is the route's
  * declared auth mode), and the anchor is the deploy application id — never the
  * manifest's runtime `backend.appId` fallback, which is the retired identity the
  * token must not carry.
- * @param input - anchor, application identity, tenant scope, and operator auth
+ * @param input - anchor, application identity, tenant scope, and developer auth
  * @returns the request body
  */
 export function buildInstallationProvisionBody(input) {
@@ -1600,7 +1611,7 @@ function assertHttpBaseUrl(value, label) {
  * Resolve the deploy and IAM connection settings from the environment.
  *
  * Every missing value is collected before failing, and every message names the
- * exact variable, so an operator is never told "credentials missing" without
+ * exact variable, so a developer is never told "credentials missing" without
  * being told which ones.
  * @param env - process environment bag
  * @returns deploy/IAM base URLs, credentials, tenant scope, timeouts
@@ -1665,7 +1676,7 @@ export function resolveRegistrationSettings(env = process.env) {
       auth: iamAuth,
       timeoutMs: readTimeout(env, REGISTRATION_SETTINGS_ENV.iam.timeoutMs),
       // The installation-environment route is dual-token; these credentials are
-      // optional because the client can mint a session from the operator
+      // optional because the client can mint a session from the developer
       // username + password, and because `--no-register-environments` opts out.
       management: {
         accessToken: managementAccessToken.value,

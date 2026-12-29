@@ -189,6 +189,7 @@ Rules:
 - Images/fonts/media `MUST` follow `PERFORMANCE_SPEC.md` §4.3: intrinsic dimensions/aspect ratio, responsive modern formats, `loading="lazy"` below the fold, at most one `fetchpriority="high"` LCP image, WOFF2 subset fonts with `font-display: swap`, no oversized base64 payloads.
 - Production output `MUST` emit content-hashed assets with `.gz`/`.br` sidecars (payloads >= 1 KiB) or declare equivalent edge compression, serve immutable assets long-term, serve HTML/runtime config with revalidation/no-store, and publish no public source maps. `SDKWORK_WEBSERVER_SPEC.md`/edge owns CSP, HSTS, `nosniff`, referrer policy, and compression headers; the root `MUST` remain CSP-compatible (no inline event handlers, no `eval`, declared SRI-protected third-party resources only).
 - The build `SHOULD` run a bundle/page-size budget check against the `static-web` class (using `tools/audit-web-app-bundle-budget.mjs` or equivalent) and verify the no-JS content baseline for representative pages.
+- A static web root `MUST` declare `specs/performance.spec.json` entries with `architecture: "static-web"`, `kind: "browser-entry"`, `html` for each shipped page/entry, `pageClass: "static-web"`, budget, non-empty `lazyBoundaries` (page-group progressive modules), `gateCommand`, and `evidence` including the no-JS readability check; the static gate `check-app-performance-standard.mjs --root <repo-root>` and the managed `AGENTS.md` performance check must pass.
 
 ## 8. Standard Commands
 

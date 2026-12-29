@@ -183,7 +183,7 @@ function manifestPermissionScope(manifest) {
  * the scan keeps every source separate instead of collapsing them here: a value
  * that is present but not a hostname must fail the item, not be silently
  * replaced by a lower-precedence source. `domain` is the highest-precedence raw
- * candidate and is retained for operators reading the inventory.
+ * candidate and is retained for developers reading the inventory.
  * @param manifest - parsed `agent.app.config.json`
  * @param environment - canonical lifecycle
  * @returns the raw sources plus the resolved candidate and its origin
@@ -756,6 +756,7 @@ export function buildRegistrationInventory(options = {}) {
       appType: manifest?.app?.appType,
       runtimeFamily: manifest?.runtime?.family,
       runtimeFramework: manifest?.runtime?.framework,
+      defaultPlatform: manifest?.runtime?.defaultPlatform,
       // `defaultArchitecture` is the legacy single-architecture spelling of the
       // same fact (`APP_MANIFEST_SPEC.md` §6), and the IAM bootstrap framework
       // reads it too, so both provisioners must classify it identically.

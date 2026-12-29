@@ -100,6 +100,30 @@ test('registration context selects the OEM servers, tenant, and binding path', (
   }
 });
 
+test('a surface without its own manifest follows the repository-root anchor', () => {
+  const root = createRoot();
+  try {
+    const context = loadOemRegistrationContext({ moduleRoot: root, environment: 'production', oemDomain: 'acme.example.com' });
+    const result = writeOemBindingAnchors({
+      moduleRoot: root,
+      oemContext: context,
+      materializationSurfaces: [{ id: 'app-pc', root: 'apps/app-pc' }],
+      report: {
+        counts: { failed: 0 },
+        entries: [
+          { id: 'app', appDir: '.', status: 'reused', deployApplicationId: '9201', deployApplicationUuid: '00000000-0000-7000-8000-000000009201' },
+        ],
+      },
+    });
+    assert.deepEqual(result.changed, ['repository=9201', 'app-pc=9201']);
+    const binding = JSON.parse(readFileSync(context.bindingPath, 'utf8'));
+    assert.equal(binding.repository.deployApplicationId, '9201');
+    assert.equal(binding.surfaces['app-pc'].deployApplicationId, '9201');
+  } finally {
+    rmSync(root, { force: true, recursive: true });
+  }
+});
+
 test('returned anchors are written into the selected OEM binding only', () => {
   const root = createRoot();
   try {

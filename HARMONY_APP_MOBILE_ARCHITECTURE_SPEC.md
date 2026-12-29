@@ -289,6 +289,7 @@ Rules:
 - Lists `MUST` be lazy (`LazyForEach`), images downsampled to rendered size and cached; no main-thread disk/network/image/JSON work; heavy work runs in task pools/workers.
 - Startup/first-frame evidence `MUST` be recorded on the declared mid-tier device baseline: first interactive content p75 <= 2.0 s, route transition <= 300 ms, 60 fps frame budget with jank frames < 5%.
 - Network/session rules follow `PERFORMANCE_SPEC.md` §4.3 (timeouts, bounded jittered retries, single-flight token refresh, P0 cache/invalidation, paginated lists).
+- The Harmony root `MUST` declare `specs/performance.spec.json` entries with `architecture: "harmony-mobile"`, `kind: "native-route"`, `pageClass: "native-mobile"`, budget fields `firstInteractiveMsP75`/`routeTransitionMs`/`jankFrameRatioPercent`, non-empty `lazyBoundaries`, `gateCommand`, and `evidence` (release shrink/HSP lazy loading and device-baseline startup/jank evidence); the static performance gate and managed `AGENTS.md` sync check must pass.
 
 ## 10. Standard Commands
 

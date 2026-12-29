@@ -193,7 +193,7 @@ profiles:
 
 Dual-profile applications `MUST` use multi-profile mode and declare both
 `standalone.production` and `cloud.production`. `defaultProfile` is permitted
-for read-only discovery and operator UI selection; apply and rollback commands
+for read-only discovery and developer UI selection; apply and rollback commands
 must still name the profile and lifecycle environment explicitly.
 
 Development profiles remain source config under `etc/` and are not deploy
@@ -702,6 +702,21 @@ artifact identity MUST come from the same binding selected for packaging.
   base URL or token into another OEM's origin is forbidden; it mixes the
   default token with the customer IAM server and yields
   `40103 invalid or expired IAM access token`.
+- Flutter mobile distribution (APK/AAB to store/private track or IPA to
+  TestFlight/App Store/private distribution) follows the same rule at the
+  artifact boundary: the lane MUST resolve the same explicit OEM domain as the
+  package, run
+  `node <sdkwork-specs>/tools/check-flutter-oem-artifact.mjs --root <repo>
+  --artifact <artifact> --oem-domain <domain> --surface <surfaceId> --profile
+  <profileId>` before any upload or staged rollout, and fail closed on a missing
+  record/carrier, foreign binding/domain, or tampered carrier. Mobile
+  distribution targets are store/private-distribution destinations rather than
+  an SSH `api.<domain>` host; when a remote upload endpoint is used it MUST be
+  derived from the selected binding/deployment record, never a shared default
+  brand destination. Upload/rollout evidence MUST record the resolved OEM
+  key/domain/digest, surface, runtime target, profile id, artifact digest, and
+  distribution result; the lane MUST print the verified domain-named OEM config
+  path.
 
 ### 16.2 Remote Host And Passwordless Login
 
@@ -726,20 +741,20 @@ Rules:
   `ubuntu@api.<brand.primaryDomain>`. Deployment MUST be non-interactive
   (`BatchMode=yes` semantics); it MUST NOT prompt for a password, fall back to
   password authentication, disable host-key verification, or retry against
-  another host/domain when the key, known-host entry, or operator is missing.
+  another host/domain when the key, known-host entry, or developer is missing.
 - A missing/unreadable private key, unavailable ssh-agent, failed key auth,
-  host-key mismatch, unreachable host, or missing domain-local operator MUST
+  host-key mismatch, unreachable host, or missing domain-local developer MUST
   fail with the domain, expected `ubuntu@api.<domain>` target, and the failed
   condition named. There is no silent fallback to local deploy or a sibling OEM.
 - An explicit `--host`/deploy-host override MAY be used only when it resolves to
   the same `ubuntu@api.<tier>.<domain>` target; otherwise the command fails.
 - The `ubuntu` OS account, key/certificate store, and remote deploy directory are
-  deployment infrastructure, not repository secrets. Private keys and operator
+  deployment infrastructure, not repository secrets. Private keys and developer
   profiles MUST remain outside every checkout, scoped to the same OEM domain.
-- Local operator credentials MUST use the domain-isolated profile/bundle paths
+- Local developer credentials MUST use the domain-isolated profile/bundle paths
   from `IAM_APPLICATION_BOOTSTRAP_SPEC.md` §5.2 (`~/.sdkwork/iam-bootstrap/<domain>/`
   and `~/.sdkwork/oem/<domain>/<application-code>/credentials/`). A shared flat
-  profile or another domain's operator is never a fallback.
+  profile or another domain's developer is never a fallback.
 - The server's default invite-free login (`login_required=false`) is not a
   deployment credential. An OEM token refresh still calls the selected
   binding's IAM API (`appAccessTokens.create`); an anonymous/no-login or fixture
@@ -757,7 +772,11 @@ Rules:
   MUST fail before contacting SSH.
 - The missing-domain/preflight error MUST name the required OEM env
   configuration path pattern and the command that materializes it, so the
-  operator is not left with a generic "invalid or expired IAM access token"
+  developer is not left with a generic "invalid or expired IAM access token"
   after deploying a default-brand environment.
 - The deployment preflight is read-only; it MUST NOT print tokens, private keys,
-  or operator passwords.
+  or developer passwords.
+- Flutter APK/AAB/IPA artifacts MUST be checked with `check-flutter-oem-artifact.mjs`
+  against `FLUTTER_APP_MOBILE_ARCHITECTURE_SPEC.md` §9.2 before release upload;
+  the artifact's embedded build record/carrier and its domain-isolated output
+  path are the package identity evidence, not a post-build rewrite target.

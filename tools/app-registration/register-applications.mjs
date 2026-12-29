@@ -115,7 +115,7 @@ Environment (required unless --dry-run / --inventory):
                              Optional tenant scope (manifest values otherwise)
   ${IAM_MANAGEMENT_SETTINGS_ENV.accessTokenCandidates[0]} + ${IAM_MANAGEMENT_SETTINGS_ENV.authTokenCandidates[0]}
                              Optional dual-token session for the installation-environment
-                             route; without it the session is minted from the operator
+                             route; without it the session is minted from the developer
                              username + password.
 `;
 

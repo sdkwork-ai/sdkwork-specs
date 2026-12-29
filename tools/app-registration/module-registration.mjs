@@ -8,21 +8,23 @@
  * them against one Deploy + IAM deployment. It is the same flow every module in
  * the workspace uses, so a new module does not need a bespoke script.
  *
- * # Two identities
+ * # Two developer identities
  *
- * - `--auth operator` (default): the Deploy and IAM calls run as an operator or
- *   admin. Deploy derives `ownerType=TENANT` from that caller, the installation
- *   is provisioned with `ownershipScope=TENANT`, and the returned anchors are
- *   written into the module's authored env layer so the committed profile matrix
- *   is materialized with them.
- * - `--auth user`: the Deploy calls run as the signed-in (or password-granted)
- *   user, so Deploy derives `ownerType=USER` and the user's own app center lists
- *   the result. The IAM provision/enable calls still use an operator credential
- *   (`--operator-username`/`--operator-password` or the environment) because
- *   enabling an installation is the super-admin step; the installation itself
- *   is provisioned with `ownershipScope=USER` and the user's id as
- *   `ownerUserId`. Anchors are user-specific, so they are not written into the
- *   committed layer unless `--materialize-user` is passed explicitly.
+ * - `--auth developer` (default): the Deploy and IAM calls run as the built-in
+ *   system developer (`platform_developer`). Deploy derives `ownerType=TENANT`
+ *   from that caller, the installation is provisioned with `ownershipScope=TENANT`,
+ *   and the returned anchors are written into the module's authored env layer so
+ *   the committed profile matrix is materialized with them.
+ * - `--auth open-developer`: the Deploy calls run as the signed-in open-platform
+ *   developer (`open_developer`, holding `open_platform_developer`), so Deploy
+ *   derives `ownerType=USER` and the installation is provisioned with
+ *   `ownershipScope=USER` and that developer's own user id as `ownerUserId`.
+ *   The IAM provision/enable calls still use a system developer credential
+ *   (`--developer-username`/`--developer-password` or the environment) because
+ *   enabling an installation is the bootstrap step; the installation remains
+ *   associated with the open-platform developer's own user id. Anchors are
+ *   user-specific, so they are not written into the committed layer unless
+ *   `--materialize-user` is passed explicitly.
  *
  * # OEM
  *
@@ -59,6 +61,10 @@ import {
   loadOemCatalog,
   resolveSelectedOem,
 } from '../oem-binding.mjs';
+import {
+  requireOpenPlatformDeveloperIdentity,
+  requireSystemDeveloperIdentity,
+} from '../lib/oem-developer-profile.mjs';
 
 const MODULE_DIR = path.dirname(fileURLToPath(import.meta.url));
 const TOOLS_DIR = path.resolve(MODULE_DIR, '..');
@@ -66,7 +72,7 @@ const APP_MANIFEST_FILE = 'agent.app.config.json';
 const IAM_SESSION_LOGIN_PATH = '/app/v3/api/auth/sessions';
 const DEFAULT_ENVIRONMENT = 'development';
 const DEFAULT_DEVICE_ID = 'sdkwork-module-registration';
-const AUTH_MODES = ['operator', 'user'];
+const AUTH_MODES = ['developer', 'open-developer'];
 
 function trim(value) {
   return String(value ?? '').trim();
@@ -227,10 +233,14 @@ export function loadOemRegistrationContext({ moduleRoot, environment, oemDomain 
     }
     return null;
   }
+  // Registration is how a newly added surface obtains its deploy anchor, so it
+  // must be able to read a release binding before that anchor exists; later
+  // materialization and release gates still validate the complete surface set.
   const selected = resolveSelectedOem({
     rootDir: moduleRoot,
     domain: oemDomain,
     env,
+    materialization: null,
   });
   const key = selected.key;
   const binding = selected.binding;
@@ -280,6 +290,21 @@ export function writeOemBindingAnchors({ moduleRoot, oemContext, report, materia
   }
   const changed = [];
   const skipped = [];
+  // Every materialization surface root that has its own app manifest is owned
+  // by that manifest's entry. A surface whose root has no manifest is shipped by
+  // the repository-root application (for example a single root manifest with a
+  // generated `apps/<surface>` client shell), so its anchor follows the root.
+  const manifestRoots = new Set();
+  for (const entry of report.entries ?? []) {
+    const appDir = trim(entry.appDir).replaceAll('\\', '/') || '.';
+    manifestRoots.add(appDir);
+  }
+  const rootOwnedSurfaceIds = [];
+  for (const [surfaceRoot, surfaceId] of surfacesByRoot.entries()) {
+    if (surfaceRoot === '.' || !manifestRoots.has(surfaceRoot)) {
+      rootOwnedSurfaceIds.push(surfaceId);
+    }
+  }
   for (const entry of report.entries ?? []) {
     const anchor = trim(entry.deployApplicationId);
     if (!anchor) {
@@ -295,6 +320,18 @@ export function writeOemBindingAnchors({ moduleRoot, oemContext, report, materia
         ...(trim(entry.deployApplicationUuid) ? { deployApplicationUuid: trim(entry.deployApplicationUuid) } : {}),
       };
       changed.push(`repository=${anchor}`);
+      // A root manifest owns both its declared root surface and every surface
+      // whose root carries no manifest of its own; otherwise those surfaces
+      // retain a stale anchor from an earlier registration and runtime token
+      // issuance targets an application IAM does not know.
+      for (const surfaceId of rootOwnedSurfaceIds) {
+        binding.surfaces = binding.surfaces ?? {};
+        binding.surfaces[surfaceId] = {
+          deployApplicationId: anchor,
+          ...(trim(entry.deployApplicationUuid) ? { deployApplicationUuid: trim(entry.deployApplicationUuid) } : {}),
+        };
+        changed.push(`${surfaceId}=${anchor}`);
+      }
       continue;
     }
     const surfaceId = surfacesByRoot.get(appDir);
@@ -480,14 +517,14 @@ export async function loginUserSession(input = {}) {
 }
 
 /**
- * Mint the operator credential document with the established bootstrap tool.
+ * Mint the developer credential document with the established bootstrap tool.
  *
  * A child process keeps this module from duplicating the credential-chain rules;
  * the temporary file is deleted before the function returns.
  * @param input - endpoints, credentials, and tenant scope
- * @returns Deploy + IAM operator settings
+ * @returns Deploy + IAM developer settings
  */
-export function mintOperatorSettings(input = {}) {
+export function mintDeveloperSettings(input = {}) {
   const script = path.join(TOOLS_DIR, 'bootstrap-credentials.mjs');
   const outFile = path.join(os.tmpdir(), `sdkwork-module-registration-${process.pid}-${Date.now()}.env`);
   const reportFile = `${outFile}.report.json`;
@@ -512,7 +549,7 @@ export function mintOperatorSettings(input = {}) {
   try {
     if (result.status !== 0) {
       throw new RegistrationConfigurationError(
-        `operator credential bootstrap failed: ${trim(result.stderr) || trim(result.stdout)}`,
+        `developer credential bootstrap failed: ${trim(result.stderr) || trim(result.stdout)}`,
       );
     }
     const assignments = {};
@@ -548,18 +585,30 @@ export function mintOperatorSettings(input = {}) {
 }
 
 /**
- * Operator settings from the process environment, or minted from credentials.
+ * Developer settings from the process environment, or minted from credentials.
  * @param oem - resolved endpoints and scope
  * @param input - credential flags
  * @returns settings document
  */
-export function resolveOperatorSettings(oem, input = {}) {
+export function resolveDeveloperSettings(oem, input = {}) {
   const env = input.env ?? process.env;
-  const username = trim(input.username) || trim(env.SDKWORK_IAM_BOOTSTRAP_OPERATOR_USERNAME);
-  const password = trim(input.password) || trim(env.SDKWORK_IAM_BOOTSTRAP_OPERATOR_PASSWORD);
+  const username = trim(input.username)
+    || trim(input.developerUsername)
+    || trim(env.SDKWORK_IAM_BOOTSTRAP_DEVELOPER_USERNAME);
+  const password = trim(input.password)
+    || trim(input.developerPassword)
+    || trim(env.SDKWORK_IAM_BOOTSTRAP_DEVELOPER_PASSWORD);
   const hasEnvTokens = trim(env.SDKWORK_DEPLOY_BACKEND_ACCESS_TOKEN)
     && trim(env.SDKWORK_DEPLOY_BACKEND_AUTH_TOKEN)
-    && (trim(env.SDKWORK_IAM_BOOTSTRAP_OPERATOR_AUTH_TOKEN) || (username && password));
+    && (trim(env.SDKWORK_IAM_BOOTSTRAP_DEVELOPER_AUTH_TOKEN) || (username && password));
+  if (username) {
+    requireSystemDeveloperIdentity({
+      username,
+      developerType: input.developerType,
+      accountKind: input.accountKind,
+      source: 'registration developer credentials',
+    });
+  }
   if (hasEnvTokens && !input.forceMint) {
     const settings = resolveRegistrationSettings(env);
     return {
@@ -572,16 +621,17 @@ export function resolveOperatorSettings(oem, input = {}) {
   }
   if (!username || !password) {
     throw new RegistrationConfigurationError(
-      'operator registration requires --username/--password (or the bootstrap operator env), '
-      + 'or a ready token pair in SDKWORK_DEPLOY_BACKEND_* / SDKWORK_IAM_BOOTSTRAP_OPERATOR_AUTH_TOKEN',
+      'developer registration requires --username/--password (or --developer-username/--developer-password, '
+      + 'or the SDKWORK_IAM_BOOTSTRAP_DEVELOPER_* env), or a ready token pair in '
+      + 'SDKWORK_DEPLOY_BACKEND_* / SDKWORK_IAM_BOOTSTRAP_DEVELOPER_AUTH_TOKEN',
     );
   }
   if (!oem.deployBaseUrl || !oem.iamBaseUrl) {
     throw new RegistrationConfigurationError(
-      'operator registration requires --api-domain (or --deploy-base-url/--iam-base-url)',
+      'developer registration requires --api-domain (or --deploy-base-url/--iam-base-url)',
     );
   }
-  return mintOperatorSettings({
+  return mintDeveloperSettings({
     iamBaseUrl: oem.iamBaseUrl,
     deployBaseUrl: oem.deployBaseUrl,
     username,
@@ -594,7 +644,7 @@ export function resolveOperatorSettings(oem, input = {}) {
 }
 
 /**
- * Resolve the user session for `--auth user`.
+ * Resolve the open-platform developer session for `--auth open-developer`.
  * @param oem - resolved endpoints
  * @param input - tokens or password-grant fields
  * @param deps - fetch injection for tests
@@ -609,7 +659,7 @@ export async function resolveUserSession(oem, input = {}, deps = {}) {
   }
   if (!oem.iamBaseUrl) {
     throw new RegistrationConfigurationError(
-      'user login requires --api-domain (or --iam-base-url), or a ready user token pair',
+      'open-platform developer login requires --api-domain (or --iam-base-url), or a ready user token pair',
     );
   }
   return loginUserSession({
@@ -617,7 +667,7 @@ export async function resolveUserSession(oem, input = {}, deps = {}) {
     accessToken: input.accessToken || env.SDKWORK_ACCESS_TOKEN,
     username: input.username,
     password: input.password,
-    deviceId: input.deviceId || `${DEFAULT_DEVICE_ID}-user`,
+    deviceId: input.deviceId || `${DEFAULT_DEVICE_ID}-open-developer`,
     fetchImpl: deps.fetchImpl,
   });
 }
@@ -657,13 +707,20 @@ export async function registerModule(options = {}, deps = {}) {
       iamBaseUrl: envBinding.iamBaseUrl,
     };
   }
-  const authMode = trim(options.auth) || 'operator';
+  const rawAuthMode = trim(options.auth) || 'developer';
+  if (rawAuthMode === 'operator' || rawAuthMode === 'user') {
+    throw new RegistrationConfigurationError(
+      `--auth ${rawAuthMode} is retired; use --auth developer (system developer) `
+      + 'or --auth open-developer (open-platform developer, USER-owned applications)',
+    );
+  }
+  const authMode = rawAuthMode;
   if (!AUTH_MODES.includes(authMode)) {
     throw new RegistrationConfigurationError(`--auth must be one of ${AUTH_MODES.join('|')}`);
   }
-  if (oemContext && authMode !== 'operator') {
+  if (oemContext && authMode !== 'developer') {
     throw new RegistrationConfigurationError(
-      `--oem-domain ${oemContext.binding.brand.primaryDomain} requires --auth operator; a USER publication must not write the shared OEM binding`,
+      `--oem-domain ${oemContext.binding.brand.primaryDomain} requires --auth developer; an open-platform USER publication must not write the shared OEM binding`,
     );
   }
   const oem = resolveModuleOemSettings({
@@ -672,19 +729,19 @@ export async function registerModule(options = {}, deps = {}) {
     env: deps.env ?? process.env,
   });
   const requestedOwnership = trim(options.ownership).toLowerCase()
-    || (authMode === 'user' ? 'user' : 'tenant');
+    || (authMode === 'open-developer' ? 'user' : 'tenant');
   if (!['tenant', 'organization', 'user'].includes(requestedOwnership)) {
     throw new RegistrationConfigurationError('--ownership must be tenant, organization, or user');
   }
-  if (requestedOwnership === 'user' && authMode !== 'user') {
-    throw new RegistrationConfigurationError('--ownership user requires --auth user');
+  if (requestedOwnership === 'user' && authMode !== 'open-developer') {
+    throw new RegistrationConfigurationError('--ownership user requires --auth open-developer');
   }
-  if (requestedOwnership === 'tenant' && authMode !== 'operator') {
-    throw new RegistrationConfigurationError('TENANT ownership requires --auth operator');
+  if (requestedOwnership === 'tenant' && authMode !== 'developer') {
+    throw new RegistrationConfigurationError('TENANT ownership requires --auth developer');
   }
   if (requestedOwnership === 'organization') {
-    if (authMode !== 'operator') {
-      throw new RegistrationConfigurationError('ORGANIZATION ownership requires --auth operator');
+    if (authMode !== 'developer') {
+      throw new RegistrationConfigurationError('ORGANIZATION ownership requires --auth developer');
     }
     const organizationId = trim(options.organizationId) || oem.organizationId;
     if (!/^[1-9][0-9]*$/u.test(organizationId)) {
@@ -721,7 +778,7 @@ export async function registerModule(options = {}, deps = {}) {
     options.ignoreRecordedAnchor = true;
   }
 
-  if (authMode === 'operator') {
+  if (authMode === 'developer') {
     if (options.dryRun && !(options.username || options.password || process.env.SDKWORK_DEPLOY_BACKEND_ACCESS_TOKEN)) {
       settings = {
         deploy: { baseUrl: oem.deployBaseUrl || 'http://127.0.0.1:3900', accessToken: '', authToken: '', timeoutMs: 10_000 },
@@ -730,7 +787,7 @@ export async function registerModule(options = {}, deps = {}) {
         organizationId: oem.organizationId || '0',
       };
     } else {
-      settings = resolveOperatorSettings(oem, {
+      settings = resolveDeveloperSettings(oem, {
         ...options,
         env: deps.env ?? process.env,
       });
@@ -739,12 +796,29 @@ export async function registerModule(options = {}, deps = {}) {
       options.primaryDomainPattern = oem.primaryDomainPattern;
     }
   } else {
-    if (options.dryRun && !options.userAccessToken && !options.username && !process.env.SDKWORK_USER_ACCESS_TOKEN) {
+    const openDeveloperEnv = deps.env ?? process.env;
+    const openDeveloperUsername = trim(options.username)
+      || trim(openDeveloperEnv.SDKWORK_IAM_BOOTSTRAP_OPEN_DEVELOPER_USERNAME)
+      || (options.dryRun && !options.userAccessToken ? 'open_developer' : '');
+    if (!openDeveloperUsername) {
+      throw new RegistrationConfigurationError(
+        'open-developer registration requires --username open_developer '
+        + '(or SDKWORK_IAM_BOOTSTRAP_OPEN_DEVELOPER_USERNAME) so the tool can verify '
+        + 'the open_platform_developer account',
+      );
+    }
+    requireOpenPlatformDeveloperIdentity({
+      username: openDeveloperUsername,
+      developerType: options.developerType,
+      accountKind: options.accountKind,
+      source: '--auth open-developer credential',
+    });
+    if (options.dryRun && !options.userAccessToken && !openDeveloperEnv.SDKWORK_USER_ACCESS_TOKEN) {
       userSession = {
-        accessToken: 'dry-run-user',
-        authToken: 'dry-run-user',
+        accessToken: 'dry-run-open-developer',
+        authToken: 'dry-run-open-developer',
         identity: {
-          userId: trim(options.ownerUserId) || '1',
+          userId: '5',
           tenantId: oem.tenantId || '100001',
           organizationId: oem.organizationId || '0',
         },
@@ -752,36 +826,47 @@ export async function registerModule(options = {}, deps = {}) {
     } else {
       userSession = await resolveUserSession(oem, {
         ...options,
-        env: deps.env ?? process.env,
+        username: openDeveloperUsername,
+        env: openDeveloperEnv,
       }, deps);
     }
-    ownerUserId = trim(options.ownerUserId) || userSession.identity.userId;
-    if (!ownerUserId) {
+    const requestedOwnerUserId = trim(options.ownerUserId);
+    if (requestedOwnerUserId && userSession.identity.userId
+      && requestedOwnerUserId !== userSession.identity.userId) {
       throw new RegistrationConfigurationError(
-        'USER registration needs --owner-user-id or a session whose access token carries user_id',
+        `open-developer registration cannot target ownerUserId ${requestedOwnerUserId}: `
+        + `an open-platform developer may create only applications owned by its own user id `
+        + `(${userSession.identity.userId})`,
       );
     }
-    let operatorSettings;
-    if (options.dryRun && !options.operatorUsername && !options.username && !process.env.SDKWORK_DEPLOY_BACKEND_ACCESS_TOKEN) {
-      operatorSettings = {
+    ownerUserId = userSession.identity.userId || requestedOwnerUserId;
+    if (!ownerUserId) {
+      throw new RegistrationConfigurationError(
+        'USER registration needs a session whose access token carries user_id, or --owner-user-id for a dry run',
+      );
+    }
+    let developerSettings;
+    if (options.dryRun && !options.developerUsername && !options.developerPassword
+      && !openDeveloperEnv.SDKWORK_DEPLOY_BACKEND_ACCESS_TOKEN) {
+      developerSettings = {
         deploy: { baseUrl: oem.deployBaseUrl || 'http://127.0.0.1:3900', accessToken: '', authToken: '', timeoutMs: 10_000 },
         iam: { baseUrl: oem.iamBaseUrl || 'http://127.0.0.1:3901', auth: {}, management: {}, timeoutMs: 10_000 },
         tenantId: oem.tenantId || '100001',
         organizationId: oem.organizationId || '0',
       };
     } else {
-      operatorSettings = resolveOperatorSettings(oem, {
+      developerSettings = resolveDeveloperSettings(oem, {
         ...options,
-        username: options.operatorUsername,
-        password: options.operatorPassword,
-        env: deps.env ?? process.env,
+        username: options.developerUsername,
+        password: options.developerPassword,
+        env: openDeveloperEnv,
       });
     }
     settings = {
-      ...operatorSettings,
+      ...developerSettings,
       deploy: {
-        ...operatorSettings.deploy,
-        baseUrl: oem.deployBaseUrl || operatorSettings.deploy.baseUrl || '',
+        ...developerSettings.deploy,
+        baseUrl: oem.deployBaseUrl || developerSettings.deploy.baseUrl || '',
         accessToken: userSession.accessToken,
         authToken: userSession.authToken,
       },
@@ -794,8 +879,8 @@ export async function registerModule(options = {}, deps = {}) {
     options.ignoreRecordedAnchor = true;
     // Domains are unique per tenant too; insert the user suffix into the first label.
     options.primaryDomainLabelSuffix = trim(options.primaryDomainLabelSuffix) || `-u${ownerUserId}`;
-    // A user's anchor is theirs; it must not overwrite the repository identity
-    // unless the run explicitly asks for a user-specific materialization.
+    // An open-platform developer's anchor is theirs; it must not overwrite the
+    // repository identity unless the run explicitly asks for a user-specific materialization.
     writeAnchor = options.materializeUser === true;
     materialize = options.materializeUser === true;
     if (oem.primaryDomainPattern && !trim(options.primaryDomainPattern)) {
@@ -846,6 +931,7 @@ export async function registerModule(options = {}, deps = {}) {
     deployAppKind: options.deployAppKind,
     fixAppTypes: options.fixAppTypes === true,
     repairAppKind: options.repairAppKind === true,
+    activateApps: options.activateApps !== false,
     settings,
   });
 
@@ -877,7 +963,7 @@ export async function registerModule(options = {}, deps = {}) {
   );
   }
 
-  if (authMode === 'user' && options.tokenOut && !options.dryRun) {
+  if (authMode === 'open-developer' && options.tokenOut && !options.dryRun) {
     const rootId = path.basename(moduleRoot);
     const anchorEntry = (report.entries ?? []).find((entry) => entry.id === rootId && entry.deployApplicationId)
       || (report.entries ?? []).find((entry) => entry.deployApplicationId);
@@ -1049,7 +1135,7 @@ export function parseArgs(argv) {
     moduleRoot: process.cwd(),
     workspaceRoot: '',
     environment: '',
-    auth: 'operator',
+    auth: 'developer',
     only: [],
     dryRun: false,
     reportPath: '',
@@ -1111,6 +1197,12 @@ export function parseArgs(argv) {
         break;
       case '--repair-app-kind':
         options.repairAppKind = true;
+        break;
+      case '--activate-apps':
+        options.activateApps = true;
+        break;
+      case '--no-activate-apps':
+        options.activateApps = false;
         break;
       case '--default-permission-scope':
         options.defaultPermissionScope = valueOf(index, arg).split(',').map((entry) => entry.trim()).filter(Boolean);
@@ -1177,16 +1269,24 @@ export function parseArgs(argv) {
         options.password = valueOf(index, arg);
         index += 1;
         break;
-      case '--operator-username':
-        options.operatorUsername = valueOf(index, arg);
+      case '--developer-username':
+        options.developerUsername = valueOf(index, arg);
         index += 1;
         break;
-      case '--operator-password':
-        options.operatorPassword = valueOf(index, arg);
+      case '--developer-password':
+        options.developerPassword = valueOf(index, arg);
         index += 1;
         break;
-      case '--operator-auth-token':
-        options.operatorAuthToken = valueOf(index, arg);
+      case '--developer-auth-token':
+        options.developerAuthToken = valueOf(index, arg);
+        index += 1;
+        break;
+      case '--developer-type':
+        options.developerType = valueOf(index, arg);
+        index += 1;
+        break;
+      case '--account-kind':
+        options.accountKind = valueOf(index, arg);
         index += 1;
         break;
       case '--app-id':
@@ -1271,7 +1371,9 @@ Module selection:
   --primary-domain <pat>   Domain pattern; supports {env}, {slug}, {app}, {brand}, {suffix}
 
 Identity:
-  --auth operator|user     operator (TENANT) or user (USER-owned self-publish)
+  --auth developer|open-developer
+                           developer = built-in system developer (TENANT/ORGANIZATION);
+                           open-developer = open_platform_developer (USER-owned own apps)
   --ownership tenant|organization|user
                            Ownership override; organization requires a non-zero organizationId
   --default-app-type <t>   Fallback IAM applicationType for a manifest without app.appType
@@ -1283,14 +1385,16 @@ Identity:
   --repair-app-kind        Correct a draft deploy application registered under the wrong kind
                            (apps.update; refused once it has platform targets or releases) and
                            re-provision its IAM applicationType
+  --no-activate-apps       Leave newly registered applications in DRAFT instead of calling
+                           apps.activate (default: activate so the app can authenticate)
   --default-permission-scope <csv>
                            Fallback scope for a manifest without accessTokenPermissionScope
   --audit                  Print the module inventory classification and exit
   --username/--password    Credential for the selected auth mode
-  --operator-username/--operator-password
-                           IAM enable credential for --auth user
+  --developer-username/--developer-password
+                           System developer credential for IAM enable/bootstrap
   --user-access-token/--user-auth-token
-                           Existing user session pair for --auth user
+                           Existing open-developer session pair for --auth open-developer
   --access-token <token>   Public app token used as the login Access-Token
   --owner-user-id <id>     Owner of the USER installation (default: session user_id)
   --slug-suffix <suffix>   Deploy slug suffix (default for USER: -u<ownerUserId>)
@@ -1314,7 +1418,7 @@ OEM / cluster:
 Output:
   --dry-run                Plan only
   --report <path>          Write the JSON report
-  --token-out <path>       Write a USER token + anchor to a file (auth user)
+  --token-out <path>       Write a USER token + anchor to a file (auth open-developer)
   --materialize-user       Write USER-scoped anchors and tokens into the module
   --no-write-anchor        Do not write anchors
   --no-materialize         Do not rewrite profile tokens

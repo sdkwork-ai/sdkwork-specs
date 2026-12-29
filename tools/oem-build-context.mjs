@@ -57,12 +57,16 @@ function parseArgs(argv) {
 export function prepareOemBuildContext({
   rootDir = process.cwd(),
   oemDomain = '',
+  surfaceIds = [],
   env = process.env,
   check = false,
 } = {}) {
   const root = path.resolve(rootDir);
   const domain = trim(oemDomain) || trim(env?.[OEM_DOMAIN_ENV]);
   const selectedOem = resolveReleaseOem({ rootDir: root, domain, env });
+  const surfaces = Array.isArray(surfaceIds)
+    ? surfaceIds.map((value) => trim(value)).filter(Boolean)
+    : [];
   const topology = materializeTopologyEnv({
     root,
     oemDomain: domain,
@@ -73,6 +77,7 @@ export function prepareOemBuildContext({
     oemDomain: domain,
     check,
     env,
+    ...(surfaces.length > 0 ? { surfaces } : {}),
   });
   const surfaceConfigs = materializeOemSurfaceConfigs({
     rootDir: root,
@@ -86,6 +91,7 @@ export function prepareOemBuildContext({
     digest: selectedOem.digest,
     topologyFiles: topology.length,
     carrierFiles: carriers.length,
+    ...(surfaces.length > 0 ? { surfaceIds: surfaces } : {}),
     surfaceConfig: surfaceConfigs,
   };
 }

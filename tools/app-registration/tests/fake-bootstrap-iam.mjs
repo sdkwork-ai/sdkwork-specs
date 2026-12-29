@@ -21,8 +21,8 @@ import { createHash } from 'node:crypto';
 import http from 'node:http';
 
 const APP_ID = 'sdkwork-iam';
-const USER = 'operator';
-const PASSWORD = 'Operator_Test_2026!';
+const USER = 'developer';
+const PASSWORD = 'Developer_Test_2026!';
 const TENANT = '100001';
 const ORGANIZATION = '0';
 
@@ -124,7 +124,7 @@ export async function startFakeBootstrapIam(options = {}) {
 
     if (request.method === 'POST' && url.pathname === '/backend/v3/api/iam/access_credentials') {
       if (options.failCredential) {
-        send(response, 401, { code: 40101, detail: 'invalid bootstrap operator credentials' });
+        send(response, 401, { code: 40101, detail: 'invalid bootstrap developer credentials' });
         return;
       }
       if (!body || typeof body !== 'object') {
@@ -134,7 +134,7 @@ export async function startFakeBootstrapIam(options = {}) {
       const hasAuthToken = String(body.authToken ?? '').trim().length > 0;
       const credentialsMatch = body.username === USER && body.password === password;
       if (!hasAuthToken && !credentialsMatch) {
-        send(response, 401, { code: 40101, detail: 'invalid bootstrap operator credentials' });
+        send(response, 401, { code: 40101, detail: 'invalid bootstrap developer credentials' });
         return;
       }
       if (body.appId !== appId) {

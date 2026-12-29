@@ -10,7 +10,7 @@
  *   `POST /backend/v3/api/iam/installations`
  *   (`installations.create`, auth mode `bootstrap-body`), and `:661`
  *   declares `POST /backend/v3/api/iam/installations/{installationId}/enable`
- *   (also `bootstrap-body`). The bootstrap operator credentials travel in the
+ *   (also `bootstrap-body`). The bootstrap developer credentials travel in the
  *   body through `authToken` or `username` + `password`
  *   (`sdkwork-iam-web-adapter/src/super_admin_auth.rs` `resolve_bootstrap_actor`).
  * - `crates/sdkwork-routes-iam-backend-api/src/manifest.rs:105` declares
@@ -41,7 +41,7 @@
  *
  * 1. explicit management tokens (`SDKWORK_IAM_MANAGEMENT_ACCESS_TOKEN` +
  *    `SDKWORK_IAM_MANAGEMENT_AUTH_TOKEN`, or their `SDKWORK_IAM_BACKEND_*` aliases);
- * 2. a session minted from the bootstrap operator `username` + `password` through
+ * 2. a session minted from the bootstrap developer `username` + `password` through
  *    `POST /app/v3/api/auth/sessions` (`sessions.create`, credential-entry
  *    bootstrap, `sdkwork-routes-iam-app-api/src/manifest.rs:6`), cached for the run;
  * 3. otherwise the call fails closed naming the variables to set — the registrar
@@ -68,13 +68,13 @@ export const IAM_TENANT_APPLICATIONS_MANAGEMENT_PREFIX = '/iam/tenants';
 /** Legacy tenant-application path prefix still served by older gateways. */
 export const IAM_TENANT_APPLICATIONS_LEGACY_PREFIX = '/iam/tenants';
 
-/** App-api login path used to mint a dual-token session for the operator. */
+/** App-api login path used to mint a dual-token session for the developer. */
 export const IAM_APP_SESSION_LOGIN_PATH = '/app/v3/api/auth/sessions';
 
 /** Typed refusal of one IAM call. */
 export class IamApiError extends Error {
   /**
-   * @param message - operator-facing message naming the route and the cause
+   * @param message - developer-facing message naming the route and the cause
    * @param details - call facts (kind, status, path, problem code, retryable)
    */
   constructor(message, details = {}) {
@@ -166,7 +166,7 @@ export function unwrapIamItem(payload, path) {
 
 /**
  * Create an IAM bootstrap-body + installation-management client.
- * @param options - backend base URL, bootstrap operator auth, management session, timeout
+ * @param options - backend base URL, bootstrap developer auth, management session, timeout
  * @returns the client
  */
 export function createIamApplicationClient(options) {
@@ -176,7 +176,7 @@ export function createIamApplicationClient(options) {
   const hasPasswordAuth = trim(auth.username).length > 0 && trim(auth.password).length > 0;
   if (!hasAuthToken && !hasPasswordAuth) {
     throw new IamApiError(
-      'IAM bootstrap client requires SDKWORK_IAM_BOOTSTRAP_OPERATOR_AUTH_TOKEN or the operator '
+      'IAM bootstrap client requires SDKWORK_IAM_BOOTSTRAP_DEVELOPER_AUTH_TOKEN or the developer '
       + 'username + password (the bootstrap-body auth mode)',
       { kind: 'invalid-settings' },
     );
@@ -287,7 +287,7 @@ export function createIamApplicationClient(options) {
   }
 
   /**
-   * Mint (once per run) the dual-token operator session the management routes need.
+   * Mint (once per run) the dual-token developer session the management routes need.
    * @returns the session tokens
    */
   async function resolveManagementSession() {
@@ -299,10 +299,10 @@ export function createIamApplicationClient(options) {
     }
     if (!canMintSession) {
       throw new IamApiError(
-        'IAM installation-environment registration needs a dual-token operator session: set '
+        'IAM installation-environment registration needs a dual-token developer session: set '
         + 'SDKWORK_IAM_MANAGEMENT_ACCESS_TOKEN + SDKWORK_IAM_MANAGEMENT_AUTH_TOKEN (aliases '
         + 'SDKWORK_IAM_BACKEND_ACCESS_TOKEN / SDKWORK_IAM_BACKEND_AUTH_TOKEN), or set '
-        + 'SDKWORK_IAM_BOOTSTRAP_OPERATOR_USERNAME + SDKWORK_IAM_BOOTSTRAP_OPERATOR_PASSWORD so '
+        + 'SDKWORK_IAM_BOOTSTRAP_DEVELOPER_USERNAME + SDKWORK_IAM_BOOTSTRAP_DEVELOPER_PASSWORD so '
         + 'the registrar can mint the session through POST /app/v3/api/auth/sessions. The '
         + 'environment route is dual-token only, and the registrar will not enable an '
         + 'installation whose environment row it cannot write.',
@@ -344,7 +344,7 @@ export function createIamApplicationClient(options) {
   return {
     /**
      * Provision or reconcile the installation bound to a deploy application.
-     * @param body - provisioning command plus bootstrap operator auth
+     * @param body - provisioning command plus bootstrap developer auth
      * @returns the installation item
      */
     async provisionInstallation(body) {

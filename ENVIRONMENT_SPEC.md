@@ -36,7 +36,7 @@ Environment configuration must satisfy these goals:
 | Term | Meaning |
 | --- | --- |
 | Environment | Lifecycle stage: `development`, `test`, `staging`, `demo`, or `production`. `demo` is the independent demonstration/deployment tier, fully isolated from dev/test/staging/prod. |
-| Environment profile alias | Legacy command/operator alias: `dev`, `test`, `staging`, or `prod`. `dev` maps to `development`; `prod` maps to `production`; aliases are normalized before canonical profile selection. |
+| Environment profile alias | Legacy command/developer alias: `dev`, `test`, `staging`, or `prod`. `dev` maps to `development`; `prod` maps to `production`; aliases are normalized before canonical profile selection. |
 | Deployment profile | Application deployment architecture: `standalone` or `cloud`. |
 | Runtime target | Code execution target: `browser`, `desktop`, `tablet-ipados`, `tablet-android`, `capacitor-ios`, `capacitor-android`, `flutter-ios`, `flutter-android`, `android-native`, `ios-native`, `harmony-native`, `mini-program`, `server`, `container`, or `test-runner`. |
 | Build mode | Build tool mode such as Vite mode, Tauri build target, or Spring profile alias. It is not sufficient as the full runtime environment model. |
@@ -142,7 +142,7 @@ These variables form the baseline for SDKWork applications.
 | Variable | Visibility | Required | Description |
 | --- | --- | --- | --- |
 | `SDKWORK_<APPLICATION_CODE>_ENVIRONMENT` | private | SHOULD | Lifecycle stage: `development`, `test`, `staging`, `demo`, `production`. |
-| `SDKWORK_<APPLICATION_CODE>_CONFIG_PROFILE` | private | SHOULD | Legacy command/operator profile alias: `dev`, `test`, `staging`, `prod`. Startup must normalize it before canonical profile selection. |
+| `SDKWORK_<APPLICATION_CODE>_CONFIG_PROFILE` | private | SHOULD | Legacy command/developer profile alias: `dev`, `test`, `staging`, `prod`. Startup must normalize it before canonical profile selection. |
 | `SDKWORK_<APPLICATION_CODE>_DEPLOYMENT_PROFILE` | private | SHOULD | Application deployment architecture: `standalone` or `cloud`. |
 | `SDKWORK_<APPLICATION_CODE>_RUNTIME_TARGET` | private | SHOULD | Execution target: `browser`, `desktop`, `tablet-ipados`, `tablet-android`, `capacitor-ios`, `capacitor-android`, `flutter-ios`, `flutter-android`, `android-native`, `ios-native`, `harmony-native`, `mini-program`, `server`, `container`, `test-runner`. |
 | `SDKWORK_<APPLICATION_CODE>_BROWSER_ORIGIN_MODE` | private/public projection | SHOULD for browser targets | Browser page/API origin relationship: `same-origin` for standalone; `same-origin` or explicitly governed `cross-origin` for cloud. |
@@ -218,7 +218,8 @@ These variables form the baseline for SDKWork applications.
 | `SDKWORK_<APPLICATION_CODE>_LOG_LEVEL` | private | MAY | Runtime log filter. |
 | `SDKWORK_<APPLICATION_CODE>_DATA_DIR` | private | MAY | Explicit data directory override. |
 | `SDKWORK_<APPLICATION_CODE>_CACHE_DIR` | private | MAY | Explicit cache directory override. |
-| `SDKWORK_<APPLICATION_CODE>_LOG_DIR` | private | MAY | Explicit file log directory override. |
+| `SDKWORK_<APPLICATION_CODE>_LOG_DIR` | private | MAY | Explicit file log directory override. For IAM, `SDKWORK_IAM_LOG_DIR` also locates the restricted `bootstrap-credentials.log` initial system-account credential file (`IAM_APPLICATION_BOOTSTRAP_SPEC.md` §6.3). |
+| `SDKWORK_IAM_BOOTSTRAP_CREDENTIAL_LOG` | private | MAY | Explicit file path override for the restricted initial system-account credential log; never a URL or public endpoint. |
 | `SDKWORK_<APPLICATION_CODE>_RUNTIME_DIR` | private | MAY | Explicit runtime state directory override for PID files, sockets, locks, and generated ephemeral state. |
 | `SDKWORK_<APPLICATION_CODE>_TEMP_DIR` | private | MAY | Explicit temporary file directory override. |
 | `SDKWORK_<APPLICATION_CODE>_API_KEY_PEPPER` | secret | REQUIRED when API keys are issued | Pepper used for API key hashing or verification. |
@@ -419,7 +420,7 @@ Normative rules:
   silently fall back to the other profile's dist tree. A placeholder page
   therefore means "build + sync the active profile's dist", not "the other
   profile is fine".
-- **Operator contract (the build→deploy loop).** After a browser code change:
+- **Developer contract (the build→deploy loop).** After a browser code change:
   1. build the profile the target deployment actually serves — for the
      default cloud-mode edge: `pnpm --dir <module> build:<client>:<env>:cloud`
      (or `build:container:module -- --deployment-profile cloud`); for a
@@ -450,7 +451,7 @@ Every application architecture separates these layers:
 | OEM deployment binding | `etc/oem/<key>/oem.json` | brand, public origins, tenant, cluster/database profile, per-surface anchors | Selected only by `--oem-domain`/`SDKWORK_OEM_DOMAIN`; wins over repository overrides for OEM-owned keys and never changes a profile id. Recorded `SDKWORK_OEM` is provenance, not a selector (`OEM_DEPLOYMENT_SPEC.md`). |
 | Materialized application env | Application root | `.env.cloud.production`, `env/sdkwork.cloud.production.json`, `config/mini-program/runtime-env.cloud.production.json` | Deterministic derivative selected by profile id and runtime target. |
 | Host-local/private | OS user-private store, secret manager, protected process env | `~/.sdkwork/<application-code>/credentials/<profile-id>.json`, `project.private.config.json`, mounted secret | Secrets, developer overrides, platform credentials; never committed and never a composed env file. |
-| Runtime/operator override | Process env, installed config, secret manager, CLI | `/etc/sdkwork/...`, mounted secret, one-shot flag | Explicit late override with validation and provenance. |
+| Runtime/developer override | Process env, installed config, secret manager, CLI | `/etc/sdkwork/...`, mounted secret, one-shot flag | Explicit late override with validation and provenance. |
 
 `agent.app.config.json` declares application identity, supported runtimes, and
 release capabilities. It does not own concrete URLs, ports, environment maps, or
@@ -828,9 +829,9 @@ and a value that has no row here has no file:
 | shared build/runtime input | `.env` |
 | per-scope build/runtime input | `.env.<deployment-profile>.<environment>` |
 | per-scope topology source that materializes that file | `etc/topology/<deployment-profile>.<environment>.env` |
-| issued operator bootstrap credential (runtime and CLI use) | OEM: `~/.sdkwork/oem/<oem-domain>/<application-code>/credentials/<profile-id>.json`; single-identity: `~/.sdkwork/<application-code>/credentials/<profile-id>.json` |
+| issued developer bootstrap credential (runtime and CLI use) | OEM: `~/.sdkwork/oem/<oem-domain>/<application-code>/credentials/<profile-id>.json`; single-identity: `~/.sdkwork/<application-code>/credentials/<profile-id>.json` |
 | public application access token (per app and profile) | the owning application root's per-scope env file (see rules and `APP_ACCESS_TOKEN_SPEC.md`) |
-| operator IAM bootstrap identity | `~/.sdkwork/iam-bootstrap/<oem-domain>/<environment>.json` when an OEM domain is selected; single-identity `~/.sdkwork/iam-bootstrap/<environment>.json` |
+| developer IAM bootstrap identity | `~/.sdkwork/iam-bootstrap/<oem-domain>/<environment>.json` when an OEM domain is selected; single-identity `~/.sdkwork/iam-bootstrap/<environment>.json` |
 | host database profile | `config/host/postgres.env(.example)` (§7.1) |
 | desktop packaging host settings | `apps/<surface>/packaging/<platform>.env(.example)` |
 | non-env local override | `etc/**/*.local.toml`, `config/**/*.local.json` |
@@ -839,7 +840,7 @@ and a value that has no row here has no file:
 ```text
 ~/.sdkwork/<application-code>/credentials/<profile-id>.json   issued credential bundle (single-identity)
 ~/.sdkwork/oem/<oem-domain>/<application-code>/credentials/<profile-id>.json  issued bundle (OEM-selected)
-~/.sdkwork/iam-bootstrap/<oem-domain>/<environment>.json      OEM-isolated operator bootstrap profile
+~/.sdkwork/iam-bootstrap/<oem-domain>/<environment>.json      OEM-isolated developer bootstrap profile
 etc/**/*.local.toml, config/**/*.local.json                   non-env local overrides
 process env, mounted secret files, secret manager             CI, containers, hosts
 ```
@@ -880,7 +881,7 @@ Rules:
 - A scope file is written once and edited in place. A developer who needs a
   different value for one machine changes that scope or a non-env local
   override; they `MUST NOT` add a second env file on top of it.
-- Operator bootstrap credentials are written only to the credential bundle of
+- Developer bootstrap credentials are written only to the credential bundle of
   the user-private store, never to a repository file, and are read only by
   `resolve`-phase consumers (§6.1).
 - `staging` and `production` secrets come from secret managers, mounted secret
@@ -957,7 +958,7 @@ Rules:
   `MUST NOT` contain credentials or secrets: `SDKWORK_ACCESS_TOKEN`,
   `*_AUTH_TOKEN`, `*_REFRESH_TOKEN`, `*_API_KEY`, `PASSWORD`, `SECRET`,
   `PRIVATE_KEY`, `DATABASE_URL`, `REDIS_URL`, or any `*_SECRET_FILE` value.
-  Private operator credentials belong in the user-private store or a protected
+  Private developer credentials belong in the user-private store or a protected
   deployment secret, never in a tracked base layer.
 - A tracked override layer `MUST NOT` contain a `staging` or `production`
   secret. Development-only fixture tokens are allowed only in a development
@@ -1209,7 +1210,7 @@ The public application access token is committed with the profile file and is
 reused unchanged by `dev`, `start`, `serve`, `build`, `package`, `dist`, `test`,
 `check`, `verify`, and `clean`. A lifecycle command `MUST NOT` generate, sign,
 replace, or rewrite it; rotation is an explicit regeneration committed as a
-normal diff (`APP_ACCESS_TOKEN_SPEC.md` §3). Private operator bootstrap
+normal diff (`APP_ACCESS_TOKEN_SPEC.md` §3). Private developer bootstrap
 credentials, when a repository still uses them for CLI provisioning, remain in
 `~/.sdkwork/<application-code>/credentials/<profile-id>.json` and are never read
 by an application build when the public token is present.
@@ -1244,13 +1245,13 @@ Rules:
 
 #### 6.1.1 Packaged Desktop SDKWork Configuration
 
-A packaged desktop application runs outside any source checkout, so it cannot re-resolve the packaging host's operator credential cache. Its SDKWork configuration is build-time: the selected app root's committed per-scope env file (`.env.<deployment-profile>.<environment>`, or the Flutter / mini-program JSON equivalent) is the only carrier, and the build bakes that profile's deployment selection, SDKWork surface URLs, and public application access token into the built page or bundle. There is no private per-application release environment file, no packaging-time projection, no deployment/public distribution class, and no packaged bootstrap credential.
+A packaged desktop application runs outside any source checkout, so it cannot re-resolve the packaging host's developer credential cache. Its SDKWork configuration is build-time: the selected app root's committed per-scope env file (`.env.<deployment-profile>.<environment>`, or the Flutter / mini-program JSON equivalent) is the only carrier, and the build bakes that profile's deployment selection, SDKWork surface URLs, and public application access token into the built page or bundle. There is no private per-application release environment file, no packaging-time projection, no deployment/public distribution class, and no packaged bootstrap credential.
 
 Rules:
 
 - The build `MUST` select exactly one profile id through the framework's mode/profile flag, and the built artifact `MUST` hold that profile's deployment selection, surface URLs, and public application access token (`APP_ACCESS_TOKEN_SPEC.md`).
-- The public application access token is public material and `MAY` be embedded in the built artifact; it is the only credential the artifact may carry. Session access tokens, auth tokens, refresh tokens, private operator bootstrap credentials (`SDKWORK_IAM_BOOTSTRAP_*` and the `~/.sdkwork` cache), database URLs, model or provider API keys, and `VITE_*` / `PORTAL_PUBLIC_*` secret values `MUST NOT` appear in it.
-- The installed host `MUST NOT` resolve a second deployment from a packaging-only file and `MUST NOT` materialize or reuse a packaged bootstrap credential. A launching-environment value `MAY` still override the baked deployment for an operator diagnostic.
+- The public application access token is public material and `MAY` be embedded in the built artifact; it is the only credential the artifact may carry. Session access tokens, auth tokens, refresh tokens, private developer bootstrap credentials (`SDKWORK_IAM_BOOTSTRAP_*` and the `~/.sdkwork` cache), database URLs, model or provider API keys, and `VITE_*` / `PORTAL_PUBLIC_*` secret values `MUST NOT` appear in it.
+- The installed host `MUST NOT` resolve a second deployment from a packaging-only file and `MUST NOT` materialize or reuse a packaged bootstrap credential. A launching-environment value `MAY` still override the baked deployment for an developer diagnostic.
 - A build `MUST` fail closed before packaging when the selected per-scope file is missing, empty, malformed, or identity-mismatched, and it `MUST NOT` mint, sign, or rewrite the token.
 - A repository that still needs a private credential for server-side or CLI use keeps it in the user-private bundle of §5.1.7; that credential never enters a packaged desktop artifact and is never required before interactive login.
 - Moving an installed application to another deployment means installing the build that selected that profile; there is no runtime artifact swap.
@@ -1274,7 +1275,7 @@ Rules:
 - Packaging `MUST` embed the values verbatim. It `MUST NOT` re-derive, normalize, or re-sign them, and the embedded public application access token `MUST` remain byte-identical to the committed one.
 - Building or packaging `MUST NOT` modify the tracked per-scope file. Rotation is an explicit regeneration with the canonical materializer (`APP_ACCESS_TOKEN_SPEC.md` §3), reviewed and committed as a normal diff.
 - A repository `MUST` make the parity observable: the packaging command `MUST` print one non-secret summary naming the lifecycle, the source file path, the embedded key names, and the token outcome (`present`, `absent`), and `MUST NOT` print credential values.
-- A repository with a packaged desktop target `MUST` gate the parity in its automated checks: one case for a build with a complete, identity-matched token (succeeds, embeds it), one for a build with a missing or mismatched token (fails closed), and one proving the build carries no private release environment, operator bootstrap credential, or session credential.
+- A repository with a packaged desktop target `MUST` gate the parity in its automated checks: one case for a build with a complete, identity-matched token (succeeds, embeds it), one for a build with a missing or mismatched token (fails closed), and one proving the build carries no private release environment, developer bootstrap credential, or session credential.
 
 ### 6.2 Standalone Same-Origin Versus Cloud Independent API Base URLs
 
@@ -1510,7 +1511,7 @@ through runtime TOML, environment, or orchestration config. Desktop user data
 remains SQLite by default. Desktop/Tauri development commands that start a
 backend service use PostgreSQL to exercise server behavior, but that does not
 change the desktop package database default. `SDKWORK_DATABASE_URL` is an
-explicit operator override, not the primary production configuration path.
+explicit developer override, not the primary production configuration path.
 Application root `pnpm dev:browser` and `pnpm dev:desktop` are development
 orchestration defaults, not installer defaults: both must select the
 PostgreSQL development profile, `deploymentProfile = standalone`, and
@@ -1530,7 +1531,7 @@ it `MUST NOT` select SQLite for a backend service.
 
 All SDKWork applications in one workspace share one PostgreSQL connection identity per lifecycle environment and deployment profile. The canonical contract is owned by `sdkwork-specs/templates/host/postgres.env.example` and uses `SDKWORK_DATABASE_*` keys; workspace or deployment infrastructure materializes its values. In a workspace environment, every application service, embedded dependency module, gateway-owned route module, worker, bootstrap command, and migration command resolves the same endpoint, database name, schema, and credential identity for that environment. Application-specific alternatives such as `sdkwork_cloudrouter_dev`, `sdkwork_drive_dev`, `<application_code>_test_<run_id>`, `sdkwork_<application-code>_prod`, or per-module schemas are forbidden.
 
-Applications MUST NOT define per-app PostgreSQL database names, usernames, passwords, schemas, or URLs that differ from this profile in checked-in `config/host/postgres.env.example`, topology profile env files, runtime TOML examples, release templates, CI templates, or operator documentation.
+Applications MUST NOT define per-app PostgreSQL database names, usernames, passwords, schemas, or URLs that differ from this profile in checked-in `config/host/postgres.env.example`, topology profile env files, runtime TOML examples, release templates, CI templates, or developer documentation.
 
 | Environment | Canonical keys | Database | Schema | Username | Password |
 | --- | --- | --- | --- | --- | --- |
@@ -1691,13 +1692,13 @@ Operational rules:
 
 ### 7.3 Workspace Database Configuration Directory
 
-Production and staging server/container deployments resolve the unified workspace PostgreSQL profile from one shared, operator-managed system directory. Development and test environments `MUST NOT` use this directory: development resolves `config/host/postgres.env` at the selected application root (section 7.1), and test runners use ephemeral isolated state. This section is the canonical standard for that directory; `RUNTIME_DIRECTORY_SPEC.md` owns the host filesystem layout rows.
+Production and staging server/container deployments resolve the unified workspace PostgreSQL profile from one shared, developer-managed system directory. Development and test environments `MUST NOT` use this directory: development resolves `config/host/postgres.env` at the selected application root (section 7.1), and test runners use ephemeral isolated state. This section is the canonical standard for that directory; `RUNTIME_DIRECTORY_SPEC.md` owns the host filesystem layout rows.
 
 **Canonical OS directories** (selection follows the host operating system):
 
 | OS / target | Workspace database config directory | Notes |
 | --- | --- | --- |
-| Linux service | `/etc/sdkwork/database/` | Operator-managed config, `root:sdkwork`, `0750`; files `0640`; secret files `0600` or `0640`. |
+| Linux service | `/etc/sdkwork/database/` | Developer-managed config, `root:sdkwork`, `0750`; files `0640`; secret files `0600` or `0640`. |
 | Linux user/desktop | `~/.sdkwork/database/` | User-private fallback for desktop-launched services in development only; not a production path. |
 | macOS service | `/Library/Application Support/sdkwork/database/` | System-scope equivalent. |
 | macOS user/desktop | `~/.sdkwork/database/` | User-private fallback, development only. |
@@ -1724,20 +1725,20 @@ Production and staging server/container deployments resolve the unified workspac
    `database.secret` (for example `/etc/sdkwork/webserver/secrets/database.secret`), referenced through
    `password_file`. Multi-application hosts `MUST` resolve from the canonical shared directory (item 2).
    Historical per-application paths remain readable during a bounded migration window.
-4. Process environment variables (`SDKWORK_DATABASE_*`) as late operator overrides.
+4. Process environment variables (`SDKWORK_DATABASE_*`) as late developer overrides.
 5. Secret manager or OS secure storage for password material.
 
 **Rules:**
 
 - Production and staging startup `MUST` fail closed when the workspace database configuration directory is missing, when `database.toml`/`database.env` contains placeholder values, or when the resolved `database`/`schema`/`username` do not match the unified environment identity (`sdkwork_ai_prod`, `sdkwork_ai_staging`).
 - All applications in one workspace share this directory and the single connection identity per environment from section 7.1. Applications `MUST NOT` create per-application or per-module database configuration subdirectories, database names, schemas, or connection identities inside it.
-- Checked-in production templates, topology env files, release templates, installers, and operator documentation `MUST` reference `/etc/sdkwork/database/database.secret` (or the OS equivalent) by default and `MUST NOT` introduce per-application `database.secret` paths on multi-application hosts. A cross-application reference such as `/etc/sdkwork/router/database.secret` inside a non-router repository is a violation.
+- Checked-in production templates, topology env files, release templates, installers, and developer documentation `MUST` reference `/etc/sdkwork/database/database.secret` (or the OS equivalent) by default and `MUST NOT` introduce per-application `database.secret` paths on multi-application hosts. A cross-application reference such as `/etc/sdkwork/router/database.secret` inside a non-router repository is a violation.
 - Single-application host exception: an installer targeting a host that runs exactly one SDKWork application `MAY` keep the workspace database password secret at the application config directory
-  (`/etc/sdkwork/<application-code>/secrets/database.secret` or the OS equivalent) so the application is self-contained. The secret file `MUST` be `0600` (or `0640`) with the service identity, `MUST` be referenced only through `password_file` (never inlined), and the chosen location `MUST` be declared in the installer/operator documentation. The workspace database identity values (database, schema, username) still follow section 7.1 — only the secret file location differs.
+  (`/etc/sdkwork/<application-code>/secrets/database.secret` or the OS equivalent) so the application is self-contained. The secret file `MUST` be `0600` (or `0640`) with the service identity, `MUST` be referenced only through `password_file` (never inlined), and the chosen location `MUST` be declared in the installer/developer documentation. The workspace database identity values (database, schema, username) still follow section 7.1 — only the secret file location differs.
 - Production config files `MUST NOT` contain inline passwords or `DEPLOY_INJECT:<name>` password placeholders; they reference `password_file` or platform secrets only.
 - Container images contain examples only; the running container receives the directory as a mounted config volume and secrets through `/run/secrets/`.
 - Directory and file permissions follow `RUNTIME_DIRECTORY_SPEC.md` section 11: config directory `0750` (`root:sdkwork`), config files `0640`, secret files `0600` or `0640`, never world-readable.
-- The shared directory is operator-managed configuration, not generated application data. Application lifecycle commands never write database identity or migration state into it.
+- The shared directory is developer-managed configuration, not generated application data. Application lifecycle commands never write database identity or migration state into it.
 
 Canonical `database.toml` shape (Linux production):
 
@@ -1877,12 +1878,12 @@ Rules:
   and `[runtime].runtime_target` are required in non-example release config.
   `profile_id` must equal
   `<deployment_profile>.<environment>`.
-- `[runtime].config_profile` is optional and exists only for operator readability or script traceability.
+- `[runtime].config_profile` is optional and exists only for developer readability or script traceability.
 - Environment variables should use upper snake case.
 - The mapping between file keys and env keys must be documented and tested.
 - Secrets may appear in protected host-local config files, but checked-in examples must use placeholders.
 - Database config must prefer structured fields in `[database]`. A full `url`
-  is a private operator override, not the primary release contract.
+  is a private developer override, not the primary release contract.
 - Redis config must live under `[redis]`. Cloud deployments and standalone server/container deployments that require shared state default to `enabled = true` and must fail fast when Redis is required but not configured; desktop user-data targets default to `enabled = false`.
 - Redis connections should use `host`, `port`, `database`, `username`, `tls`, pool size, and timeout fields as the primary configuration. `url` is an advanced override for managed Redis endpoints whose connection contract cannot be represented cleanly with separate fields.
 - Redis secrets should use `password_file` or platform secrets. Direct `password` is allowed only when the runtime TOML is protected as a secret-bearing file.
@@ -2063,7 +2064,7 @@ Recommended public runtime config:
 
 ### 10.2 Backend-Admin Web Application
 
-Use when an operator console consumes `backend-admin` APIs.
+Use when an developer console consumes `backend-admin` APIs.
 
 Required behavior:
 
@@ -2113,7 +2114,7 @@ Required behavior:
   only the client-local persistence module.
 - Support a config file in the SDKWork user private config directory.
 - Keep secrets in OS secure storage when possible.
-- Allow `SDKWORK_DATABASE_URL` to override the local database for diagnostics and managed operator deployments.
+- Allow `SDKWORK_DATABASE_URL` to override the local database for diagnostics and managed developer deployments.
 - Select the build profile from §5.1.7's committed per-scope env file; the packaged artifact carries that profile's public application access token (§6.1.1).
 - Apply no packaging-only release environment and mint no packaged bootstrap credential: the installed host resolves the baked deployment and needs no second deployment file.
 - Fail the build, not the installed runtime, when the selected per-scope token is missing or identity-mismatched (§6.1.1).
@@ -2232,7 +2233,7 @@ Rules:
   `%ProgramData%/sdkwork/router/config.toml` on Windows, and
   `~/.sdkwork/router/config/config.toml` for a user-scope desktop runtime.
   The legacy `cloudrouter.toml` file name stays readable during migration.
-- `SDKWORK_DATABASE_URL` overrides TOML database fields only as an explicit operator override.
+- `SDKWORK_DATABASE_URL` overrides TOML database fields only as an explicit developer override.
 - `SDKWORK_DATABASE_MAX_CONNECTIONS` overrides `[database].max_connections` in TOML.
 - If a config file is missing, startup tooling should initialize the default TOML file before validation.
 - Server startup must create an explicit structured PostgreSQL runtime config when no database is configured.
@@ -2514,7 +2515,7 @@ Rules:
 - Secrets for a release come from the release host's secret manager, mounted secret file, or protected process env. They are never committed and never written to a `.env.*` file.
 - Release env writers must print safe summaries only and must not echo secrets.
 - Strict release preflight must validate required values before packaging.
-- A packaged desktop build follows §6.1.1: it selects one committed per-scope env file at build time, bakes that deployment's public application access token, and carries no private release environment, operator bootstrap credential, or session credential.
+- A packaged desktop build follows §6.1.1: it selects one committed per-scope env file at build time, bakes that deployment's public application access token, and carries no private release environment, developer bootstrap credential, or session credential.
 - A packaging command that produces an installed application `MUST` build from exactly one committed per-scope env file, and `MUST NOT` leave the selected profile implicit or produce a separate packaged credential artifact.
 - Optional public overrides, such as `PORTAL_PUBLIC_OPEN_API_BASE_URL`, may be omitted when they inherit a required base URL.
 
@@ -2596,7 +2597,7 @@ Acceptance checklist:
 - [ ] Legacy database env aliases such as `DATABASE_PROVIDER` and `DATABASE_SSLMODE` are rejected for new apps.
 - [ ] Database lifecycle env keys follow `DATABASE_FRAMEWORK_SPEC.md` when the repository owns a `database/` module.
 - [ ] Desktop install defaults to SQLite in the SDKWork user private data directory.
-- [ ] A packaged desktop build proves its §6.1.1 build-time profile before packaging completes: the selected per-scope file is complete and identity-matched, its public application access token is embedded in the artifact, and no private release environment, operator bootstrap credential, or session credential is present.
+- [ ] A packaged desktop build proves its §6.1.1 build-time profile before packaging completes: the selected per-scope file is complete and identity-matched, its public application access token is embedded in the artifact, and no private release environment, developer bootstrap credential, or session credential is present.
 - [ ] A build whose selected per-scope token is missing or identity-mismatched fails packaging with a diagnostic naming the lifecycle, the source file, and the canonical materializer command, instead of shipping an artifact that cannot authenticate.
 - [ ] Packaging creates no credential and rewrites no reusable one: the §6.1 consumer-phase table lists every lifecycle command, and `build`, `package`, `test`, `check`, `verify`, and `clean` run in the `resolve` phase.
 - [ ] The packaged artifact and the source launch resolve through §6.1.2 parity: the same canonical materializer output and a byte-identical public application access token.
@@ -2646,7 +2647,7 @@ Discovery runtime variables are private process variables for `sdkwork-discovery
 | `SDKWORK_DISCOVERY_DEPLOYMENT_PROFILE` | private | SHOULD | Deployment profile: `standalone` or `cloud`. |
 | `SDKWORK_DISCOVERY_APPLICATION_PUBLIC_INGRESS_BIND` | private | SHOULD | Bind address for application registry/config ingress. |
 | `SDKWORK_DISCOVERY_APPLICATION_PUBLIC_GRPC_URL` | private | SHOULD | Published gRPC URL for registry/config clients. |
-| `SDKWORK_DISCOVERY_OPERATIONS_CONTROL_INGRESS_BIND` | private | MAY | Bind address for operator/admin ingress. |
+| `SDKWORK_DISCOVERY_OPERATIONS_CONTROL_INGRESS_BIND` | private | MAY | Bind address for developer/admin ingress. |
 | `SDKWORK_DISCOVERY_OPERATIONS_CONTROL_GRPC_URL` | private | MAY | Published gRPC URL for admin clients. |
 | `SDKWORK_DISCOVERY_STORAGE_PROVIDER` | private | SHOULD | `memory`, `postgres`, `redis`, `etcd`, or `consul`; SQLite is not a discovery server provider. |
 | `SDKWORK_DISCOVERY_RPC_TLS_ENABLED` | private | SHOULD for production | Enables discovery server TLS. |

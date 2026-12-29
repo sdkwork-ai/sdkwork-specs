@@ -25,7 +25,7 @@ release-brand half (installed identity, update feed, artifact prefix, installer 
 | Where is an OEM declared? | `etc/oem/<key>/oem.json`, listed in `etc/oem/oem.catalog.json` |
 | How many OEMs ship in one build? | One. The selected binding is recorded in the resolved profile and the release artifact |
 | What selects an OEM? | Only `--oem-domain <domain>` or `SDKWORK_OEM_DOMAIN`; a binding key is provenance, never a CLI or environment selector |
-| What differs per OEM? | Brand copy, public domains, API/Deploy/IAM origins, tenant/organization, cluster/database profile, per-surface deploy-application anchors, and the public token |
+| What differs per OEM? | Brand copy, public domains, API/Deploy/IAM origins, tenant/organization, cluster/database profile, capability set (modules/features), per-OEM seed data, per-surface deploy-application anchors, and the public token |
 | What is shared? | The source tree, profile ids, runtime carrier file names, surface ids, runtime targets, and the token claim shape |
 | How is the selected OEM proved? | The resolved topology profile records the selected domain, the provenance key in `SDKWORK_OEM`, and the binding digest; the materializers and gates refuse a foreign binding |
 | What is the OEM host formula? | Role label + `{envSuffix}` over the registrable base domain: `api[-dev|-test|-staging|-demo].<base>`, `admin{envSuffix}.<base>`, `h5{envSuffix}.<base>`, `mp{envSuffix}.<base>`, `app{envSuffix}.<base>` |
@@ -173,7 +173,7 @@ is infrastructure and never hosts per-customer bindings.
 ```text
 etc/oem/
   oem.catalog.json          # the capability declaration: default + every customer key
-  README.md                 # operator note; required once two bindings share a databaseProfileRef
+  README.md                 # developer note; required once two bindings share a databaseProfileRef
   <key>/oem.json            # exactly one binding per customer; directory name == key
 ```
 
@@ -202,7 +202,7 @@ derived surface follows it. Duplicating an OEM value in a shared layer is a defe
 | Public host family | `environments.<environment>.publicHosts`, `brand.primaryDomain` | gateway `allowedHosts`, CORS origin family (`CORS_SPEC.md` §5.2), certificates (`CERTIFICATE_SPEC.md` §3.4) |
 | Brand copy and identity | `brand.*`, digest | release branding (`OEM_BRANDING_SPEC.md`), resolved profile provenance (`SDKWORK_OEM*` values; never selection inputs) |
 | Public credential | surface anchors + tenant/org | deploy applications and the token matrix (`APP_ACCESS_TOKEN_SPEC.md`) |
-| Cluster and database profile | `cluster.*` | operator runbook, deployment bundle; never a URL or secret |
+| Cluster and database profile | `cluster.*` | developer runbook, deployment bundle; never a URL or secret |
 
 ### 2.2.3 Verification
 
@@ -225,7 +225,7 @@ A customer's registrable domain is **customer data**, not a framework constant. 
 | `brand.domainClass` | Meaning | Rules |
 | --- | --- | --- |
 | `family` (default) | A base domain the framework registry knows (`APP_RUNTIME_TOPOLOGY_NAMING.md` §9.3) | `primaryDomain` belongs to `etc/brand-domains.json`; a default binding leads with the family primary; the console-host pattern and the registered sub-domain rule apply |
-| `customer-managed` | The OEM customer's own registrable domain, unknown to the framework registry | Exactly two labels; declared by the binding, never listed in `etc/brand-domains.json`; every lifecycle declares `publicHosts` with at least one host on that base; its API/Deploy/IAM origins stay on that base; operators register it as a customer-managed host |
+| `customer-managed` | The OEM customer's own registrable domain, unknown to the framework registry | Exactly two labels; declared by the binding, never listed in `etc/brand-domains.json`; every lifecycle declares `publicHosts` with at least one host on that base; its API/Deploy/IAM origins stay on that base; developers register it as a customer-managed host |
 
 Rules for a customer-managed binding:
 
@@ -370,6 +370,10 @@ customer, no other module, and no framework constant.
       "appAccessTokenPath": "/app/v3/api/iam/app_access_tokens"
     }
   },
+  "capabilities": {
+    "modules": ["iam-kernel", "iam-application-registry", "apps", "ops", "acme"],
+    "features": ["persona.developer", "oauth.scan-login"]
+  },
   "environments": {
     "development": {
       "apiBaseUrl": "https://api-dev.acme.dev",
@@ -438,7 +442,7 @@ Rules:
   and is intended for namespaced installation domains, not public entry hosts.
 - The recommended public entry formula is a role label plus `{envSuffix}`:
   `admin{envSuffix}.{suffix}` for the admin console, `h5{envSuffix}.{suffix}` for the H5 surface,
-  `mp{envSuffix}.{suffix}` for the mini program, `app{envSuffix}.{suffix}` for an operator app.
+  `mp{envSuffix}.{suffix}` for the mini program, `app{envSuffix}.{suffix}` for an developer app.
   A surface's `primaryDomain` states its own formula; the expanded values are emitted per profile.
 - `cluster.id` is a non-empty technical cluster id. `cluster.databaseProfileRef` is a reference
   name (an environment variable, secret-manager key, or deployment profile id), never a URL or a
@@ -446,6 +450,17 @@ Rules:
   `cluster.shared: true` and the reason is documented in `etc/oem/README.md`.
 - `cluster.tokenIssuer.kind` is `sdkwork-iam`. `service` names the IAM service; `appAccessTokenPath`
   is the canonical `appAccessTokens.create` route. A future issuer kind is a schema change.
+- `capabilities` is optional and declares the OEM's product capability set so one source tree can
+  initialize different data for different customers (`DATABASE_FRAMEWORK_SPEC.md` §8.5). It is an
+  object with optional `modules` (IAM module ids, lowercase kebab-case tokens) and `features`
+  (dotted/kebab-case feature tokens). Both arrays `MUST` be unique, non-empty when declared, and
+  contain no secrets, SQL, or executable code. `modules` selects the IAM module catalog an OEM
+  deployment materializes (its dependency closure is included; `iam-kernel` is mandatory when the
+  array is declared); an absent or empty `modules` array inherits the repository's default enabled
+  module set. `features` declares capability flags consumed by database seed scripts
+  (`feature:<id>`) and runtime feature gates; a capability-gated seed script runs only when the
+  selected binding declares the required capability. Capabilities are provenance of the selected
+  binding and `MUST NOT` be used as a credential, token claim, or second permission authority.
 - `environments` carries every lifecycle the repository supports; an OEM that ships production
   `MUST` declare all five (`development`, `test`, `staging`, `demo`, `production`) so the canonical
   ten-profile matrix stays complete. `apiBaseUrl`, `deployBaseUrl`, and `iamBaseUrl` are absolute
@@ -460,7 +475,7 @@ Rules:
   `api-dev` host, or a test profile that points at the bare production host, fails the binding
   loader, so a profile can never leak across lifecycles.
 - `deployBaseUrl` and `iamBaseUrl` name the OEM's own Deploy and IAM servers. They `MUST` be
-  reachable by the customer's operators and `MUST NOT` point at another OEM's installation. The
+  reachable by the customer's developers and `MUST NOT` point at another OEM's installation. The
   binding does not duplicate the platform API origin into them; an OEM that colocates all three
   may use the same host only when that host actually serves all three roles.
 - `publicHosts` enumerates the complete base-domain family the OEM serves. Every host is a DNS
@@ -473,7 +488,7 @@ Rules:
   A binding `MUST NOT` declare a surface the materialization does not declare, because that would
   create a credential no build consumes.
 - `deployApplicationId` is the decimal deploy-application id (`deploy_app.id`), the anchor.
-  `deployApplicationUuid` is the addressable uuid, recorded for operator bookkeeping. An anchor is
+  `deployApplicationUuid` is the addressable uuid, recorded for developer bookkeeping. An anchor is
   never synthesized from the slug and never substitutes the uuid.
 - `primaryDomain` is optional per surface; it defaults to the expanded `brand.domainPattern`.
   It may use `{envSuffix}` so one formula yields the canonical `admin`/`admin-dev` pair.
@@ -489,7 +504,7 @@ Rules:
   `release` block) means the binding is release-enabled: it `MUST` declare at least one surface,
   every token-bearing surface `MUST` have an anchor, and `repository.deployApplicationId` is
   required when a surface consumes the base anchor. `false` marks a **staged binding**: it may be
-  authored before the customer's deploy applications, domains, or operator credentials exist, it
+  authored before the customer's deploy applications, domains, or developer credentials exist, it
   may omit `surfaces` and `repository`, and any anchor it does declare is still validated — a
   synthesized or borrowed anchor is refused. A staged binding can never be selected for a release
   build or a release gate, and materializing it must not be presented as a shippable profile.
@@ -715,20 +730,20 @@ table above keep their canonical OEM-free names.
 - On success the registrar writes the returned anchor into the selected binding's `surfaces` entry
   (and `repository` for the repository-level anchor). It `MUST NOT` write into another binding, a
   shared override, or a resolved profile directly; the topology materializer owns the resolved file.
-- Each OEM has its own operator/bootstrap credential. The operator `MUST` select a per-OEM private
+- Each OEM has its own developer/bootstrap credential. The developer `MUST` select a per-OEM private
   profile partitioned by the OEM domain (`~/.sdkwork/iam-bootstrap/<domain>/<lifecycle|profile>.json`),
-  selected by `SDKWORK_OEM_DOMAIN`; `SDKWORK_IAM_BOOTSTRAP_OPERATOR_PROFILE` only chooses the file stem
+  selected by `SDKWORK_OEM_DOMAIN`; `SDKWORK_IAM_BOOTSTRAP_DEVELOPER_PROFILE` only chooses the file stem
   inside that domain directory. The loaders `MUST` refuse the flat/legacy profile and sibling-domain
-  directories while an OEM domain is selected, and a missing operator profile `MUST` fail the
+  directories while an OEM domain is selected, and a missing developer profile `MUST` fail the
   token/registration lane rather than generate a fixture or use a shared credential. A credential
   `MUST NOT` be reused across OEM domains unless the OEMs share one cluster and the binding documents
   it. The rule is implemented by both `@sdkwork/iam-application-bootstrap` and the Rust embedded IAM
-  auth helper (`IAM_APPLICATION_BOOTSTRAP_SPEC.md` §5.2). An operator-issued reusable credential
+  auth helper (`IAM_APPLICATION_BOOTSTRAP_SPEC.md` §5.2). An developer-issued reusable credential
   bundle is isolated the same way: with an OEM domain selected it lives only under
   `~/.sdkwork/oem/<domain>/<application-code>/credentials/<profile-id>.json`, never the flat
   `~/.sdkwork/<application-code>/credentials/` path.
 - `--auth user` `MUST NOT` write a shared OEM binding: a USER installation's anchor is the user's,
-  not the customer deployment's. OEM registration therefore requires `--auth operator`; a user
+  not the customer deployment's. OEM registration therefore requires `--auth developer`; a user
   publication that needs a personal credential uses `--token-out`/`--materialize-user` against the
   user's own layer, never `etc/oem/<key>/oem.json`.
 - Re-running is idempotent per `(oem, environment, surface)`: the deploy application is reused by
@@ -752,21 +767,65 @@ table above keep their canonical OEM-free names.
 - Regenerating the signed runtime access token `MUST` call the selected binding's own
   `iamBaseUrl` at `POST /app/v3/api/iam/app_access_tokens` (`cluster.tokenIssuer.appAccessTokenPath`);
   `tools/oem-access-token-refresh.mjs --oem-domain <domain>` is the standard tool. It `MUST` load
-  the operator credential from `~/.sdkwork/iam-bootstrap/<domain>/<lifecycle>.json`, fail closed
-  when that local operator is missing, and never use a flat/sibling-domain profile or a fixture.
+  the developer credential from `~/.sdkwork/iam-bootstrap/<domain>/<lifecycle>.json`, fail closed
+  when that local developer is missing, and never use a flat/sibling-domain profile or a fixture.
   The resulting private token is written outside every checkout under a domain-isolated directory;
-  it is not the committed public token and must not overwrite that matrix.
+  it is not the committed public token and must not overwrite that matrix. When no explicit developer
+  installation anchor is supplied, the refresh tool resolves it from the selected binding's
+  `repository.deployApplicationId`, then the first anchored surface, so a fresh OEM binding works
+  without a hard-coded cross-cluster anchor.
+- Workspace-wide token generation across many modules and OEM bindings uses the standard
+  `tools/oem-workspace-access-tokens.mjs` (`APP_ACCESS_TOKEN_SPEC.md` §9). It discovers `sdkwork-*`
+  application roots and per-module `etc/oem` catalogs in one shallow metadata pass (no recursive
+  source/`node_modules` walk), plans `(module, OEM domain)` tasks for explicit `--oem-domain`
+  selections or `--all-oems` enumeration of release-enabled catalog bindings, never selects the
+  catalog default implicitly, serializes a module's OEM domains to protect the single-OEM canonical
+  carrier, runs modules with bounded concurrency, and reuses one domain-local developer credential
+  pair (Deploy app-api plus IAM management session) per `(domain, environment, endpoints, tenant,
+  developer)` across modules. Its `register` stage syncs each module's Deploy/IAM applications and
+  anchors through the standard `register-module` flow (`--auth developer`); `public` materializes the
+  public token matrix; `check` verifies it; and `runtime` issues signed runtime tokens. A single
+  `--sync` (`register,public,runtime`) run with each domain's configured local developer profile is
+  the complete developer-driven multi-OEM sync command.
 - Registration talks to the OEM's Deploy and IAM servers; it never opens a database connection. A
   failed or missing database is a deployment-cluster failure, not a client-materialization failure.
 - Each OEM domain owns a remote deployment host reached by key-based passwordless SSH as
   `ubuntu@api.<brand.primaryDomain>` (production; tier targets use
   `api-<tier>.<brand.primaryDomain>`). Deploy lanes `MUST` derive this target from the selected
-  binding, run non-interactively, and fail when the domain-local key/operator is missing; password
+  binding, run non-interactively, and fail when the domain-local key/developer is missing; password
   auth, disabled host-key checks, apex/sibling hosts, and silent local fallback are forbidden. See
   `SDKWORK_DEPLOY_SPEC.md` §16 for the complete remote-access contract.
 - Two OEMs `MUST NOT` share `cluster.id` or `databaseProfileRef` unless both declare
   `cluster.shared: true` and `etc/oem/README.md` documents the shared cluster and its isolation
   boundary. The gate checks the reference set; the shared-cluster decision is a human review.
+
+### 7.2 Per-OEM Database Initialization
+
+- Each OEM deployment owns its database (`cluster.databaseProfileRef`); one database `MUST NOT`
+  initialize data for two OEMs. A database initialization still takes the selected OEM identity as
+  input so seeds, module catalog, and capabilities match the binding that owns the cluster.
+- Database lifecycle entrypoints (`db:plan`, `db:seed`, `db:bootstrap`) `MUST` accept
+  `--oem-domain <domain>` or `SDKWORK_OEM_DOMAIN` and resolve the binding through the same
+  domain-only selection rule as §4. Production deployment `MUST` pass the domain explicitly (the
+  topology materializer records it in the resolved profile); local authoring may use the catalog
+  default only when neither input is supplied. A repository without `etc/oem/oem.catalog.json`
+  keeps single-identity behavior.
+- The resolved binding supplies `key`, `domain`, the production `tenantId`/`organizationId`, and
+  `capabilities` to the database seed planner. When the module declares OEM-specific seed sets,
+  the seed framework appends the chosen OEM's ordered seed scripts after the shared common and
+  locale scripts (`DATABASE_FRAMEWORK_SPEC.md` §6.4, §8.5); an OEM-neutral module runs its shared
+  seed scripts for the selected OEM. OEM seed scripts are committed assets under
+  `database/seeds/oems/<key>/` and `MUST` be idempotent, locale-split, and secret-free.
+- OEM-specific data such as tenant/bootstrap identity, platform installation brand and primary
+  domain, and feature-gated catalog state is derived from the binding and declared capabilities;
+  it `MUST NOT` hard-code another OEM's brand, domain, tenant, or capability. Brand display copy
+  that varies by locale belongs in `database/seeds/oems/<key>/locales/<locale>/`, not in the
+  language-neutral OEM script.
+- `capabilities.modules` restricts IAM module catalog materialization to the declared modules plus
+  their manifest dependency closure; `capabilities.features` gates scripts that declare
+  `requires: ["feature:<id>"]` or `["module:<id>"]`. A binding without `capabilities.modules`
+  keeps the repository default modules. Capability gating is deterministic and fail-closed: a
+  missing capability skips the gated script rather than running it conditionally at runtime.
 
 ## 8. Release Isolation
 
@@ -783,7 +842,7 @@ table above keep their canonical OEM-free names.
   phases before side effects. The sequence is fixed: explicit resolution → unit/schema/database
   preflight → immutable image build **or verified reuse** → fresh domain-isolated package →
   artifact readback → pre-change installer backup → deploy → health/readiness verification.
-  Operators MUST NOT need to edit tracked files or materialize a canonical profile between OEMs.
+  Developers MUST NOT need to edit tracked files or materialize a canonical profile between OEMs.
 - A container release `MUST NOT` use the checked-in resolved topology carrier as its OEM selector.
   One canonical carrier can only be materialized for one OEM at a time; rewriting it to package
   another OEM makes the repository dirty and makes concurrent/multi-OEM releases unsafe. The server
@@ -812,6 +871,12 @@ table above keep their canonical OEM-free names.
   (`ENVIRONMENT_SPEC.md` §5.1). The release pipeline `MUST` archive or package that tree per OEM
   before materializing the next binding; two OEMs `MUST NOT` be expected to coexist in one output
   directory.
+- Flutter Android/iOS packages (APK/AAB/IPA) are OEM-bound release artifacts: the package lane
+  `MUST` embed and verify the Flutter OEM build record/carrier and isolate its output by domain,
+  profile, and surface as defined in `FLUTTER_APP_MOBILE_ARCHITECTURE_SPEC.md` §9.2 (standard
+  entrypoint `tools/package-flutter-oem.mjs`), and the
+  distribution lane `MUST` re-run `check-flutter-oem-artifact.mjs` with the same explicit domain
+  before any store or private-distribution upload.
 - The release artifact metadata `MUST` record the OEM key, domain, binding digest, surface,
   runtime target, profile id, surface-config file, and surface-config SHA-256. An artifact that
   does not name its OEM is not releasable, because two OEMs can otherwise produce identical file
@@ -819,7 +884,7 @@ table above keep their canonical OEM-free names.
   (`OEM_SURFACE_CONFIG_SPEC.md` §5).
 - Brand assets and installed identity follow `OEM_BRANDING_SPEC.md`; the OEM binding carries only
   the display brand and deployment origins, never images or installed identity.
-- Documentation for an OEM `MUST` name that OEM's domains, assets, and operator runbook. It `MUST
+- Documentation for an OEM `MUST` name that OEM's domains, assets, and developer runbook. It `MUST
   NOT` instruct a customer to use another OEM's gateway, deploy server, IAM server, or database.
 
 ## 9. Verification
@@ -861,6 +926,10 @@ table above keep their canonical OEM-free names.
   multi-OEM repository because both bindings' domain-named sets are checked. Normal local
   application/profile checks without `--release-context` continue to require the selected binding
   to match the materialized carrier.
+- Flutter APK/AAB/IPA artifacts are additionally verified by
+  `tools/check-flutter-oem-artifact.mjs --root <repository> --artifact <artifact> --oem-domain
+  <domain>`, which reopens the package and proves the embedded build record and carrier match the
+  selected binding, surface, profile, and domain-named surface config.
 - `tools/check-app-access-token-env.mjs` and `tools/check-release-access-token-env.mjs` accept
   `--oem-domain <domain>` and verify the domain-selected binding before checking tokens. A
   read-only check without an explicit selection resolves the domain recorded in an existing OEM
@@ -899,7 +968,7 @@ table above keep their canonical OEM-free names.
    tenant, and organization. Do not copy another customer's anchors.
 2. **Register the deploy applications.** Run
    `node <sdkwork-specs>/tools/register-module.mjs --oem-domain acme.dev --environment production ...` (then
-   every other lifecycle) with that customer's operator credential. Record the returned anchors in
+   every other lifecycle) with that customer's developer credential. Record the returned anchors in
    the binding.
 3. **Materialize and verify.**
    `node <sdkwork-specs>/tools/materialize-topology-env.mjs --root . --oem-domain acme.dev`
@@ -910,7 +979,7 @@ table above keep their canonical OEM-free names.
    (`GATEWAY_IAM_ALLOWED_AUDIENCES` on the OEM cluster) and verify credential-entry bootstrap
    returns a user-credential error rather than an audience error.
 5. **Package and document the customer's build.** Archive the artifact with the OEM key and digest;
-   write the customer's operator runbook with that OEM's domains, token issuer, cluster, and
+   write the customer's developer runbook with that OEM's domains, token issuer, cluster, and
    database profile.
 6. **Repeat the matrix.** Run steps 2-5 for every `release.enabled` binding; a new customer is not
    complete until its binding, anchors, tokens, allow-list, artifact metadata, and documentation
@@ -918,7 +987,7 @@ table above keep their canonical OEM-free names.
 
 ### 10.3 Staged Onboarding (Before Registration)
 
-A brand can be authored before its servers, deploy applications, or operator credentials exist. The
+A brand can be authored before its servers, deploy applications, or developer credentials exist. The
 staged binding keeps the work reviewable without inventing identities.
 
 1. **Declare the staged binding.** Set `release: { "enabled": false }`, the brand, the registrable
@@ -930,7 +999,7 @@ staged binding keeps the work reviewable without inventing identities.
 3. **Validate, do not ship.** `check-oem-binding-standard.mjs` validates the staged binding's brand,
    domains, origins, and secret-shape rules; `--all` reports it as staged and not materialized. A
    staged binding cannot be built and `MUST NOT` be materialized as a shippable profile.
-4. **Promote in place.** When the OEM's Deploy/IAM servers, deploy applications, and operator
+4. **Promote in place.** When the OEM's Deploy/IAM servers, deploy applications, and developer
    credential exist, run the registration lanes, record the returned anchors, add the surface
    anchors, set `release.enabled: true`, and continue with §10.2 steps 3-6. Promotion adds anchors
    and flips one boolean; it does not rename the binding or change the profile matrix.
@@ -966,7 +1035,7 @@ pnpm workflow:oem:new \
    single-language brand.
 4. The result is reviewed exactly like a hand-authored staged binding: adjust the environment origins
    and cluster reference to the customer, then promote per §10.3 step 4 once the customer's servers,
-   anchors, and operator credential exist.
+   anchors, and developer credential exist.
 
 ### 10.5 Rebranding An Existing Customer Or Product
 
@@ -1033,7 +1102,7 @@ another customer's binding in place:
 - [ ] A release build selects one OEM, archives its artifact with the OEM key/digest, and refuses a
       release-disabled binding.
 - [ ] One `bin/docker-release.sh --environment <env> --oem-domain <domain>` command runs the
-      complete preflight/build/package/verify/deploy/health flow and never asks the operator to edit
+      complete preflight/build/package/verify/deploy/health flow and never asks the developer to edit
       or materialize a tracked profile between OEMs.
 - [ ] Server/container package generation derives OEM runtime env from the binding, leaves tracked
       topology carriers untouched, and uses `--release-context` for the selected OEM gate.

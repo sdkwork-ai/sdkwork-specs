@@ -29,6 +29,6 @@ Files:
   (`ENVIRONMENT_SPEC.md` section 7.3); `database.env` in the same directory is
   the env-form equivalent.
 
-All tracked examples are public/non-secret. Private operator credentials belong
+All tracked examples are public/non-secret. Private developer credentials belong
 only in `~/.sdkwork/<application-code>/credentials/<profile-id>.json` or a
 protected deployment secret; composed `.env.*.local` files are retired.

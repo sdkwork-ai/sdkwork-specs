@@ -272,7 +272,7 @@ Rules:
   `APP_RUNTIME_TOPOLOGY_NAMING.md` section 9: `<role>[-<environment-suffix>].<base-domain>`
   for `development` (`-dev`), `test` (`-test`), and `staging` (`-staging`);
   bare `<role>.<base-domain>` for `production`. Deployment manifests, nginx
-  site files, certificates, and operator runbooks reference the same registered
+  site files, certificates, and developer runbooks reference the same registered
   hosts (`im-test.sdkwork.com`, `api-dev.sdkwork.com`, `im.sdkwork.com`,
   `api.sdkwork.com`). Prefix-style hosts such as `test-im.sdkwork.com` are
   retired.
@@ -315,7 +315,7 @@ Rules:
 - Standalone service and cloud production RPC endpoints SHOULD use TLS; service-to-service production RPC SHOULD use mTLS.
 - Public app RPC endpoints must pass through approved ingress, auth, rate limit, observability, and reflection controls.
 - Reflection MUST be disabled or access-controlled for public production endpoints.
-- Health checks MAY be exposed to private operators, but must not leak tenant data, schema details, secrets, or internal dependency names.
+- Health checks MAY be exposed to private developers, but must not leak tenant data, schema details, secrets, or internal dependency names.
 - RPC and HTTP adapters in the same process MUST share runtime/service/storage wiring instead of creating divergent implementations.
 
 ## 4.2 Discovery Deployment
@@ -535,7 +535,7 @@ curl http://127.0.0.1:3900/readyz
 The Linux service package creates `/etc/sdkwork/router/cloudrouter.toml`,
 `/etc/sdkwork/router/cloudrouter.env`, and the workspace database password file
 `/etc/sdkwork/database/database.secret`, then
-enables `cloudrouter.service` on systemd hosts. Operators configure PostgreSQL
+enables `cloudrouter.service` on systemd hosts. Developers configure PostgreSQL
 in the TOML or protected secret file before starting the service.
 
 For public-domain publication, use **`sdkwork-webserver`**
@@ -698,11 +698,11 @@ Rules:
   compose layouts `MUST` default to the host-system endpoints above.
   Embedded `postgres`/`redis` compose services are an explicit opt-in
   (`deploy.sh --embedded` or equivalent) for hosts that cannot run
-  host-native services, and `MUST NOT` be the default on operator hosts.
+  host-native services, and `MUST NOT` be the default on developer hosts.
 - **Port canon.** Host PostgreSQL is `5432`; host Redis is `6379`. The legacy
   port `15432` (the retired `sdkwork-unified-postgres` dependency container)
   is retired: checked-in env files, compose files, provisioning scripts, and
-  operator documentation `MUST NOT` reference it.
+  developer documentation `MUST NOT` reference it.
 - **Env key contract.** Every shipped lifecycle env file and env example
   `MUST` declare the runtime connection keys explicitly —
   `SDKWORK_DATABASE_HOST` / `SDKWORK_DATABASE_PORT` and the application's
@@ -738,7 +738,7 @@ Rules:
 - **Image tag provenance.** Env examples `MUST NOT` hardcode an image tag.
   The bundle deploy script resolves the tag from the bundle's `image.env`
   (the packaged image itself), so a bundle is always self-consistent; an env
-  file `MAY` override it explicitly for an operator-managed registry.
+  file `MAY` override it explicitly for an developer-managed registry.
 - **Regression checklist (packaging → install → start).** After any change
   to packaging, env files, or provisioning:
   1. deploy every lifecycle environment and assert each container's resolved
@@ -764,9 +764,9 @@ before any remote mutation.
   `ssh ubuntu@api.<brand.primaryDomain>`; tier targets follow
   `api-<tier>.<brand.primaryDomain>`. The `ubuntu` login is key-based/passwordless
   for that domain and `MUST` be used non-interactively. Password fallback, host-key
-  disabling, and cross-OEM/apex targets are forbidden. Missing key/operator/host
+  disabling, and cross-OEM/apex targets are forbidden. Missing key/developer/host
   fails with the domain and expected target named.
-- Local operator profiles and issued credential bundles remain domain-isolated
+- Local developer profiles and issued credential bundles remain domain-isolated
   (`~/.sdkwork/iam-bootstrap/<domain>/`, `~/.sdkwork/oem/<domain>/...`); a shared
   flat profile or another domain's credential is never valid. The server's default
   invite-free login (`login_required=false`) is not a deployment credential.
@@ -802,7 +802,7 @@ before any remote mutation.
       resolve PostgreSQL `host.docker.internal:5432` and Redis
       `host.docker.internal:6379`; embedded dependency containers are an
       explicit opt-in only.
-- [ ] No checked-in env file, compose file, provisioning script, or operator
+- [ ] No checked-in env file, compose file, provisioning script, or developer
       doc references the retired `15432` dependency port.
 - [ ] Provisioning script identities are derived from the env files and cover
       every declared lifecycle environment (including staging and demo).

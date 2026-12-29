@@ -611,6 +611,17 @@ baseline and migration DDL against `DATABASE_SPEC.md` sections 8.4 and 10 (DB171
       "files": ["locales/zh-CN/001_roles.sql", "locales/zh-CN/002_menus.sql"]
     }
   },
+  "oems": {
+    "acme": {
+      "version": "1.0.0",
+      "checksum": "sha256:<checksum>",
+      "files": [
+        "oems/acme/001_oem_bootstrap.sql",
+        "oems/acme/010_oem_capability_persona_developer.sql",
+        "oems/acme/locales/zh-CN/001_oem_brand_name.sql"
+      ]
+    }
+  },
   "profiles": {
     "minimal": {
       "common": ["001_system_parameters.sql"],
@@ -622,6 +633,20 @@ baseline and migration DDL against `DATABASE_SPEC.md` sections 8.4 and 10 (DB171
       "common": ["001_system_parameters.sql", "002_reference_codes.sql"],
       "locales": {
         "zh-CN": ["001_roles.sql", "002_menus.sql", "003_dictionary.sql"]
+      },
+      "oems": {
+        "acme": {
+          "common": [
+            "oems/acme/001_oem_bootstrap.sql",
+            {
+              "file": "oems/acme/010_oem_capability_persona_developer.sql",
+              "requires": ["feature:persona.developer"]
+            }
+          ],
+          "locales": {
+            "zh-CN": ["oems/acme/locales/zh-CN/001_oem_brand_name.sql"]
+          }
+        }
       }
     }
   }
@@ -636,10 +661,12 @@ Rules:
 - A seed file `MUST NOT` mix multiple locales.
 - Seed manifests that contain locale-specific data `MUST` declare `i18nVersion`, `defaultLocale`, `fallbackLocale`, `supportedLocales`, `activeLocales`, and `localeSets`.
 - `activeLocales` `MUST` be a subset of `supportedLocales`; `defaultLocale` and `fallbackLocale` `MUST` be members of `supportedLocales`.
-- `localeSets.{locale}.version` and `checksum` `MUST` change when the locale seed content changes.
+- `localeSets.{locale}.version` and `checksum` `MUST` change when the locale seed content changes. `checksum` is `sha256:<hex>` over the concatenated UTF-8 contents of the declared `files` in declaration order after normalizing CRLF line endings to LF (the SHA-256 of empty input when `files` is empty). A checksum over filenames only, or over raw platform line endings, does not satisfy this contract.
 - Locale set files `MUST` reference files under `seeds/locales/{locale}/` for the same locale only.
-- `localeSets` `MUST` declare an entry for every locale listed in `activeLocales`. An active locale that has no locale-specific seed content yet declares `version`, `checksum`, and an empty `files` array rather than being omitted. A locale that must not execute is reserved by removing it from `activeLocales` (section 8.1) and from `profiles.*.locales`, not by leaving `localeSets` undeclared.
+- `localeSets` `MUST` declare an entry for every locale listed in `activeLocales`. An active locale that has no locale-specific seed content yet declares `version`, `checksum`, and an empty `files` array rather than being omitted. A locale that must not execute is reserved by removing it from `activeLocales` (section 8.1) and from `profiles.*.locales`, not by leaving `localeSets` undeclared. Every profile `MUST` declare `profiles.<profile>.locales` as an object containing an entry for every `activeLocales` member; an active locale with no scripts for that profile declares an empty array, and a profile `MUST NOT` declare a locale outside `activeLocales`. Every profile `common` and `locales.<locale>` entry `MUST` resolve to an existing seed file under `seeds/common/` or `seeds/locales/<locale>/` respectively.
 - `database.manifest.json#lifecycle.activeSeedLocales` `MUST` list the same locales as `seeds/seed.manifest.json#activeLocales`.
+- OEM-specific seed sets, when present, are declared under top-level `oems.<key>` and executed through `profiles.<profile>.oems.<key>`. `oems.<key>` declares `version`, `checksum`, and ordered `files` under `seeds/oems/<key>/`; `checksum` is the SHA-256 of the concatenated UTF-8 contents of the declared files in declaration order after normalizing CRLF line endings to LF, and `version` is semantic and changes with the content. `profiles.<profile>.oems.<key>` declares ordered `common` entries and `locales.<locale>` entries; each entry is either a file path string or an object `{ "file": "...", "requires": ["feature:<id>" | "module:<id>"] }`. A gated entry runs only when the resolved OEM binding declares every required capability (section 8.5). OEM file paths `MUST` stay under `seeds/oems/<key>/`; locale-specific OEM files `MUST` stay under `seeds/oems/<key>/locales/<locale>/`.
+- Every repository that carries `etc/oem/oem.catalog.json` `MUST` declare a top-level `oems.<key>` seed set for every catalog binding. A module whose initialization data is identical for every OEM declares each binding with an empty `files` array and the SHA-256 of empty input as its checksum; when an OEM domain is selected it still runs its shared `common` and `locales` scripts, and profile OEM entries remain optional. A module that declares OEM-specific seed data `MUST` populate the declared sets and profile `oems` entries, every profile OEM entry `MUST` reference declared files, and every directory under `seeds/oems/` `MUST` be declared. When a binding's capabilities change or its OEM seed scripts change, the OEM set `version` and `checksum` `MUST` be updated in the same change.
 
 ## 7. Migration Standard
 
@@ -699,7 +726,7 @@ The framework `MUST` maintain:
 | Table | Purpose |
 | --- | --- |
 | `ops_schema_migration_history` | Applied migration version, checksum, engine, module, applied_at, applied_by, execution_ms |
-| `ops_seed_history` | Applied seed id, locale, profile, i18n version, checksum, applied_at, applied_by |
+| `ops_seed_history` | Applied seed id, locale, profile, i18n version, checksum, applied_at, applied_by; when an OEM seed scope is selected the `seed_id` carries the `oem:<key>:` prefix so OEM-gated execution is isolated and auditable |
 | `ops_database_installation_state` | Overall module install state, schema version, seed locale/profile, i18n version, environment, status |
 
 Rules:
@@ -804,6 +831,7 @@ SDKWORK_DATABASE_SEED_I18N_VERSION=1.0.0
 SDKWORK_DATABASE_SEED_ON_BOOT=false
 SDKWORK_DATABASE_AUTO_MIGRATE=false
 SDKWORK_DATABASE_DRIFT_INTERVAL_SEC=60
+SDKWORK_OEM_DOMAIN=acme.dev
 ```
 
 Rules:
@@ -811,6 +839,61 @@ Rules:
 - Config resolution `MUST` be documented in `ENVIRONMENT_SPEC.md` and surfaced through typed runtime config in `CONFIG_SPEC.md`.
 - `DATABASE_SEED_LOCALE` and `DATABASE_SEED_I18N_VERSION` configure database initialization only. They `MUST NOT` be treated as frontend runtime locale or API request locale.
 - Secrets, credentials, and tenant-private seed values `MUST NOT` be committed in seed SQL.
+- OEM selection for database initialization uses only `--oem-domain <domain>` or `SDKWORK_OEM_DOMAIN` (`OEM_DEPLOYMENT_SPEC.md` §4, §7.2); a binding key is provenance and never a selector. `SDKWORK_OEM` recorded in a resolved profile `MUST NOT` select an OEM.
+
+### 8.5 OEM-Aware Seed Selection
+
+OEM support is optional and directory-declared by `etc/oem/oem.catalog.json`
+(`OEM_DEPLOYMENT_SPEC.md` §2.2). A repository without that catalog keeps the
+single-identity seed flow: shared `common` plus `locales` scripts only.
+
+When the catalog exists, database initialization resolves the selected binding by domain and
+builds a seed scope from it:
+
+| Scope field | Source | Use |
+| --- | --- | --- |
+| `key`, `domain` | `etc/oem/<key>/oem.json` matched by `brand.primaryDomain` | selects `seeds/oems/<key>/` and prefixes `seed_id` |
+| `tenant_id`, `organization_id` | selected binding `environments.production` (or the deployment's selected lifecycle environment) | OEM bootstrap identity and IAM materialization tenant |
+| `modules` | `capabilities.modules` | restricts IAM module catalog materialization to the declared set plus manifest dependency closure |
+| `features` | `capabilities.features` | satisfies `requires: ["feature:<id>"]` / `["module:<id>"]` gates |
+
+Execution order is deterministic:
+
+1. `profiles.<profile>.common` shared scripts;
+2. `profiles.<profile>.locales.<locale>` shared locale scripts;
+3. `profiles.<profile>.oems.<key>.common` OEM scripts whose `requires` are satisfied;
+4. `profiles.<profile>.oems.<key>.locales.<locale>` OEM locale scripts whose `requires` are satisfied.
+
+Rules:
+
+- An OEM seed set `MUST` be idempotent, locale-split, and secret-free, and `MUST NOT` reference
+  another OEM's brand, domain, tenant, or capability. A profile without an `oems.<key>` entry, or
+  a declared OEM set with an empty `files` array, runs the shared `common` and `locales` scripts
+  only when that OEM domain is selected. OEM-specific data therefore remains additive and a
+  shared-seed module never fails solely because it has no customer-specific seed files.
+- A `requires` entry `module:<id>` is satisfied when the binding declares `capabilities.modules`
+  containing `<id>`, or when `capabilities.modules` is absent/empty (the repository default module
+  set applies). A `feature:<id>` entry is satisfied only when `capabilities.features` contains
+  `<id>`. An unknown requirement prefix or malformed token fails seed manifest validation.
+- Selected OEM scripts are recorded in `ops_seed_history` under a `seed_id` prefixed with
+  `oem:<key>:` (and the content checksum as usual), so a shared script and an OEM script with the
+  same filename never collide and re-running after capability changes applies the newly eligible
+  scripts.
+- Production seeding `MUST` receive an explicit OEM domain (CLI or `SDKWORK_OEM_DOMAIN`); the
+  catalog default is only a local authoring fallback. A repository with an OEM catalog and no
+  explicit domain in production fails before mutating data.
+- A packaged database module `MUST` ship its repository `etc/oem/oem.catalog.json` and binding files
+  beside `database/` under the packaged module root, so runtime bootstrap resolves the same OEM
+  scope, capability gates, and OEM seed sets as a source checkout. Omitting the catalog from a
+  package is a release-blocking defect because OEM seed sets would silently stop running.
+- OEM seed SQL `MUST` stay compliant with §8.2 and §8.3: display copy lives in OEM locale files,
+  structural/bootstrap values live in OEM common files, and secrets never appear in either.
+- `check-database-framework-standard.mjs` validates the OEM declaration: every catalog OEM binding
+  has an `oems.<key>` entry, declared files exist and match the declared checksum/version, every
+  directory under `seeds/oems/` is declared, and profile `oems` entries reference only declared
+  files with valid `requires` tokens. A catalog-bearing repository that omits an `oems.<key>` set
+  fails the gate. A declared set with an empty `files` array is validated as OEM-neutral and runs
+  only shared seeds for a selected OEM domain.
 
 ## 9. Drift Observation Standard
 
@@ -1175,10 +1258,10 @@ Application roots `MUST` expose standard commands per `PNPM_SCRIPT_SPEC.md`:
 | Command | Purpose |
 | --- | --- |
 | `db:validate` | Validate manifests, contracts, directories, naming, and registry consistency |
-| `db:plan` | Show pending migrations, seed plans, and drift summary without applying changes |
+| `db:plan` | Show pending migrations, seed plans, resolved OEM seed scope/capabilities, and drift summary without applying changes |
 | `db:init` | Bootstrap an empty database through baseline or first migration |
 | `db:migrate` | Apply pending migrations |
-| `db:seed` | Apply seed plan for selected locale/profile |
+| `db:seed` | Apply seed plan for selected locale/profile and selected OEM domain (`--oem-domain <domain>` or `SDKWORK_OEM_DOMAIN`) |
 | `db:status` | Print lifecycle/installation state |
 | `db:drift` | Print drift report |
 | `db:drift:check` | Exit non-zero on error-level drift or pending migrations |
@@ -1293,6 +1376,7 @@ Application database lifecycle is compliant when:
 - [ ] Initialization state matches section 7.5: one canonical `0001_<moduleId>_baseline.sql` (or a `migrations-only` bootstrap set), no loose or metadata-incomplete migrations, no competing baseline, and the state documented in `database/README.md`
 - [ ] Seeds split `common` vs locale directories; default seed locale is `zh-CN`
 - [ ] Locale seed manifests declare `i18nVersion`, fallback/default/supported/active locales, locale set versions, and checksums.
+- [ ] Every repository with an OEM catalog declares an `oems.<key>` seed set per catalog binding (empty sets for OEM-neutral modules) and profile OEM entries reference only declared files with valid capability gates (§6.4, §8.5).
 - [ ] Connection pool uses `sdkwork-database`
 - [ ] Lifecycle bootstrap uses `sdkwork-database` orchestrator and SPI registry
 - [ ] Drift ops endpoints or CLI are available for L3

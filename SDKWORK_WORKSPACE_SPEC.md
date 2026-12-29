@@ -296,7 +296,7 @@ Recommended initial skeleton:
     validators/
     generators/
     migrations/
-    operators/
+    account-operations/
   plugins/
     README.md
     <plugin-name>/

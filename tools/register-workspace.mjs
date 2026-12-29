@@ -8,11 +8,12 @@
  * runs that same command in each, so every independent module uses one script
  * and one invocation style.
  *
- * It is intended for an operator/admin run: a workspace-wide USER run makes no
- * sense because a user's login token belongs to one module's installation. Run
- * `register-module.mjs --auth user` in the module a user is publishing.
+ * It is intended for a system-developer run: a workspace-wide open-platform
+ * `USER` run makes no sense because the developer's login token belongs to one
+ * module's installation. Run `register-module.mjs --auth open-developer` in the
+ * module that open-platform developer is publishing.
  *
- * `--print-audiences` emits the one line an OEM/cluster operator must merge into
+ * `--print-audiences` emits the one line an OEM/cluster developer must merge into
  * `GATEWAY_IAM_ALLOWED_AUDIENCES` after the runs; without it the app's own public
  * token is rejected at credential-entry bootstrap (`40103`).
  */
@@ -61,7 +62,7 @@ export function findWorkspaceModules(workspaceRoot) {
 
 /**
  * Parse the workspace wrapper's arguments.
- * Only the flags that make sense for a whole-workspace operator run are
+ * Only the flags that make sense for a whole-workspace developer run are
  * recognized; everything else stays a per-module concern.
  * @param argv - arguments after the script
  * @returns options plus forwarded module arguments
@@ -104,8 +105,8 @@ export function parseWorkspaceArgs(argv) {
     } else if ([
       '--environment', '--deployment-profile', '--auth', '--primary-domain', '--domain-pattern',
       '--api-domain', '--deploy-base-url', '--iam-base-url', '--brand', '--domain-suffix',
-      '--tenant-id', '--organization-id', '--username', '--password', '--operator-username',
-      '--operator-password', '--app-id', '--iam-transport', '--oem-config',
+      '--tenant-id', '--organization-id', '--username', '--password', '--developer-username',
+      '--developer-password', '--app-id', '--iam-transport', '--oem-config',
       '--default-app-type', '--default-permission-scope', '--slug-suffix',
       '--domain-label-suffix', '--ownership', '--owner-user-id', '--device-id',
       '--deploy-app-kind', '--runtime-target',
@@ -134,7 +135,7 @@ Selection:
 Forwarded to register-module:
   --environment, --deployment-profile, --api-domain, --domain-suffix, --brand,
   --domain-pattern/--primary-domain, --oem-config, --username/--password,
-  --operator-username/--operator-password, --tenant-id, --organization-id,
+  --developer-username/--developer-password, --tenant-id, --organization-id,
   --iam-transport, --ownership, --include-servers-only, --no-write-anchor,
   --no-materialize, --default-app-type, --default-permission-scope,
   --deploy-app-kind, --fix-app-types, --repair-app-kind
@@ -144,9 +145,9 @@ Output:
                           modules that registered successfully (OEM/cluster step)
   --help
 
-A workspace run is an operator/admin run. USER self-publication is a per-module
-operation ('register-module.mjs --auth user') because the login token belongs to
-that module's installation.
+A workspace run is a system-developer run. Open-platform USER self-publication is
+a per-module operation ('register-module.mjs --auth open-developer') because the
+developer's login token belongs to that module's installation.
 `;
 
 function main() {

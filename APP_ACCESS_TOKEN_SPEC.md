@@ -146,8 +146,8 @@ Rules:
   regenerated through the selected domain's `environments.<environment>.iamBaseUrl`
   at `cluster.tokenIssuer.appAccessTokenPath` / `POST /app/v3/api/iam/app_access_tokens`.
   The tool is `tools/oem-access-token-refresh.mjs`: it requires the domain and
-  the domain's local operator profile, fails when that operator is missing, and
-  refuses to use another domain's operator, the flat/legacy operator path, or
+  the domain's local developer profile, fails when that developer is missing, and
+  refuses to use another domain's developer, the flat/legacy developer path, or
   a local fixture. Its output is a private domain-isolated token record, never
   a committed public profile file and never a replacement for the locally
   materialized public isolation token above.
@@ -196,7 +196,7 @@ Rules:
   owned by `APPLICATION_IDENTITY_SPEC.md` §4.1; §3.2.1 fixes the generation
   rules. IAM rejects a token whose claim does not match the installation.
 - `alg:none` is allowed **only** for `token_class: application`; session and
-  operator credentials `MUST` remain signed per `IAM_SPEC.md`.
+  developer credentials `MUST` remain signed per `IAM_SPEC.md`.
 - The generator `MUST` be deterministic: the same app, profile, manifest
   identity, and generation instant produce the same token. Regenerating without
   a rotation request `MUST NOT` rewrite committed files.
@@ -214,7 +214,7 @@ Rules:
 - Rotation is an explicit act: bump the generator's generation instant or
   `token_version`, regenerate every profile file, review the diff, and commit.
   A committed token does not expire in normal operation; a concrete `exp` is a
-  rotation ceiling chosen by the operator, never a default.
+  rotation ceiling chosen by the developer, never a default.
 
 ### 3.1 Token Value Is A String
 
@@ -585,6 +585,11 @@ node <sdkwork-specs>/tools/check-release-access-token-env.mjs --root <repository
 # refresh the signed runtime credential through the selected domain's IAM server
 node <sdkwork-specs>/tools/oem-access-token-refresh.mjs --root <repository> --oem-domain acme.example.com
 
+# workspace-wide multi-module / multi-OEM generation (fast app discovery)
+node <sdkwork-specs>/tools/oem-workspace-access-tokens.mjs --workspace <workspace-root> \
+  --oem-domain acme.example.com --sync
+node <sdkwork-specs>/tools/oem-workspace-access-tokens.mjs --workspace <workspace-root> --all-oems --stage public
+
 # workspace adoption report
 node <sdkwork-specs>/tools/audit-app-access-token-workspace.mjs --workspace <workspace-root>
 node <sdkwork-specs>/tools/audit-client-surface-token-matrix.mjs --workspace <workspace-root>
@@ -658,7 +663,12 @@ Request body (`IamAppAccessTokenCreateCommand`): at least one selector.
 
 The tenant and the organization are **server-derived**. A body that supplies
 `tenantId` or `organizationId` does not name a selector and `MUST` be ignored: the
-installation decides the organization claim.
+installation decides the organization claim. On the app-api surface the client
+context-selector guard rejects an `appId` request body key; a caller holding only
+the deployment anchor `MUST` address the installation by its deterministic row id
+`tapp_<tenant_id>_<organization_id>_<deployApplicationId>` through
+`installationId` (or by `instanceKey`) and verify that the response `appId` equals
+the requested anchor. `tools/oem-access-token-refresh.mjs` follows this path.
 
 The response item (`IamAppAccessToken`) also reports the lifecycle the credential
 was gated on (`environment`), so a client can cache it without re-decoding the JWT.
@@ -693,9 +703,9 @@ caller's tenant always comes from its session, so a cross-tenant selector cannot
 
 | Installation `ownership_scope` | Who may exchange | Enforcement |
 | --- | --- | --- |
-| `USER` | the installation owner only — even a platform administrator must not impersonate it | `installation.owner_user_id == session.user_id` |
-| `ORGANIZATION` | an active member of that organization holding `iam.app_tokens.admin` **for that organization** | `iam_organization_membership` row (same tenant and organization) plus the capability resolved with that organization's bindings; `org_admin` supplies it through its `iam.*` grant |
-| `TENANT` | an active member of that tenant holding `iam.app_tokens.create` or `iam.app_tokens.admin` at tenant scope | `iam_tenant_member` row plus the capability resolved with tenant-scope bindings only |
+| `USER` | its owner when that owner is an open-platform developer, or any system developer; a plain member or another user never qualifies | system developer role `platform_developer` / `platform_super_admin`, or `installation.owner_user_id == session.user_id` AND active tenant role `open_platform_developer` |
+| `ORGANIZATION` | a system developer, or an active member of that organization holding `iam.app_tokens.admin` **for that organization** | system developer role at tenant scope, or organization membership plus the organization-scoped `iam.app_tokens.admin` capability |
+| `TENANT` | a system developer only: active tenant membership plus `platform_developer` / `platform_super_admin` at tenant scope and the `iam.app_tokens.create` or `iam.app_tokens.admin` capability | `iam_tenant_member` row plus role binding and capability resolved with tenant-scope bindings only |
 
 Additional preconditions, all failing closed: the installation `MUST` be `enabled`; the selected
 environment `MUST` have an `active` installation-environment row; the issued `permission_scope`
@@ -710,8 +720,8 @@ Baseline capability grants (IAM module catalog):
 
 | Capability | Baseline holders | Resolved at |
 | --- | --- | --- |
-| `iam.app_tokens.create` | `app_user` — every tenant member | tenant scope |
-| `iam.app_tokens.admin` | `platform_system_admin`, `platform_super_admin` | tenant scope |
+| `iam.app_tokens.create` | `platform_developer`, `open_platform_developer`; never `app_user` | tenant scope |
+| `iam.app_tokens.admin` | `platform_developer`, `platform_super_admin` | tenant scope |
 | `iam.app_tokens.admin` | `org_admin` (through its `iam.*` role grant) | the bound organization |
 
 A deployment `MUST` not broaden these baselines implicitly: an organization grant applies only
@@ -769,9 +779,9 @@ is involved on this path:
 | --- | --- | --- |
 | 1. Register the application | deploy | `POST /app/v3/api/apps` — `ownerType` defaults to `TENANT`; a user-created application is `USER` with the caller as `user_id` |
 | 2. Provision the installation | deploy → IAM | `POST /backend/v3/api/apps/{appId}/identity_provision` (automatic on create) writes `iam_application_installation` with the application's `ownershipScope`/`ownerUserId` and its lifecycle environment rows |
-| 3. Initialize the credential | IAM | `POST /app/v3/api/iam/app_access_tokens` — operator (admin, default `TENANT`) or the owner/member (8.3) |
+| 3. Initialize the credential | IAM | `POST /app/v3/api/iam/app_access_tokens` — developer (admin, default `TENANT`) or the owner/member (8.3) |
 
-Operationally: an operator registers an application and initializes a tenant-level credential with
+Operationally: a developer registers an application and initializes a tenant-level credential with
 no extra input; a signed-in user registers an application (it becomes a `USER` installation owned
 by that user) and initializes its credential as its owner. Both use the same endpoint, and neither
 needs a deployment-injected static token.
@@ -796,7 +806,7 @@ the stated class and no credential is issued.
 | 4 | Body | at least one of `appId` / `installationId` / `instanceKey`; `ownershipScope` ∈ {TENANT, ORGANIZATION, USER} when present; `environment` optional | 400 |
 | 5 | Installation resolution | resolved **within the caller's tenant** by anchor → installation row → instance key. Another tenant's row is indistinguishable from a missing one | 404 |
 | 6 | Installation state | `status = enabled`; a `USER` installation must carry its owner | 409 |
-| 7 | Release-scope entitlement | `USER`: owner only. `TENANT`: active tenant membership + (`iam.app_tokens.create` or `iam.app_tokens.admin`) resolved from **tenant-scope bindings only**. `ORGANIZATION`: active membership of that organization + `iam.app_tokens.admin` resolved **for that organization** | 403 |
+| 7 | Release-scope entitlement | `USER`: system developer (`platform_developer` / `platform_super_admin`) or the owner holding `open_platform_developer`. `TENANT`: system developer role + (`iam.app_tokens.create` or `iam.app_tokens.admin`) resolved from **tenant-scope bindings only**. `ORGANIZATION`: system developer, or active membership of that organization + `iam.app_tokens.admin` resolved **for that organization** | 403 |
 | 8 | Scope declaration | omitted → inherit the installation's scope; explicit → must equal it (the installation is immutable) | 409 |
 | 9 | Environment | explicit `environment` must be a registered `active` lifecycle; omitted → session environment when registered, else the installation's only `active` environment, else refuse and list the rows | 409 |
 | 10 | Issuance | tenant signing key; `app_id`/`aud` = deploy application anchor; `permission_scope` = caller scopes ∩ installation effective access scope (`accessPermissions` ∪ expanded `accessPermissionGroups`); `organization_id` from the installation; `ownership_scope` from the installation; `environment` claim from the lifecycle; **1 h** TTL; session persisted | 500 |
@@ -829,18 +839,19 @@ Regression entry points (implementation):
 A module that lets its own users publish their own application does not commit
 the user's identity into the shared profile matrix. The rules:
 
-- The registration actor decides ownership: an operator/admin creates `TENANT`
-  applications, an organization-scoped operator creates `ORGANIZATION`
-  applications, and a user session creates `USER` applications
-  (`APPLICATION_FACTORY_DEPLOYMENT_SPEC.md` §14). The registrar never invents the
-  owner; Deploy derives it from the caller and IAM validates it against the
-  installation.
+- The registration actor decides ownership: the system developer (`developer`) or admin creates
+  `TENANT` applications, an organization-scoped admin creates `ORGANIZATION` applications, and
+  the open-platform developer (`open_developer`) creates `USER` applications associated with its
+  own user id (`APPLICATION_FACTORY_DEPLOYMENT_SPEC.md` §14). A plain user session is not a
+  developer credential lane. The registrar never invents the owner; Deploy derives it from the
+  caller and IAM validates it against the installation.
 - A `USER` public token carries the owner's positive decimal user id in
   `user_id`; it is generated for that user's build/publish, not for the
-  repository's committed tenant identity. `register-module.mjs --auth user`
-  therefore defaults to no anchor write and no shared materialization; an
-  explicit `--materialize-user` writes `ownershipScope=USER` +
-  `ownerUserId=<id>` and regenerates the profiles for that local build.
+  repository's committed tenant identity. `register-module.mjs --auth open-developer`
+  (the open-platform developer lane) therefore defaults to no anchor write and no
+  shared materialization; an explicit `--materialize-user` writes
+  `ownershipScope=USER` + `ownerUserId=<id>` and regenerates the profiles for that
+  local build.
 - An `ORGANIZATION` token carries the non-zero `organization_id` and
   `ownership_scope=ORGANIZATION`; the server projection is
   `organization:<id>`, not `tenant:<id>`. A tenant-level token never authorizes an
@@ -852,3 +863,234 @@ the user's identity into the shared profile matrix. The rules:
   `--brand`, `--oem-config`) is one run of the same command per module. The
   resulting anchors are recorded in the authored env layer; the public token is
   materialized from them and verified by the token gates.
+
+## 9. Workspace-Wide OEM Token Generation
+
+`tools/oem-workspace-access-tokens.mjs` is the standard workspace-level
+orchestrator for generating access tokens for every module that declares a
+selected OEM binding. It composes the canonical tools; it does not implement a
+second token generator.
+
+### 9.1 Selection And Inputs
+
+- The workspace is passed with `--workspace <root>` (default: the parent of
+  `sdkwork-specs`). OEM selection is explicit only: `--oem-domain <domain>`
+  (repeatable or comma-separated) or `SDKWORK_OEM_DOMAIN` for one domain. The
+  catalog `default` is never an implicit token-generation selector.
+- `--all-oems` enumerates every release-enabled binding declared by each
+  module's own `etc/oem/oem.catalog.json` and generates each binding by its
+  normalized `brand.primaryDomain`. It is an explicit fan-out over configured
+  domains, not a fallback to `default`; staged bindings
+  (`release.enabled=false`) are skipped and reported as `binding-staged`.
+- Different modules own different OEM sets. For an explicit domain a module
+  whose catalog does not declare that domain is skipped and reported; a domain
+  declared by no discovered module fails planning. A selected module binding
+  that is staged, lacks the requested environment, or has no `iamBaseUrl`
+  fails its task without poisoning other modules.
+- Token-bearing single-identity modules (no `etc/oem` catalog but a
+  `etc/client-env.materialization.json` with token-bearing client surfaces) are
+  covered by `--all-oems` or `--include-single-identity`: they become
+  `single-identity` tasks whose `public`/`check` stages use the canonical
+  no-OEM topology and client-env materializers. `register` and `runtime` are
+  reported as skipped (`single-identity-no-oem-binding`) because an OEM binding
+  is their endpoint and developer-profile authority. Non-token single-identity
+  modules are reported as `no-token-surfaces`.
+- Developer credentials come only from the domain-isolated local profile
+  (`~/.sdkwork/iam-bootstrap/<domain>/<profile>.json`, resolved through the
+  shared developer loader; `SDKWORK_IAM_BOOTSTRAP_PROFILE_DIR` may relocate the
+  root). Flat profiles, sibling-domain directories, and ambient cross-domain
+  credentials are never accepted. The profile is required for the `runtime`
+  stage and for a non-dry-run `register` stage; it is not required for the
+  `public`, `check`, or dry-run `register` stages.
+- The developer bootstrap credential targets the selected OEM cluster's gateway
+  installation: when the workspace contains `sdkwork-api-cloud-gateway`, its
+  binding for each selected domain supplies the default `developerAppId` from
+  `repository.deployApplicationId` (or the
+  `sdkwork-api-cloud-gateway` surface anchor); `--developer-app-id` or
+  `SDKWORK_IAM_BOOTSTRAP_APP_ID` overrides it. The gateway binding is consulted
+  even when `--module` narrows the task scan to other modules, so one OEM
+  configuration plus its local developer profile drives every module without a
+  per-module installation anchor. A missing explicit override falls back to the
+  task binding's repository/surface anchor, then `sdkwork-iam`.
+- `--environment` defaults to `production`; `--deployment-profile` defaults to
+  `cloud` for profile-stem context. `--module` narrows the scan, `--app`
+  targets one or more applications (module-qualified root, bare app root, app
+  key/name, or surface id), `--surface` narrows runtime surfaces, and
+  `--developer-profile` selects the file stem inside each domain directory.
+  `--app` restricts registration (`--only`), public carrier materialization,
+  runtime token issuance, and checking to the selected applications; an app
+  selector that matches no discovered module fails instead of silently doing
+  nothing.
+
+### 9.2 Fast Discovery And Performance
+
+- Discovery is one shallow pass: list `sdkwork-*` directories at the workspace
+  root, read each module's root `agent.app.config.json`, list only its `apps`
+  directory for `apps/*/agent.app.config.json`, and read each module's
+  `etc/oem/oem.catalog.json`. The scan `MUST NOT` recursively walk source
+  trees, `node_modules`, build output, or repository internals. Manifest and
+  catalog files are read once per run and shared through an in-memory JSON
+  cache.
+- `--discover` (alias `--list-apps`) reports the inventory (module, app roots,
+  manifest facts, catalog keys, materialization surfaces, undeclared client
+  app roots) without network calls, token writes, or developer credentials. A
+  full workspace discovery `SHOULD` stay interactive (< a few seconds on a
+  developer workstation); implementations must avoid per-module child
+  processes and repeated directory scans.
+- `--coverage` (alias `--audit-coverage`) is the read-only workspace coverage
+  audit. It reports every module and app-root count, flags every manifest-bearing
+  `apps/*` root that is missing from
+  `etc/client-env.materialization.json` (`undeclared-app-surface`), verifies
+  each release-enabled OEM binding declares an anchor for every token-bearing
+  surface, verifies each domain-named surface-config set (manifest identity,
+  exact file list, binding digest; `--coverage-deep` additionally verifies
+  every file hash), and summarizes the public token matrix. A newly added
+  module or `apps/*` application is discovered automatically on the next run;
+  once its materialization surface and OEM anchors are declared, it is covered
+  by token generation with no tool code or registry edit. An undeclared app
+  root fails coverage so development cannot silently ship an uncovered app.
+- Planning builds the deterministic `(module, OEM domain)` task graph once and
+  sorts it by module name then normalized domain. Modules are processed with
+  bounded concurrency (`--concurrency`, default `min(8, max(2, cpus/2))`).
+  Different OEM domains of the same module are serialized because the canonical
+  runtime carrier is single-OEM at a time while each domain keeps its own
+  domain-named surface-config set.
+- For the `register` and `runtime` stages one developer credential pair
+  (Deploy app-api pair plus IAM management session pair) is minted per
+  `(domain, environment, iam/deploy origin, tenant, organization, developer)`
+  by the canonical bootstrap chain and reused across modules that share that
+  OEM server, so an N-module sync does not repeat the login round trips.
+  Ambient credential variables in the caller's process environment are
+  stripped from the per-task registration environment and replaced with the
+  selected domain's minted pair; they can never leak into another OEM's task.
+  Per-module or per-domain failures are aggregated in the report; other tasks
+  continue unless `--fail-fast` is given. The process exits non-zero when any
+  task or module failed.
+
+### 9.3 Stages And Isolation
+
+The stage order for one task is `register` → `public` → `check` → `runtime`;
+callers select stages with repeatable/comma
+`--stage <register|public|runtime|check>` (default `public`; `--sync`/`--stage
+all` means `register,public,runtime`; `--check` means `check`). `--dry-run`
+performs validation and planning without file writes or HTTP requests.
+
+- `register`: ensures the selected module's Deploy applications and IAM
+  installations/environments exist in the selected OEM's own cluster and writes
+  returned anchors only into that module's selected OEM binding. It runs the
+  standard `register-module.mjs` cluster/registration flow with `--auth
+  developer` and the domain-local developer credential; for an all-module
+  workspace sync it opts in to server-only roots, supplies `iam:self` as the
+  fallback permission scope where a manifest declares none, and enables the
+  standard guarded `fixAppTypes`/`repairAppKind` corrections so a single OEM
+  configuration works across modules without per-module flags. Registration
+  reads the selected binding before newly added surface anchors exist (the
+  binding's token-surface completeness is validated after anchors are written),
+  so adding an `apps/*` manifest plus its `etc/client-env.materialization.json`
+  surface is enough to onboard the new app through `--stage register` for each
+  OEM; the subsequent `public` stage materializes its tokens. Registration
+  promotes each created/reused Deploy application from `DRAFT`/`PAUSED` to
+  `ACTIVE` through `apps.activate` (unless `--no-activate-apps` is explicit),
+  because application admission rejects authenticated calls for non-ACTIVE
+  applications; registration remains idempotent (reuse by slug/anchor), never
+  opens a database, and never writes another OEM binding.
+- `public`: materializes the OEM build context for the selected module and
+  domain through `oem-build-context.mjs` (topology profile, canonical client
+  carrier files, and the domain-named surface-config set). The public
+  `alg:none` token is produced only by the canonical generator from the
+  binding's own anchors; the stage never edits another OEM's domain-named
+  files and is idempotent. It requires no developer.
+- `runtime`: refreshes signed runtime tokens through the module binding's own
+  `environments.<environment>.iamBaseUrl` and
+  `cluster.tokenIssuer.appAccessTokenPath` using the canonical refresh flow.
+  It addresses each target installation by its deterministic
+  `installationId` (`tapp_<tenant>_<organization>_<anchor>`) and verifies the
+  returned `appId` matches the binding surface anchor. Output is written as 0600
+  private records under the domain-isolated private directory outside every
+  checkout; it never rewrites the committed public matrix. A refresh call that
+  fails returns a task failure and no token value is ever logged or written into
+  a report.
+- `check`: read-only verification for the selected module and domain. The
+  single canonical topology/client carrier can record only one OEM at a time,
+  so a domain whose canonical carrier belongs to another OEM verifies its
+  complete domain-named surface-config set (manifest identity, binding digest,
+  exact file list, hashes) without requiring canonical carrier equality; when
+  the canonical carrier records the selected OEM, the full build context is
+  verified. It writes nothing and requires no developer.
+- Public-token and check stages `MUST NOT` consume developer credentials;
+  runtime-token generation `MUST NOT` replace or bypass the public-token gates.
+  A non-dry-run `register` stage runs before `public` so materialization picks
+  up any newly written anchors in the same command.
+
+### 9.4 Report And Safety
+
+`--report <file>` and `--json` emit a deterministic report containing module
+name, domain, OEM key, binding digest, stage outcomes, operation counts,
+developer profile path, private output directory, registration entry ids/status/
+public anchors, and error messages. Reports `MUST NOT` contain access tokens,
+auth tokens, passwords, or any developer credential; `--json`/stdout likewise
+never prints token values. Registration stage entries are projected to the safe
+fields (`id`, `status`, `deployApplicationId`, error text) before reporting.
+
+Regression coverage: `tools/oem-workspace-access-tokens.test.mjs` proves fast
+manifest-only discovery, explicit-domain and `--all-oems` planning, staged and
+unknown-domain rejection, developer-driven registration with reused credential
+pairs, session reuse across modules, dry-run behavior, secret-free reports,
+coverage-level rejection of undeclared new apps, automatic discovery/planning
+of a newly added independent module and its apps, app-scoped selection, and
+token-bearing single-identity coverage.
+
+## 10. Deployment-Local Initial Access Token And Developer Initialization
+
+Every SDKWork Docker deployment (both `standalone` and `cloud` deployment
+profiles) `MUST` ship the server-only credential initialization commands in its
+install bundle; they are operations commands on the deployment host, not HTTP
+routes.
+
+- The bundle ships `app-access-token` beside `deploy.sh` (wrapping the
+  canonical `tools/app-access-token.mjs`). It resolves deployment defaults from
+  the bundle's `env/<environment>.env` and `oem/<environment>.env`, reads
+  `--environment` (default `production`), and generates the public application
+  access token for a selected application anchor with:
+  - `TENANT` scope: `organization_id=0`, `login_scope=TENANT`,
+    `ownership_scope=TENANT` (default);
+  - `ORGANIZATION` scope: non-zero `organization_id`, `login_scope=ORGANIZATION`,
+    `ownership_scope=ORGANIZATION` (`--organization-id <id>` and/or
+    `--scope organization`).
+  The command is deterministic, supports `--app-id`, `--tenant-id`,
+  `--organization-id`, `--scope`, `--environment`, `--deployment-profile`,
+  `--runtime-target`, `--permission-scope`, and `decode`/`verify`; it prints
+  only the public token or its claims and never a secret. Missing or
+  contradictory scope input fails closed. It uses the same canonical generator
+  as the committed profile matrix; no deployment-local token format is allowed.
+- The bundle ships the server-only `iam-account` adapter for the canonical
+  account operator. A deployment initializes the canonical system accounts
+  (§6.3 of `IAM_APPLICATION_BOOTSTRAP_SPEC.md`) and the system developer
+  (`developer`, role `platform_developer` plus `app_user`) against the default
+  tenant; repeated runs are idempotent and never replace an existing password
+  unless `reset-password` is explicit.
+- When a workspace initializer (`tools/oem-workspace-access-tokens.mjs` and
+  `tools/oem-access-token-refresh.mjs`/registration) cannot use its
+  domain-local developer profile because the profile is missing or its
+  credentials were rejected, it `MAY` recover through passwordless SSH to the
+  selected OEM deployment host `ubuntu@api.<brand.primaryDomain>`: run the
+  server-local `iam-account` command to create/repair the system developer and
+  grant its roles, or reset the developer password through the governed
+  command, then write the resulting credential only to the 0600 domain-local
+  profile `~/.sdkwork/iam-bootstrap/<domain>/<environment>.json`. The recovery
+  path `MUST NOT` print passwords or tokens, `MUST` fail closed on an
+  unreachable host or missing permission, and `MUST NOT` use another domain's
+  profile or a local fixture.
+- When a signed runtime access token is required and no initialized
+  TENANT-level developer token exists, the initializer `MUST` establish the
+  system developer login through the deployment's own IAM authority
+  (`POST /app/v3/api/auth/sessions` after the bootstrap credential chain) using
+  the default tenant and `organization_id=0`, then call
+  `appAccessTokens.create` (or the deployment-local `app-access-token` command
+  for the public isolation token) for each application. TENANT and
+  ORGANIZATION installation scopes are both supported by the same path; the
+  installation's release scope decides the issued `organization_id` and
+  `ownership_scope`.
+- All bundle credential files (`iam-account`, `app-access-token`, `ops/*`) are
+  installed server-side only, never exposed through HTTP/CGI/an agent tool, and
+  never placed in a client artifact.

@@ -8,21 +8,22 @@
  *
  * @example
  *   node ../sdkwork-specs/tools/register-module.mjs --environment production \
- *     --auth operator --api-domain api.example.com --domain-suffix example.com \
- *     --username operator --password "$SDKWORK_IAM_OPERATOR_PASSWORD"
+ *     --auth developer --api-domain api.example.com --domain-suffix example.com \
+ *     --username developer --password "$SDKWORK_IAM_DEVELOPER_PASSWORD"
  *
  * @example
  *   node ../sdkwork-specs/tools/register-module.mjs --environment production \
- *     --auth user --username alice --password "$SDKWORK_USER_PASSWORD" \
+ *     --auth open-developer --username open_developer \
+ *     --password "$SDKWORK_OPEN_DEVELOPER_PASSWORD" \
  *     --access-token "$SDKWORK_ACCESS_TOKEN" \
- *     --operator-username operator --operator-password "$SDKWORK_IAM_OPERATOR_PASSWORD" \
+ *     --developer-username developer --developer-password "$SDKWORK_IAM_DEVELOPER_PASSWORD" \
  *     --api-domain api.example.com
  *
  * @example
  *   node ../sdkwork-specs/tools/register-module.mjs --audit
  *
  * @example
- *   node ../sdkwork-specs/tools/register-module.mjs --dry-run --auth operator
+ *   node ../sdkwork-specs/tools/register-module.mjs --dry-run --auth developer
  *     --ownership organization --organization-id 100002
  *     --oem-config oem.json --api-domain api.example.com
  */

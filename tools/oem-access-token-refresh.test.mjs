@@ -17,15 +17,15 @@ function response(payload) {
   });
 }
 
-test('OEM access-token refresh requires the OEM domain and a local operator', async () => {
+test('OEM access-token refresh requires the OEM domain and a local developer', async () => {
   if (!existsSync(path.join(CLOUDROUTER_ROOT, 'etc', 'oem', 'oem.catalog.json'))) return;
-  const emptyOperatorDir = mkdtempSync(path.join(os.tmpdir(), 'sdkwork-oem-empty-operator-'));
+  const emptyDeveloperDir = mkdtempSync(path.join(os.tmpdir(), 'sdkwork-oem-empty-developer-'));
   try {
     await assert.rejects(
       () => refreshOemAccessTokens({
         rootDir: CLOUDROUTER_ROOT,
         oemDomain: '',
-        env: { SDKWORK_IAM_BOOTSTRAP_PROFILE_DIR: emptyOperatorDir },
+        env: { SDKWORK_IAM_BOOTSTRAP_PROFILE_DIR: emptyDeveloperDir },
       }),
       /an OEM domain is required/u,
     );
@@ -33,12 +33,12 @@ test('OEM access-token refresh requires the OEM domain and a local operator', as
       () => refreshOemAccessTokens({
         rootDir: CLOUDROUTER_ROOT,
         oemDomain: 'sdkwork.com',
-        env: { SDKWORK_IAM_BOOTSTRAP_PROFILE_DIR: emptyOperatorDir },
+        env: { SDKWORK_IAM_BOOTSTRAP_PROFILE_DIR: emptyDeveloperDir },
       }),
-      /missing local operator for OEM domain sdkwork\.com/u,
+      /missing local developer for OEM domain sdkwork\.com/u,
     );
   } finally {
-    rmSync(emptyOperatorDir, { force: true, recursive: true });
+    rmSync(emptyDeveloperDir, { force: true, recursive: true });
   }
 });
 
@@ -58,14 +58,16 @@ test('OEM access-token refresh calls the selected domain IAM API and writes a pr
     }
     if (pathname === '/app/v3/api/iam/app_access_tokens') {
       const body = JSON.parse(String(init.body));
-      expectedAnchor = body.appId;
+      const anchor = String(body.installationId ?? '').split('_').pop();
+      expectedAnchor = anchor;
       return response({
         code: 0,
         data: {
           item: {
             accessToken: 'signed-runtime-access-token',
             authToken: 'signed-runtime-auth-token',
-            appId: body.appId,
+            appId: anchor,
+            installationId: body.installationId,
             environment: body.environment,
             ownershipScope: 'TENANT',
             expiresAt: '2026-12-14T21:00:00.000Z',
@@ -83,8 +85,8 @@ test('OEM access-token refresh calls the selected domain IAM API and writes a pr
       surfaceIds: ['sdkwork-cloudrouter-h5'],
       outputDir,
       env: {
-        SDKWORK_IAM_BOOTSTRAP_OPERATOR_USERNAME: 'operator',
-        SDKWORK_IAM_BOOTSTRAP_OPERATOR_PASSWORD: 'operator-password',
+        SDKWORK_IAM_BOOTSTRAP_DEVELOPER_USERNAME: 'developer',
+        SDKWORK_IAM_BOOTSTRAP_DEVELOPER_PASSWORD: 'developer-password',
       },
       fetchImpl: fakeFetch,
     });
@@ -112,15 +114,61 @@ test('OEM access-token refresh calls the selected domain IAM API and writes a pr
   }
 });
 
-test('OEM access-token refresh reads the domain operator directory and refuses a flat profile', async () => {
+test('OEM access-token refresh reuses a pre-minted management session without repeating login', async () => {
   if (!existsSync(path.join(CLOUDROUTER_ROOT, 'etc', 'oem', 'oem.catalog.json'))) return;
-  const operatorDir = mkdtempSync(path.join(os.tmpdir(), 'sdkwork-oem-operator-'));
+  const outputDir = mkdtempSync(path.join(os.tmpdir(), 'sdkwork-oem-token-shared-session-'));
+  const calls = [];
+  const fakeFetch = async (url, init) => {
+    const pathname = new URL(url).pathname;
+    calls.push({ pathname, headers: init.headers });
+    if (pathname === '/app/v3/api/iam/app_access_tokens') {
+      const body = JSON.parse(String(init.body));
+      const anchor = String(body.installationId ?? '').split('_').pop();
+      return response({
+        code: 0,
+        data: {
+          item: {
+            accessToken: 'signed-runtime-access-token',
+            authToken: 'signed-runtime-auth-token',
+            appId: anchor,
+            installationId: body.installationId,
+            environment: body.environment,
+          },
+        },
+      });
+    }
+    throw new Error(`unexpected shared-session request ${url}`);
+  };
   try {
-    const domainDir = path.join(operatorDir, 'sdkwork.com');
+    const result = await refreshOemAccessTokens({
+      rootDir: CLOUDROUTER_ROOT,
+      oemDomain: 'sdkwork.com',
+      environment: 'production',
+      surfaceIds: ['sdkwork-cloudrouter-h5'],
+      outputDir,
+      managementSession: { accessToken: 'preminted-access', authToken: 'preminted-auth' },
+      env: { SDKWORK_IAM_BOOTSTRAP_PROFILE_DIR: path.join(os.tmpdir(), 'sdkwork-oem-no-profile') },
+      fetchImpl: fakeFetch,
+    });
+    assert.equal(result.written.length, 1);
+    assert.deepEqual(calls.map((call) => call.pathname), ['/app/v3/api/iam/app_access_tokens']);
+    assert.equal(calls[0].headers['access-token'], 'preminted-access');
+    assert.equal(calls[0].headers.authorization, 'Bearer preminted-auth');
+    assert.equal(result.plan.developer.source, 'management-session');
+  } finally {
+    rmSync(outputDir, { force: true, recursive: true });
+  }
+});
+
+test('OEM access-token refresh reads the domain developer directory and refuses a flat profile', async () => {
+  if (!existsSync(path.join(CLOUDROUTER_ROOT, 'etc', 'oem', 'oem.catalog.json'))) return;
+  const developerDir = mkdtempSync(path.join(os.tmpdir(), 'sdkwork-oem-developer-'));
+  try {
+    const domainDir = path.join(developerDir, 'sdkwork.com');
     mkdirSync(domainDir, { recursive: true });
     writeFileSync(
       path.join(domainDir, 'production.json'),
-      JSON.stringify({ username: 'domain-operator', password: 'domain-password' }),
+      JSON.stringify({ username: 'developer', password: 'domain-password' }),
       'utf8',
     );
     const result = await refreshOemAccessTokens({
@@ -128,14 +176,14 @@ test('OEM access-token refresh reads the domain operator directory and refuses a
       oemDomain: 'sdkwork.com',
       environment: 'production',
       dryRun: true,
-      env: { SDKWORK_IAM_BOOTSTRAP_PROFILE_DIR: operatorDir },
+      env: { SDKWORK_IAM_BOOTSTRAP_PROFILE_DIR: developerDir },
     });
-    assert.equal(result.plan.operator.source, path.join(domainDir, 'production.json'));
+    assert.equal(result.plan.developer.source, path.join(domainDir, 'production.json'));
     assert.equal(result.plan.domain, 'sdkwork.com');
 
     writeFileSync(
-      path.join(operatorDir, 'production.json'),
-      JSON.stringify({ username: 'flat-operator', password: 'flat-password' }),
+      path.join(developerDir, 'production.json'),
+      JSON.stringify({ username: 'developer', password: 'flat-password' }),
       'utf8',
     );
     rmSync(domainDir, { force: true, recursive: true });
@@ -145,11 +193,48 @@ test('OEM access-token refresh reads the domain operator directory and refuses a
         oemDomain: 'sdkwork.com',
         environment: 'production',
         dryRun: true,
-        env: { SDKWORK_IAM_BOOTSTRAP_PROFILE_DIR: operatorDir },
+        env: { SDKWORK_IAM_BOOTSTRAP_PROFILE_DIR: developerDir },
       }),
-      /missing local operator for OEM domain sdkwork\.com/u,
+      /missing local developer for OEM domain sdkwork\.com/u,
     );
   } finally {
-    rmSync(operatorDir, { force: true, recursive: true });
+    rmSync(developerDir, { force: true, recursive: true });
+  }
+});
+
+test('OEM access-token refresh accepts only the system developer identity', async () => {
+  if (!existsSync(path.join(CLOUDROUTER_ROOT, 'etc', 'oem', 'oem.catalog.json'))) return;
+  const developerDir = mkdtempSync(path.join(os.tmpdir(), 'sdkwork-oem-developer-type-'));
+  try {
+    const domainDir = path.join(developerDir, 'sdkwork.com');
+    mkdirSync(domainDir, { recursive: true });
+    const writeProfile = (profile) => writeFileSync(
+      path.join(domainDir, 'production.json'),
+      JSON.stringify(profile),
+      'utf8',
+    );
+    const tryRefresh = () => refreshOemAccessTokens({
+      rootDir: CLOUDROUTER_ROOT,
+      oemDomain: 'sdkwork.com',
+      environment: 'production',
+      dryRun: true,
+      env: { SDKWORK_IAM_BOOTSTRAP_PROFILE_DIR: developerDir },
+    });
+
+    writeProfile({ username: 'operator', password: 'legacy-password' });
+    await assert.rejects(tryRefresh, /retired operator account/u);
+
+    writeProfile({ username: 'ops', accountKind: 'ops', password: 'ops-password' });
+    await assert.rejects(tryRefresh, /not a developer account/u);
+
+    writeProfile({ username: 'open_developer', password: 'open-password' });
+    await assert.rejects(tryRefresh, /system developer account is required/u);
+
+    writeProfile({ username: 'custom-dev', developerType: 'system', password: 'custom-password' });
+    const result = await tryRefresh();
+    assert.equal(result.plan.developer.type, 'system');
+    assert.equal(result.plan.developer.accountKind, 'developer');
+  } finally {
+    rmSync(developerDir, { force: true, recursive: true });
   }
 });

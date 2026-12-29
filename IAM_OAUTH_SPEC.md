@@ -1,7 +1,8 @@
 # IAM OAuth Standard
 
-- Version: 1.2
+- Version: 1.3
 - Scope: third-party OAuth consumption, SDKWork OAuth provider (authorization server), provider catalog, tenant integrations, relying-party clients, surfaces, grants, and client/runtime configuration
+- Changelog v1.3: defines the unified first-party application session exchange (`oauth.sessionExchanges.create`) for web, desktop, and mobile surfaces with a validated `surface` parameter, plus the Web OAuth redirect/PKCE callback contract and mobile custom-scheme, loopback, and universal/app-link variants.
 - Related: `IAM_SPEC.md`, `IAM_SSO_SPEC.md`, `IAM_LOGIN_INTEGRATION_SPEC.md`, `IAM_APPLICATION_BOOTSTRAP_SPEC.md`, `INTEGRATION_SPEC.md`, `API_SPEC.md`, `CONFIG_SPEC.md`, `REGION_SPEC.md`, `SECURITY_SPEC.md`, `APP_SDK_INTEGRATION_SPEC.md`
 
 This standard defines the canonical OAuth model for SDKWork IAM. OAuth is an extension of IAM sessions, not a separate identity domain.
@@ -66,6 +67,7 @@ App-api resources for end-user login:
 | `oauth.authorizationUrls.create` | Create provider authorization URLs |
 | `oauth.callbacks.*` | Handle provider callbacks |
 | `oauth.sessions.create` | Exchange provider authorization results into IAM sessions |
+| `oauth.sessionExchanges.create` | Unified first-party application exchange of a browser/native OAuth authorization code for an IAM session across web, desktop, and mobile surfaces |
 | `oauth.miniProgramSessions.create` | Mini-program login exchange |
 | `oauth.accountLinks.*` | Self-service account linking |
 | `oauth.ssoAccountLinkChallenges.create`, `oauth.ssoAccountLinkChallenges.confirm` | Pending-SSO-account link proof and confirmation defined by `IAM_SSO_SPEC.md`; these are not login grants |
@@ -102,6 +104,7 @@ App-api endpoints for the hosted first-party login:
 | --- | --- | --- | --- |
 | `/app/v3/api/oauth/authorizations` | POST | public | Create the pending authorization state for the hosted login (the page creates the state, renders login in place, then completes it; no browser redirect to a login route) |
 | `/app/v3/api/oauth/authorizations/{authorizationStateId}/completions` | POST | dual-token | Complete pending authorization after IAM login |
+| `/app/v3/api/oauth/session_exchanges` | POST | public (pure anonymous) | Unified exchange of a first-party OAuth authorization code for a standard dual-token IAM session; accepts the `surface` parameter for web, H5, desktop, iOS, and Android clients |
 | `/app/v3/api/auth/sessions/current/logout` | POST | public | Revoke the current session with its refresh token; accepted without an access token so logout still revokes the server session after the access token expired |
 
 Rules:
@@ -109,7 +112,7 @@ Rules:
 - Authorization requests `MUST` require PKCE for public clients.
 - Confidential clients `MUST` authenticate at the token endpoint using `client_secret_post` or `client_secret_basic`.
 - Authorization codes `MUST` be one-time, short-lived, and bound to client, redirect URI, PKCE, tenant, and user.
-- A new login `MUST` replace only the previous session of the same application on the same device. Completing a desktop login `MUST NOT` revoke the browser session that authorized it, and sessions of other applications or other devices `MUST` remain valid; credential changes may still revoke all sessions for the user.
+- A new login `MUST` replace only the previous session of the same application on the same device. Completing an application login `MUST NOT` revoke the browser session that authorized it, and sessions of other applications or other devices `MUST` remain valid; credential changes may still revoke all sessions for the user.
 - Issued OAuth access tokens `MUST` resolve through `OAuthTokenLookupService` and `iam_oauth_grant`.
 - An access token issued to a client acting as an SSO authority's target IAM `MUST` be recorded with grant purpose `federation`; its JWT form `MUST` carry `token_use = "federation"`. It may be accepted at userinfo and non-authorizing inspection only, and OAuth-bearer validation for target resource APIs `MUST` reject it regardless of issuer or `app_id`.
 - Userinfo `MUST` expose only scopes granted to the requesting client.
@@ -143,7 +146,7 @@ Each relying party `MUST` declare OAuth metadata under `runtimeConfig.oauth.rely
 }
 ```
 
-- A `clientId` `MUST` be globally unique across tenant applications; when omitted it defaults to the application's globally unique `app_id`. The database `MUST` enforce the namespace with a unique expression index over the explicit `clientId` or `app_id`, and a conflicting registration `MUST` fail instead of creating an ambiguous client id that desktop session exchange cannot resolve without a tenant hint.
+- A `clientId` `MUST` be globally unique across tenant applications; when omitted it defaults to the application's globally unique `app_id`. The database `MUST` enforce the namespace with a unique expression index over the explicit `clientId` or `app_id`, and a conflicting registration `MUST` fail instead of creating an ambiguous client id that application session exchange cannot resolve without a tenant hint.
 
 Rules:
 
@@ -165,7 +168,33 @@ Rules:
 | `organization` | Organization summary |
 | `offline_access` | Refresh token |
 
-### 4.4 Application SSO Login Entry Mode
+### 4.4 First-Party Application Session Exchange
+
+A first-party application completes the SDKWork OAuth authorization code + PKCE flow through one unified app-api operation:
+
+`POST /app/v3/api/oauth/session_exchanges` (`oauth.sessionExchanges.create`), pure anonymous (`security: []`, `x-sdkwork-auth-mode: anonymous`, `x-sdkwork-forbid-credential-headers: true`).
+
+Request body:
+
+```json
+{
+  "clientId": "birdcoder",
+  "authorizationCode": "...",
+  "redirectUri": "https://harness-dev.sdkwork.com/",
+  "codeVerifier": "...",
+  "surface": "web",
+  "deviceId": "optional-stable-per-install-id"
+}
+```
+
+- `clientId`, `authorizationCode`, and `redirectUri` are required. `codeVerifier` is required for public clients and for confidential clients using PKCE; `clientSecret` is the confidential-client alternative. `deviceId` is optional.
+- `surface` declares the client app surface and `MUST` be one of `web`, `h5`, `desktop`, `ios`, or `android`. It `MUST NOT` replace server-side validation: the server classifies the redirect URI and rejects an incompatible surface before consuming the code. When omitted, the server infers the channel from the redirect URI.
+- Browser surfaces (`web`, `h5`) `MUST` use an HTTP(S) redirect URI. Native surfaces (`desktop`, `ios`, `android`) `MUST` use a registered custom private-use scheme, an RFC 8252 loopback `http://127.0.0.1:<port>`/`http://[::1]:<port>` redirect, or an HTTPS universal/app link.
+- The authorization code `MUST` have been issued for the exact same client, redirect URI, tenant, user, and PKCE verifier; the exchange consumes it exactly once. A successful exchange returns `201` with `data.item` carrying the standard dual-token `SdkworkAuthSession` (`accessToken`, `authToken`, `refreshToken`, `sessionId`, `context`, `user`). Failure uses `ProblemDetail` with a stable error code (`iam_oauth_surface_invalid`, `iam_oauth_session_exchange_failed`, or the client/code/redirect validation codes).
+- The exchange is the only first-party code-for-session operation for every surface; there `MUST NOT` be separate desktop-only or web-only session-exchange operation names. Surface-specific delivery (full-page redirect, deep link, universal/app link, loopback) is decided by the client from its app surface and passed as `surface`.
+- Mobile clients: native iOS/Android applications use `surface: "ios"`/`"android"` with a custom scheme, loopback, or HTTPS universal/app link; H5/Capacitor shells use `surface: "h5"` or `"web"` for an HTTPS redirect origin, or the native surface when the host captures a custom-scheme callback. Provider login inside mini programs continues to use `oauth.miniProgramSessions.create`.
+
+### 4.5 Application SSO Login Entry Mode
 
 An application may choose, through its environment-scoped IAM SSO login policy and `IAM_SSO_SPEC.md`, to replace its integrated local login entry with a redirect to one trusted SDKWork IAM SSO authority. The trust relationship is recorded by IAM's `iam.ssoAuthorities` resource (exact issuer/origin plus attested target client/surface registration). In that relationship the SSO authority is the OAuth provider and the target application's IAM or authorized backend-for-frontend is its OAuth client, using the existing inbound provider integration and session-exchange path with `provider_code = "sdkwork"`. The application's IAM still creates the real target session. A server-recorded SSO login transaction is required; an ordinary SDKWork provider exchange cannot mint a target session while SSO entry is effective.
 
@@ -209,6 +238,10 @@ Rules:
 - Applications `MUST NOT` hand-craft provider authorization, callback, token, or session exchange HTTP.
 - Open-api SDK clients `MUST` use separate OAuth bearer credential providers and `MUST NOT` reuse app login TokenManager state.
 - Each surface `MUST` register its own redirect URI surface (`web`, `h5`, `mini_program`, `ios`, `android`, `desktop`).
+- Web surfaces `MUST` complete first-party login through a full-page OAuth redirect to the authorize endpoint with `response_type=code`, state, PKCE S256, and their registered HTTPS redirect URI; the returned `code` is exchanged with `oauth.sessionExchanges.create` using `surface: "web"`. The client `MUST` persist the pending flow (state, PKCE verifier, redirect URI, client id) in browser storage until callback processing, validate the callback state before exchanging, remove the OAuth query parameters from the URL after processing, and report a failed exchange without retaining or reusing the single-use code.
+- Desktop surfaces `MUST` keep the system-browser redirect to a registered deep link or RFC 8252 loopback callback and exchange with `oauth.sessionExchanges.create` using `surface: "desktop"`; a cold-start callback `MUST` be recoverable from the host deep-link queue.
+- Mobile surfaces `MUST` use the same authorization-code + PKCE flow through `oauth.sessionExchanges.create` with `surface: "ios"` or `"android"`; native apps `MUST` restore the pending flow across background/foreground transitions and exchange on callback resume. Universal links/app links use the HTTPS redirect URI, while custom-scheme and loopback callbacks follow RFC 8252.
+- All surfaces `MUST` persist the resulting session in the platform's centralized session store (browser durable storage, desktop/native OS-backed secure storage) so reload/restart restores the session before protected routes render.
 - OAuth callback, deep-link, and mini-program code exchange `MUST` survive host background/foreground transitions where supported.
 
 ## 7. Security Rules
@@ -231,6 +264,8 @@ Rules:
 - [ ] Relying-party registration uses `iam_application_installation.runtimeConfig.oauth.relyingParty`.
 - [ ] Relying-party registration is validated on the write path (client id, redirect URIs, scopes, hashed secret) and applied by the application bootstrap when the auto-registration policy allows it.
 - [ ] Authorization completion after IAM login uses app-api dual-token protection.
+- [ ] First-party session exchange uses the single `oauth.sessionExchanges.create` operation with a server-validated `surface` parameter; web, desktop, iOS, Android, and H5 redirects all redeem through it, and no surface-specific session-exchange endpoint name remains.
+- [ ] Web clients complete first-party login by full-page OAuth redirect with PKCE S256, state validation, callback URL cleanup, and durable session restoration; native/mobile clients retain deep-link/loopback/app-link callback exchanges.
 - [ ] Runtime metadata drives login method selection across PC, H5, Flutter, mini program, and native surfaces.
 - [ ] Runtime metadata exposes `auth.loginEntry` in `LOCAL`, `SSO`, or `UNAVAILABLE` state from the effective environment-scoped policy; missing/failed metadata is unavailable, and manifest fallback cannot select the login entry.
 - [ ] Application SSO entry is implemented only through the registered SSO OAuth authority, a consumed SSO transaction, and the target's own session; central tokens/sessions and ordinary provider widgets are not reused as SSO state. While SSO is effective, an ordinary provider exchange cannot mint a target session.

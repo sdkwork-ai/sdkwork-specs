@@ -32,7 +32,7 @@
  *   omits the anchor, carries a non-decimal value, or carries no uuid.
  *
  * The client is deliberately small and dependency-free so the registrar can run
- * from CI or an operator shell without the generated SDK workspace.
+ * from CI or a developer shell without the generated SDK workspace.
  *
  * @module app-registration/deploy-client
  */
@@ -49,7 +49,7 @@ export const DEPLOY_APPS_PATH = '/app/v3/api/apps';
 /** Typed refusal of one deploy API call. */
 export class DeployApiError extends Error {
   /**
-   * @param message - operator-facing message naming the route and the cause
+   * @param message - developer-facing message naming the route and the cause
    * @param details - call facts (kind, status, path, problem code, retryable)
    */
   constructor(message, details = {}) {
@@ -324,6 +324,31 @@ export function createDeployApplicationClient(options) {
       const pathAndQuery = `${DEPLOY_APPS_PATH}/${encodeURIComponent(value)}`;
       const { payload } = await request('PATCH', pathAndQuery, {
         body,
+        ...(trim(idempotencyKey) ? { idempotencyKey: trim(idempotencyKey) } : {}),
+      });
+      const data = unwrapDeployEnvelope(payload, pathAndQuery);
+      return assertDeployApplicationItem(data.item ?? data, pathAndQuery);
+    },
+
+    /**
+     * Activate a draft application (`apps.activate`, DRAFT|PAUSED → ACTIVE).
+     *
+     * Application admission rejects every authenticated call for a non-ACTIVE
+     * deploy application, so a bootstrap registration must promote its own
+     * application before its token can be used to sign in.
+     * @param uuid - application uuid (the route's `{appId}`)
+     * @param headerOptions - optional deterministic `Idempotency-Key`
+     * @returns the activated application item with its decimal anchor
+     */
+    async activateApp(uuid, { idempotencyKey } = {}) {
+      const value = trim(uuid);
+      if (!value) {
+        throw new DeployApiError('deploy application uuid is required to activate an app', {
+          kind: 'invalid-settings',
+        });
+      }
+      const pathAndQuery = `${DEPLOY_APPS_PATH}/${encodeURIComponent(value)}/activate`;
+      const { payload } = await request('POST', pathAndQuery, {
         ...(trim(idempotencyKey) ? { idempotencyKey: trim(idempotencyKey) } : {}),
       });
       const data = unwrapDeployEnvelope(payload, pathAndQuery);

@@ -111,7 +111,7 @@ const TOOLS_DIR = path.resolve(__dirname, '..');
 /** Fatal registration failure (configuration or unusable inventory). */
 export class RegistrationAbortedError extends Error {
   /**
-   * @param message - operator-facing message
+   * @param message - developer-facing message
    * @param details - structured detail
    */
   constructor(message, details = {}) {
@@ -135,7 +135,7 @@ function sleepDefault(milliseconds) {
  * Write the derived `app.appType` back into one application manifest.
  *
  * Only the explicit `--fix-app-types` repair calls this: the declared type
- * contradicts the surface the runtime facts prove, and the operator asked for the
+ * contradicts the surface the runtime facts prove, and the developer asked for the
  * derivation to be persisted. The path is confined to the selected workspace and
  * the rewrite preserves the authored formatting (see `replaceManifestAppType`).
  * @param entry - inventory entry (workspace-relative `manifestPath`)
@@ -250,7 +250,7 @@ export function selectTargets(inventory, options = {}) {
  * (`upsert_installation_environment` raises `conflict: primaryDomain '...' is
  * already registered to environment '...'`). In a batch, whichever item upserts
  * second would fail, and with concurrency that victim is not deterministic. Both
- * items are therefore reported as plan defects so the operator fixes the authored
+ * items are therefore reported as plan defects so the developer fixes the authored
  * source (usually by passing `--primary-domain` with a `{slug}` placeholder)
  * instead of chasing a mid-batch `409`.
  * @param plans - every planned item of the run
@@ -520,7 +520,7 @@ export function planRegistrationItem(entry, allEntries, environment, options = {
 
   for (const defect of entry.surfaceDefects ?? []) {
     if (deployKindOverride) {
-      // The override is the operator's explicit decision about the surface; the
+      // The override is the developer's explicit decision about the surface; the
       // ambiguity stays visible as a note instead of blocking what was chosen.
       plan.surfaceNotes.push(`overridden by --deploy-app-kind=${deployKindOverride}: ${defect}`);
       continue;
@@ -587,7 +587,7 @@ export function planRegistrationItem(entry, allEntries, environment, options = {
   }
   if (plan.canonicalAppType && plan.appTypeDeclared && plan.appTypeDeclared !== plan.canonicalAppType) {
     // The surface proves the declared product type wrong (for example APP_HTML on a
-    // Flutter root). Writing back is an explicit repair; otherwise the operator
+    // Flutter root). Writing back is an explicit repair; otherwise the developer
     // must fix the manifest, because platform_app/catalog projection reads it.
     if (options.fixAppTypes === true && options.dryRun === true) {
       // A plan must not mutate the tree: report the repair the real run would do.
@@ -617,7 +617,7 @@ export function planRegistrationItem(entry, allEntries, environment, options = {
   if (plan.permissionScopeRequirement === PERMISSION_SCOPE_REQUIREMENTS.MISSING_CLIENT_ENV_CONFIGURATION
     && plan.permissionScope.length === 0) {
     // Kept separate from the scope defect on purpose: this root's client env was
-    // never configured, so asking for a scope tells the operator to edit the wrong
+    // never configured, so asking for a scope tells the developer to edit the wrong
     // file. The actionable prerequisite is the materialization declaration.
     defects.push(
       `${entry.id}: ${plan.permissionScopeRequirementReason}. This needs an `
@@ -892,7 +892,7 @@ function resolveAnchor(context, plan, deployItem) {
   // The deploy response always carries the anchor: `assertDeployApplicationItem`
   // refuses a row without a decimal `deployApplicationId` before it reaches here,
   // so create/retrieve/list all supply the anchor directly. The uuid only enters
-  // the anchor position when the operator deliberately asks for that identity.
+  // the anchor position when the developer deliberately asks for that identity.
   if (context.options.anchorKind === 'deploy-application-uuid') {
     sources.push({ source: 'deploy-uuid', value: deployItem.uuid });
   } else {
@@ -1101,6 +1101,7 @@ function verifyIamInstallation(plan, anchor, item, options) {
  * @returns the item result
  */
 async function registerOne(context, plan) {
+  const { deployClient } = context;
   const result = {
     id: plan.id,
     repo: plan.repo,
@@ -1147,13 +1148,31 @@ async function registerOne(context, plan) {
   };
   try {
     const deployOutcome = await ensureDeployApplication(context, plan);
-    const deployItem = readDeployAppItem(deployOutcome.item);
+    let deployItem = readDeployAppItem(deployOutcome.item);
+    let activatedNow = false;
+    // App-api admission rejects every authenticated request of a non-ACTIVE
+    // deploy application. A freshly registered application therefore stays
+    // unusable until it is activated; bootstrap registration promotes its own
+    // application unless the caller explicitly opts out.
+    if (context.options.activateApps !== false
+      && deployItem.appStatus.trim().toUpperCase() !== 'ACTIVE') {
+      const activated = await withRetries(
+        () => deployClient.activateApp(deployItem.uuid, {
+          idempotencyKey: `sdkwork-app-activate:${plan.environment}:${plan.slug}`,
+        }),
+        context.retryPolicy,
+      );
+      deployItem = readDeployAppItem(activated.value);
+      activatedNow = true;
+    }
     result.deployApplicationUuid = deployItem.uuid;
     result.deployAppStatus = deployItem.appStatus;
+    result.activated = activatedNow;
     result.attempts = deployOutcome.attempts;
     result.deploy = {
       created: deployOutcome.created,
       lookup: deployOutcome.lookup,
+      activated: activatedNow,
       idempotencyKey: plan.deployCreateIdempotencyKey,
       ...(deployOutcome.kindRepair ? { kindRepair: deployOutcome.kindRepair } : {}),
     };
@@ -1538,7 +1557,7 @@ export async function registerApplications(options = {}, dependencies = {}) {
   // An anchor belongs to the application, not to one deployment profile: the
   // same deploy application serves both the standalone and the cloud profile of
   // an environment. Every existing authored env layer of the environment is
-  // therefore written unless the operator narrows the run with
+  // therefore written unless the developer narrows the run with
   // `--deployment-profile`.
   const explicitDeploymentProfile = trim(options.deploymentProfile);
   const anchorOverrides = options.anchorOverrides ?? {};
@@ -1960,7 +1979,7 @@ function summarizeCounts(entries, planned) {
 /**
  * Describe how the dual-token management surface will authenticate.
  * @param iam - resolved `settings.iam`
- * @returns `dual-token`, `session-from-operator-password`, or `absent`
+ * @returns `dual-token`, `session-from-developer-password`, or `absent`
  */
 function resolveManagementCredentialState(iam) {
   const management = iam?.management ?? {};
@@ -1968,7 +1987,7 @@ function resolveManagementCredentialState(iam) {
     return 'dual-token';
   }
   if (trim(management.username) && trim(management.password)) {
-    return 'session-from-operator-password';
+    return 'session-from-developer-password';
   }
   return 'absent';
 }

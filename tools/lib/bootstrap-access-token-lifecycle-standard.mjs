@@ -29,7 +29,7 @@ const IAM_APPLICATION_BOOTSTRAP_SPEC_MARKERS = [
   'ensureRepoBootstrapAccessToken',
   'with-bootstrap-token.mjs',
   'prepareLifecycleAccessTokenEnv',
-  'bootstrap operator credentials',
+  'bootstrap developer credentials',
   '### 5.4 Per-Repository Access Token Reuse And Regeneration',
   '.env.<deployment-profile>.<lifecycle>.bootstrap.local',
   'Reuse is the default',

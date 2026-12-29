@@ -24,7 +24,7 @@
  *   upserts the environment row keyed by `(installation, env_key)`, requires the
  *   dual-token headers the real route declares, and rejects a domain already
  *   registered to another environment of the tenant.
- * - `POST /app/v3/api/auth/sessions` mints the dual-token operator session the
+ * - `POST /app/v3/api/auth/sessions` mints the dual-token developer session the
  *   management route needs.
  *
  * The stack never shortcuts the registrar: it answers with the same envelopes
@@ -232,6 +232,18 @@ export async function startFakeStack(options = {}) {
         sendJson(response, 201, resource(appResponse(app)));
         return;
       }
+      const activateMatch = /^\/app\/v3\/api\/apps\/([^/]+)\/activate$/u.exec(record.path);
+      if (record.method === 'POST' && activateMatch) {
+        const uuid = decodeURIComponent(activateMatch[1]);
+        const app = [...apps.values()].find((candidate) => candidate.uuid === uuid);
+        if (!app) {
+          sendJson(response, 404, problem(404, 40401, 'app not found'));
+          return;
+        }
+        app.appStatus = 'ACTIVE';
+        sendJson(response, 200, resource(appResponse(app)));
+        return;
+      }
       const appMatch = /^\/app\/v3\/api\/apps\/([^/]+)$/u.exec(record.path);
       if (record.method === 'GET' && appMatch) {
         const uuid = decodeURIComponent(appMatch[1]);
@@ -285,7 +297,7 @@ export async function startFakeStack(options = {}) {
           return;
         }
         if (!payload.authToken && !(payload.username && payload.password)) {
-          sendJson(response, 401, problem(401, 40101, 'bootstrap operator credentials are required'));
+          sendJson(response, 401, problem(401, 40101, 'bootstrap developer credentials are required'));
           return;
         }
         if (!String(payload.primaryDomain ?? '').trim()) {

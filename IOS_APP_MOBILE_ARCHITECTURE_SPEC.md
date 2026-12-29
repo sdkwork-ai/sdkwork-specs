@@ -275,6 +275,7 @@ Rules:
 - Lists `MUST` be lazy/virtualised (`List`/`LazyVStack`/`UICollectionView`), images downsampled to rendered size and cached; no main-thread disk/network/image/JSON work; heavy work runs off the main actor.
 - Startup/first-frame evidence `MUST` be recorded on the declared mid-tier device baseline: first interactive content p75 <= 2.0 s, route transition <= 300 ms, 60 fps frame budget with jank frames < 5%; launch metrics track pre-main and first-frame.
 - Network/session rules follow `PERFORMANCE_SPEC.md` §4.3 (timeouts, bounded jittered retries, single-flight token refresh, P0 cache/invalidation, paginated lists).
+- The iOS root `MUST` declare `specs/performance.spec.json` entries with `architecture: "ios-mobile"`, `kind: "native-route"`, `pageClass: "native-mobile"`, budget fields `firstInteractiveMsP75`/`routeTransitionMs`/`jankFrameRatioPercent`, non-empty `lazyBoundaries`, `gateCommand`, and `evidence` (release stripping/on-demand resources and device-baseline launch/frame evidence); the static performance gate and managed `AGENTS.md` sync check must pass.
 
 ## 10. Standard Commands
 

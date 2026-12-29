@@ -55,9 +55,9 @@ test('resolveBootstrapSettings names the missing IAM base URL', () => {
   );
 });
 
-test('resolveBootstrapSettings names the missing operator password', () => {
+test('resolveBootstrapSettings names the missing developer password', () => {
   assert.throws(
-    () => resolveBootstrapSettings({ iamBaseUrl: 'http://127.0.0.1:3901', username: 'operator' }, {}),
+    () => resolveBootstrapSettings({ iamBaseUrl: 'http://127.0.0.1:3901', username: 'developer' }, {}),
     (error) => error instanceof BootstrapCredentialError
       && error.stage === 'config'
       && patternFor(BOOTSTRAP_SETTINGS_ENV.password[0]).test(error.message),
@@ -69,7 +69,7 @@ test('resolveBootstrapSettings reads the environment aliases and defaults', () =
     {},
     {
       [BOOTSTRAP_SETTINGS_ENV.iamBaseUrl[1]]: 'http://127.0.0.1:3901/',
-      [BOOTSTRAP_SETTINGS_ENV.username[0]]: 'operator',
+      [BOOTSTRAP_SETTINGS_ENV.username[0]]: 'developer',
       [BOOTSTRAP_SETTINGS_ENV.password[0]]: 'secret',
       [BOOTSTRAP_SETTINGS_ENV.tenantId[0]]: '100001',
     },

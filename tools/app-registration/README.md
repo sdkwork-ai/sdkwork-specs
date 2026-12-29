@@ -22,11 +22,29 @@ sdkwork-specs/tools/app-registration/
   http-fingerprint.mjs          X-Content-SHA256 body digest + Retry-After parsing
   deploy-client.mjs             Deploy app-api client (list / retrieve / create)
   iam-client.mjs                IAM bootstrap-body client + installation-environment client
-  bootstrap-credentials.mjs     operator -> deploy app-api pair -> IAM management session
+  bootstrap-credentials.mjs     developer -> deploy app-api pair -> IAM management session
   env-anchor.mjs                anchor read/write for env configuration
   register.mjs                  sequence, retry, concurrency, verification, environment hand-off
   tests/                        node --test suites + loopback Deploy/IAM fakes
 ```
+
+## Developer identity modes
+
+- `--auth developer` (default) uses the built-in system developer account
+  (`developer`, policy role `platform_developer`). It may register and terminate
+  `TENANT` or `ORGANIZATION` applications; the shared profile matrix and OEM
+  binding anchors are written as before.
+- `--auth open-developer` uses the open-platform developer account
+  (`open_developer`, policy role `open_platform_developer`). It may register only
+  `USER` applications owned by its own `user_id`; `--ownership` defaults to `user`,
+  `--owner-user-id` must equal the session user, and the shared OEM binding is
+  never written. The IAM installation enable/bootstrap step still requires a
+  system developer credential (`--developer-username`/`--developer-password` via
+  `SDKWORK_IAM_DEVELOPER_PASSWORD` or `SDKWORK_IAM_BOOTSTRAP_DEVELOPER_*`).
+- The legacy `--auth operator` and plain-user `--auth user` modes are retired and
+  fail with an explicit migration error. Credential flags/environment variables
+  use `SDKWORK_IAM_BOOTSTRAP_DEVELOPER_*`; the old operator-prefixed names are no
+  longer accepted.
 
 ## Credential bootstrap
 
@@ -35,7 +53,7 @@ Neither credential the registrar needs is printed by `sdkwork-iam-db init/seed`.
 environment assignments:
 
 ```text
-operator username + password
+developer username + password
       │
       ├─ POST /backend/v3/api/iam/access_credentials            (bootstrap-body)
       │     tenantId + organizationId + appId + username + password
@@ -67,15 +85,15 @@ Two details are load-bearing, not decoration:
 node sdkwork-specs/tools/bootstrap-credentials.mjs \
   --iam-base-url http://127.0.0.1:3901 \
   --deploy-base-url http://127.0.0.1:3900 \
-  --username operator --password "$SDKWORK_IAM_OPERATOR_PASSWORD" \
+  --username developer --password "$SDKWORK_IAM_DEVELOPER_PASSWORD" \
   --out .run/registration.env --report .run/bootstrap.report.json
 ```
 
 Inputs resolve from flags first, then the environment:
 `SDKWORK_IAM_BACKEND_API_BASE_URL` (alias `SDKWORK_BACKEND_BASE_URL`),
-`SDKWORK_IAM_BOOTSTRAP_OPERATOR_USERNAME` +
-`SDKWORK_IAM_BOOTSTRAP_OPERATOR_PASSWORD` (or
-`SDKWORK_IAM_BOOTSTRAP_OPERATOR_AUTH_TOKEN`), `SDKWORK_IAM_BOOTSTRAP_APP_ID`,
+`SDKWORK_IAM_BOOTSTRAP_DEVELOPER_USERNAME` +
+`SDKWORK_IAM_BOOTSTRAP_DEVELOPER_PASSWORD` (or
+`SDKWORK_IAM_BOOTSTRAP_DEVELOPER_AUTH_TOKEN`), `SDKWORK_IAM_BOOTSTRAP_APP_ID`,
 `SDKWORK_TENANT_ID`, `SDKWORK_ORGANIZATION_ID`, `SDKWORK_REGISTRATION_DEVICE_ID`.
 Every missing value is named before a request is attempted.
 
@@ -249,7 +267,7 @@ Three guardrails keep a wrong type out of the ledger:
   surface is a plan defect naming the conflicting fact, never an `API_SERVICE`
   row. `SPA_WEB` is legacy-only and is rejected for a new registration.
 - **Explicit resolution.** A root that genuinely serves several surfaces is
-  registered under its primary surface with a note, or the operator records the
+  registered under its primary surface with a note, or the developer records the
   decision with `--deploy-app-kind <kind>` (shown as the source in the report).
 - **Correction.** A declared `app.appType` that contradicts a forced value
   (Flutter, HarmonyOS, uni-app) fails the item naming the expected value;
@@ -399,8 +417,8 @@ SDKWORK_DEPLOY_BACKEND_API_BASE_URL      Deploy app-api origin
 SDKWORK_DEPLOY_BACKEND_ACCESS_TOKEN      Deploy Access-Token
 SDKWORK_DEPLOY_BACKEND_AUTH_TOKEN        Deploy Bearer auth token
 SDKWORK_IAM_BACKEND_API_BASE_URL         IAM backend origin (alias: SDKWORK_BACKEND_BASE_URL)
-SDKWORK_IAM_BOOTSTRAP_OPERATOR_AUTH_TOKEN, or
-SDKWORK_IAM_BOOTSTRAP_OPERATOR_USERNAME + SDKWORK_IAM_BOOTSTRAP_OPERATOR_PASSWORD
+SDKWORK_IAM_BOOTSTRAP_DEVELOPER_AUTH_TOKEN, or
+SDKWORK_IAM_BOOTSTRAP_DEVELOPER_USERNAME + SDKWORK_IAM_BOOTSTRAP_DEVELOPER_PASSWORD
 SDKWORK_TENANT_ID / SDKWORK_ORGANIZATION_ID   optional tenant scope (manifest otherwise)
 ```
 
@@ -409,7 +427,7 @@ provision/enable routes, so the client authenticates it as follows:
 
 1. `SDKWORK_IAM_MANAGEMENT_ACCESS_TOKEN` + `SDKWORK_IAM_MANAGEMENT_AUTH_TOKEN`
    (aliases `SDKWORK_IAM_BACKEND_ACCESS_TOKEN` / `SDKWORK_IAM_BACKEND_AUTH_TOKEN`);
-2. otherwise a session minted once per run from the operator username + password
+2. otherwise a session minted once per run from the developer username + password
    through `POST /app/v3/api/auth/sessions`;
 3. otherwise the item fails closed naming those variables — the registrar will
    not enable an installation whose environment row it cannot write.

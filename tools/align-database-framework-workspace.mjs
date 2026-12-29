@@ -386,12 +386,16 @@ function ensurePackageScripts(repoRoot, dryRun, changes) {
       changed = true;
     }
   }
-  if (!changed && !packageJson.scripts['db:materialize:contract']) {
+  if (!packageJson.scripts['db:materialize:contract']) {
     const manifestPath = path.join(repoRoot, 'database/database.manifest.json');
     if (fs.existsSync(manifestPath)) {
       const manifest = readJson(manifestPath);
       const moduleId = manifest.moduleId ?? path.basename(repoRoot).replace(/^sdkwork-/u, '');
-      const baseline = `database/ddl/baseline/postgres/0001_${moduleId}_baseline.sql`;
+      const baselineDir = path.join(repoRoot, 'database/ddl/baseline/postgres');
+      const baselineFile = fs.existsSync(baselineDir)
+        ? fs.readdirSync(baselineDir).find((entry) => entry.endsWith('.sql'))
+        : null;
+      const baseline = `database/ddl/baseline/postgres/${baselineFile ?? `0001_${moduleId}_baseline.sql`}`;
       const prefixArg = primaryManifestPrefix(manifest) ? ` --prefixes ${primaryManifestPrefix(manifest)}` : '';
       packageJson.scripts['db:materialize:contract'] =
         `node ../sdkwork-specs/tools/materialize-database-contract-from-baseline.mjs --root . --baseline ${baseline} --module-id ${moduleId} --owner ${manifest.owner ?? moduleId}${prefixArg}`;
@@ -401,7 +405,7 @@ function ensurePackageScripts(repoRoot, dryRun, changes) {
   if (changed) writeJsonIfChanged(packageJsonPath, packageJson, dryRun, changes);
 }
 
-function ensureSeedManifest(databaseDir, dryRun, changes) {
+function ensureSeedManifest(databaseDir, repoRoot, dryRun, changes) {
   const seedManifestPath = path.join(databaseDir, 'seeds/seed.manifest.json');
   const templatePath = path.join(TEMPLATE_DIR, 'seeds/seed.manifest.json');
   let needsReplace = !fs.existsSync(seedManifestPath);
@@ -420,7 +424,6 @@ function ensureSeedManifest(databaseDir, dryRun, changes) {
     if (dryRun) return;
     fs.mkdirSync(path.dirname(seedManifestPath), { recursive: true });
     fs.copyFileSync(templatePath, seedManifestPath);
-    return;
   }
 
   const seedManifest = readJson(seedManifestPath);
@@ -434,22 +437,74 @@ function ensureSeedManifest(databaseDir, dryRun, changes) {
   seedManifest.activeLocales = activeLocales;
   seedManifest.localeSets = seedManifest.localeSets ?? {};
   for (const locale of activeLocales) {
-    const localeFiles = Array.from(new Set(
+    const previousSet = seedManifest.localeSets[locale] ?? {};
+    const existingFiles = Array.isArray(previousSet.files) ? previousSet.files : [];
+    const profileFiles = Array.from(new Set(
       Object.values(seedManifest.profiles ?? {})
         .flatMap((profile) => profile?.locales?.[locale] ?? []),
+    )).map((file) => (
+      typeof file === 'string' && (file.startsWith('locales/') || file.includes('/'))
+        ? file
+        : `locales/${locale}/${file}`
     ));
-    const checksum = createHash('sha256')
-      .update(JSON.stringify(localeFiles))
-      .digest('hex');
+    const localeFiles = Array.from(new Set([...existingFiles, ...profileFiles]));
+    const hash = createHash('sha256');
+    for (const file of localeFiles) {
+      const absolute = path.join(databaseDir, 'seeds', file);
+      if (fs.existsSync(absolute)) {
+        hash.update(fs.readFileSync(absolute, 'utf8').replaceAll('\r\n', '\n'), 'utf8');
+      }
+    }
     seedManifest.localeSets[locale] = {
-      version: seedManifest.i18nVersion,
-      required: true,
-      checksum: `sha256:${checksum}`,
+      ...previousSet,
+      version: previousSet.version ?? seedManifest.i18nVersion,
+      required: previousSet.required ?? true,
+      checksum: `sha256:${hash.digest('hex')}`,
       files: localeFiles,
-      ...seedManifest.localeSets[locale],
     };
   }
+  for (const profile of Object.values(seedManifest.profiles ?? {})) {
+    if (!profile || typeof profile !== 'object' || Array.isArray(profile)) continue;
+    if (!profile.locales || typeof profile.locales !== 'object' || Array.isArray(profile.locales)) {
+      profile.locales = {};
+    }
+    for (const locale of activeLocales) {
+      if (!Array.isArray(profile.locales[locale])) {
+        profile.locales[locale] = [];
+      }
+    }
+  }
+  const catalogPath = path.join(repoRoot, 'etc/oem/oem.catalog.json');
+  if (fs.existsSync(catalogPath)) {
+    const catalog = readJson(catalogPath);
+    seedManifest.oems = seedManifest.oems && typeof seedManifest.oems === 'object' && !Array.isArray(seedManifest.oems)
+      ? seedManifest.oems
+      : {};
+    const emptyChecksum = `sha256:${createHash('sha256').update('').digest('hex')}`;
+    for (const key of Object.keys(catalog.oems ?? {})) {
+      if (!Object.hasOwn(seedManifest.oems, key)) {
+        seedManifest.oems[key] = {
+          version: '1.0.0',
+          checksum: emptyChecksum,
+          files: [],
+        };
+      }
+    }
+  }
   writeJsonIfChanged(seedManifestPath, seedManifest, dryRun, changes);
+
+  const databaseManifestPath = path.join(databaseDir, 'database.manifest.json');
+  if (fs.existsSync(databaseManifestPath)) {
+    const databaseManifest = readJson(databaseManifestPath);
+    databaseManifest.lifecycle = databaseManifest.lifecycle ?? {};
+    if (
+      JSON.stringify(databaseManifest.lifecycle.activeSeedLocales)
+      !== JSON.stringify(activeLocales)
+    ) {
+      databaseManifest.lifecycle.activeSeedLocales = activeLocales;
+      writeJsonIfChanged(databaseManifestPath, databaseManifest, dryRun, changes);
+    }
+  }
 }
 
 function primaryManifestPrefix(manifest) {
@@ -561,6 +616,7 @@ export function alignDatabaseLayout(
     'contract/prefix-registry.json',
     'contract/table-registry.json',
     'seeds/seed.manifest.json',
+    'drift/policy.yaml',
     'migrations/postgres/README.md',
     'ddl/baseline/postgres/README.md',
     'ddl/generated/README.md',
@@ -590,7 +646,16 @@ export function alignDatabaseLayout(
   ensureDir(path.join(databaseDir, 'migrations/postgres'), dryRun, changes);
   ensureDir(path.join(databaseDir, 'ddl/generated'), dryRun, changes);
   ensureDir(path.join(databaseDir, 'fixtures'), dryRun, changes);
-  ensureSeedManifest(databaseDir, dryRun, changes);
+  ensureSeedManifest(databaseDir, repoRoot, dryRun, changes);
+  const modulesDir = path.join(databaseDir, 'modules');
+  if (fs.existsSync(modulesDir)) {
+    for (const entry of fs.readdirSync(modulesDir, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const moduleDir = path.join(modulesDir, entry.name);
+      if (!fs.existsSync(path.join(moduleDir, 'database.manifest.json'))) continue;
+      ensureSeedManifest(moduleDir, repoRoot, dryRun, changes);
+    }
+  }
   ensureContractRegistries(databaseDir, manifest, dryRun, changes);
   ensurePackageScripts(repoRoot, dryRun, changes);
 

@@ -25,17 +25,17 @@ test('discovers root-manifest and surface-only modules', () => {
   ]);
 });
 
-test('parseWorkspaceArgs forwards operator/OEM flags and keeps wrapper flags local', () => {
+test('parseWorkspaceArgs forwards developer/OEM flags and keeps wrapper flags local', () => {
   const options = parseWorkspaceArgs([
     '--workspace', '..', '--module', 'sdkwork-a', '--dry-run',
-    '--auth', 'operator', '--api-domain', 'api.example.com', '--domain-suffix', 'example.com',
+    '--auth', 'developer', '--api-domain', 'api.example.com', '--domain-suffix', 'example.com',
     '--print-audiences',
   ]);
   assert.equal(options.dryRun, true);
   assert.equal(options.printAudiences, true);
   assert.deepEqual(options.modules, ['sdkwork-a']);
   assert.deepEqual(options.forward, [
-    '--dry-run', '--auth', 'operator', '--api-domain', 'api.example.com',
+    '--dry-run', '--auth', 'developer', '--api-domain', 'api.example.com',
     '--domain-suffix', 'example.com',
   ]);
 });

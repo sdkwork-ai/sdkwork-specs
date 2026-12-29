@@ -65,12 +65,12 @@ The factory lifecycle has six stages. They are sequential in the sense that a la
 
 | Stage | Trigger | Write owner | Durable state | Exit criterion |
 | --- | --- | --- | --- | --- |
-| 1. Register and publish | operator creates/updates the product version, listing, price when the application is sold; operator registers the deploy application, source when remix is offered, platform targets, build recipe | appstore then deploy | `appstore_*` rows when sold; `deploy_app` (`DRAFT`), `deploy_app_source` when configured, `deploy_app_platform_target` | the deploy application has at least one platform target; a remixable application also has a `READY` source (section 6); a sold application has a published listing and price |
-| 2. Provision and enable | `deploy_app` create automatically calls identity provisioning; operator retries with `apps.identityProvision`; operator provisions/enables the installation through the IAM bootstrap command surface | deploy calls IAM; IAM owns the installation row | `deploy_app.identity_status` (`pending_identity` / `active` / `failed`); installation `provisioning_status` and `status` | installation is `enabled`, the deploy application reports `identity_status = active` |
+| 1. Register and publish | developer creates/updates the product version, listing, price when the application is sold; developer registers the deploy application, source when remix is offered, platform targets, build recipe | appstore then deploy | `appstore_*` rows when sold; `deploy_app` (`DRAFT`), `deploy_app_source` when configured, `deploy_app_platform_target` | the deploy application has at least one platform target; a remixable application also has a `READY` source (section 6); a sold application has a published listing and price |
+| 2. Provision and enable | `deploy_app` create automatically calls identity provisioning; developer retries with `apps.identityProvision`; developer provisions/enables the installation through the IAM bootstrap command surface | deploy calls IAM; IAM owns the installation row | `deploy_app.identity_status` (`pending_identity` / `active` / `failed`); installation `provisioning_status` and `status` | installation is `enabled`, the deploy application reports `identity_status = active` |
 | 3. Issue | first runtime bootstrap, login, or delegated credential request | IAM | `iam_session`, token hashes, environment/credential status | a token whose `app_id` is the deployment anchor is issued and validated |
 | 4. Run | release promotion and hosting binding | deploy for release/deployment; webserver for the carrier | channel `current_release_id`, `deploy_deployment`, carrier and host rows, certificate rows | traffic reaches the promoted release through the carrier's host; the token validates |
 | 5. Upgrade | a new immutable package/release is promoted | deploy; webserver only when hosts/certificates change | new package/release/rollout rows; installation unchanged | the new release is live with evidence; the deployment anchor and scope did not change |
-| 6. Uninstall / retire | operator disables and retires the deployment | IAM first, then deploy, then webserver | installation `disabled`; credentials `retired`; environments `disabled`; deploy application `ARCHIVED`; hosts removed | issuance and traffic stop; retained data follows the declared retention policy; history remains readable |
+| 6. Uninstall / retire | developer disables and retires the deployment | IAM first, then deploy, then webserver | installation `disabled`; credentials `retired`; environments `disabled`; deploy application `ARCHIVED`; hosts removed | issuance and traffic stop; retained data follows the declared retention policy; history remains readable |
 
 Rules:
 
@@ -105,7 +105,7 @@ Rules:
 - **MUST** keep authorization unchanged by scope: scope selects data, never permission. A `USER`-scoped deployment grants no more than the same permission scope at tenant level. — *Violation:* treating `USER` as an admin/owner role and bypassing RBAC.
 - **MUST** bind a `USER`-scoped credential to the owner as subject; issuance for any other subject fails closed, and the bootstrap credential of a personal installation is issued for the owner, not for a synthetic system user. — *Check:* a delegated credential for a different user returns an error naming the installation and owner.
 - **MUST** resolve the scope from the installation by the token's `app_id`; it `MUST NOT` be inferred from the public application token's `login_scope`, because a `USER` release keeps `login_scope = TENANT` (personal session, not organization session). — *Violation:* choosing the tenant isolation key because the public token says `login_scope: TENANT`.
-- **MUST** keep the owner gate on list/read paths: `PLATFORM` and `TENANT` are reachable across the tenant; `ORGANIZATION` requires the caller's organization; `USER` requires the owning user (platform operators may have an explicit cross-owner admin path). — *Check:* another tenant member cannot list a `USER` application; another organization cannot read an `ORGANIZATION` application.
+- **MUST** keep the owner gate on list/read paths: `PLATFORM` and `TENANT` are reachable across the tenant; `ORGANIZATION` requires the caller's organization; `USER` requires the owning user (platform developers may have an explicit cross-owner admin path). — *Check:* another tenant member cannot list a `USER` application; another organization cannot read an `ORGANIZATION` application.
 - **MUST** keep one installation per deployment scope. Re-provisioning an installation with a different scope is a conflict naming the stored scope, not an in-place change. — *Violation:* a retry with `ownershipScope` changed from `TENANT` to `USER` silently succeeding; `IAM_APPLICATION_BOOTSTRAP_SPEC.md` §2.1 requires the conflict.
 
 ## 5. Endpoint Surfaces And Independent Applications
@@ -138,7 +138,7 @@ Rules:
 - **MUST** keep WeChat and Douyin mini programs as separate applications, because their platform app ids, review channels, and size ceilings are independent. — *Violation:* one `WECHAT_MINIPROGRAM` application with a `DOUYIN` target; the matrix rejects it.
 - **MUST** map a new registration to the endpoint it actually serves: an interactive H5 surface uses `H5_WEB`, an interactive PC surface uses `PC_WEB`, a tablet-first pad root uses `PAD_APP`, a container-only Docker/OCI service root uses `DOCKER_APP`, and a content-only static site `MAY` use `STATIC_WEB` under `APP_STATIC_WEB_ARCHITECTURE_SPEC.md`; `SPA_WEB` remains only for pre-existing rows. — *Check:* a new `SPA_WEB` registration is rejected in review and migrated to `PC_WEB` or `H5_WEB`; a tablet-first root is not collapsed into `DESKTOP_APP` or `PC_WEB`, a container-only service is not collapsed into `API_SERVICE`, and a static site cites the static-web root standard.
 - **MUST** derive `app_kind` from the application root's manifest surface facts — `app.appType`, `runtime.family`, `runtime.framework`, `runtime.clientArchitectures`, `publish.platforms`, and the built `runtimeTarget` values (`APP_MANIFEST_SPEC.md` §6.1) — not from `app.appType` alone, not from a type mapped from it, and never from an unstated default. `app.appType` cannot distinguish an H5 root from a PC root, and it can be absent or stale (a native mini program root carries `NONE`), so a mapping from it cannot name the surface. — *Violation:* a Flutter root registered as `API_SERVICE` because the type mapping had no Flutter member; a mini program root whose `app.appType` is `NONE` silently becoming `API_SERVICE`.
-- **MUST** fail closed when the facts do not name exactly one surface, naming the missing or conflicting fact instead of registering a guessed kind. A root that ships several endpoint surfaces `MUST` be split, or the operator `MUST` resolve the choice explicitly; an explicit resolution is recorded as its own source in the registration report. — *Violation:* defaulting an unresolvable root to `API_SERVICE`, so the admin ledger shows an API service for a mini program.
+- **MUST** fail closed when the facts do not name exactly one surface, naming the missing or conflicting fact instead of registering a guessed kind. A root that ships several endpoint surfaces `MUST` be split, or the developer `MUST` resolve the choice explicitly; an explicit resolution is recorded as its own source in the registration report. — *Violation:* defaulting an unresolvable root to `API_SERVICE`, so the admin ledger shows an API service for a mini program.
 - **MUST** treat `API_SERVICE` as a positive classification (a server/API deployment), never as the fallback for an unclassified client surface. — *Check:* removing the runtime facts from a client root fails the registration; it does not create an `API_SERVICE` row.
 - **MUST** correct a surface whose declared `app.appType` contradicts the proven surface instead of registering it silently: the registration fails naming the expected value, and an explicit repair writes the derived value back. — *Check:* an `APP_HTML` Flutter root fails with `APP_FLUTTER` named, and the repair rewrites only that manifest field.
 - **MUST** detect an existing row whose `app_kind` no longer matches the proven surface and fail closed with the corrective action; because the kind is immutable, the row is retired and re-registered rather than patched. — *Violation:* adopting a draft `API_SERVICE` row for a Flutter root and wiring its anchor into the Flutter release.
@@ -183,7 +183,7 @@ Rules:
 - **MUST** derive the app host from the formula above, never from a hand-written host per application. `app_domain_label` `MUST` be a lowercase DNS label (1–63 bytes, alphanumeric and interior hyphens); an empty suffix override `MUST` be rejected. — *Check:* the DDL check plus `normalize_app_domain_label`/`normalize_app_domain_suffixes`; an uppercase or wildcard label is refused.
 - **MUST** give every environment its own host; a non-production environment `MUST NOT` share the production host or a production cookie/redirect URI. — *Violation:* using `myapp.app.<suffix>` for staging; test traffic reaches production data.
 - **MUST** keep `demo` an independent demonstration tier (dedicated database/Redis per `DOCKER_SPEC.md` §3.3) and `MUST NOT` treat it as a second development. — *Check:* the demo persistence profile names its own database and prefix.
-- **MUST** record the deployment environment row with `env_key` and an explicit `env_level` (`DEVELOPMENT`/`STAGING`/`PRODUCTION`). `env_level` is a coarse promotion/approval class and `MUST NOT` be silently derived from `env_key`; the level vocabulary is coarser than the five lifecycle names. — *Violation:* mapping `test` to `DEVELOPMENT` by guess and skipping an approval; the operator never declared the class.
+- **MUST** record the deployment environment row with `env_key` and an explicit `env_level` (`DEVELOPMENT`/`STAGING`/`PRODUCTION`). `env_level` is a coarse promotion/approval class and `MUST NOT` be silently derived from `env_key`; the level vocabulary is coarser than the five lifecycle names. — *Violation:* mapping `test` to `DEVELOPMENT` by guess and skipping an approval; the developer never declared the class.
 - **MUST** keep promotion history immutable: a promotion writes a `deploy_environment_promotion` row together with the environment's `current_release_id`; a newer promotion fences an older one. — *Check:* two concurrent promotions leave one current pointer and both history rows.
 - **MUST** keep the installation environment row authoritative for that environment's public domain: `(installation_id, env_key)` unique, `(tenant_id, primary_domain)` unique, domain lowercased, no wildcard, no whitespace. — *Violation:* two installations claiming one domain; the token's environment resolves to the wrong carrier.
 - **MUST** anchor the hosting carrier to the deploy application: every new `webserver_application` row supplies `deploy_application_id`, and the unique index allows at most one live carrier per deployment. The carrier owns only site/host/vhost/certificate/reverse-proxy configuration; it `MUST NOT` create an application identity or a second release authority. — *Violation:* creating a carrier and using its `slug` as the application; deploy then has no row to publish.
@@ -229,7 +229,7 @@ The factory spans four module databases and Drive; there is no distributed trans
 | Failure | Required behavior | Evidence / check |
 | --- | --- | --- |
 | Deploy application created, IAM provisioning failed | keep the application; set `identity_status = failed`; log the cause; retry through `apps.identityProvision` with the same `deploy:{id}` key | the application and its domains/source remain; the retry lands on one installation |
-| IAM provisioning not configured (`Skipped`) | keep `identity_status = pending_identity`; do not report failure or success | no status rewrite; operator sees the pending state |
+| IAM provisioning not configured (`Skipped`) | keep `identity_status = pending_identity`; do not report failure or success | no status rewrite; developer sees the pending state |
 | Provisioning replay after a timeout | resolve by `deploy_application_id` first, then instance key; never create a second installation | `uk_iam_application_installation_deploy` holds; the command returns the existing row |
 | Installation enable before domain/permissions | fail naming the missing field; stay `pending_config` | enable refuses; no token issuance |
 | Duplicate environment/domain/client id | conflict naming the existing key/domain/client; no partial write | unique indexes: `(installation_id, env_key)`, `(tenant_id, primary_domain)`, `client_id` |
@@ -244,14 +244,14 @@ The factory spans four module databases and Drive; there is no distributed trans
 
 Rules:
 
-- **MUST** record a durable status for every cross-module step that can fail: `deploy_app.identity_status`, installation `provisioning_status`/`status`, environment `env_status`, credential `credential_status`, source readiness. — *Violation:* logging an IAM error and leaving no column to retry from; the next operator cannot tell whether the installation exists.
+- **MUST** record a durable status for every cross-module step that can fail: `deploy_app.identity_status`, installation `provisioning_status`/`status`, environment `env_status`, credential `credential_status`, source readiness. — *Violation:* logging an IAM error and leaving no column to retry from; the next developer cannot tell whether the installation exists.
 - **MUST** make every retry idempotent by a stable key: `deploy:{id}` for identity provisioning, `provisioningIdempotencyKey` for installation provisioning, an `Idempotency-Key` plus request hash for application create, and the package/release identity for release creation. — *Check:* repeating the same command twice yields one row and the same response body.
 - **MUST NOT** roll back a committed module row because a later module failed. Compensation is forward: retry, disable, retire, archive, or reconcile. — *Violation:* deleting the deploy application because its installation could not be created; the domains and audit trail are destroyed and the retry has no key.
 - **MUST NOT** compensate by deleting history or by editing an immutable record. Uninstall disables/retires/archives; a correction is a new release or a new application, not a mutated old one. — *Check:* the uninstall path contains no `DELETE` on installation, credentials, carrier, releases, or audits.
 - **MUST** bound retries (attempt count and timeout) and make them safe against duplicates; an unbounded loop that creates rows is prohibited. — *Violation:* a worker retrying a non-idempotent credential create forever; every retry mints a new client id.
-- **MUST** name the failing stage, resource, and key in the error: deployment id, installation id, environment key, source/artifact id, or client id. A generic "provisioning failed" is not actionable and is not acceptable evidence. — *Check:* the error text contains the identifier an operator can search.
+- **MUST** name the failing stage, resource, and key in the error: deployment id, installation id, environment key, source/artifact id, or client id. A generic "provisioning failed" is not actionable and is not acceptable evidence. — *Check:* the error text contains the identifier an developer can search.
 - **MUST** run reconciliation for every soft cross-module reference: deploy application `identity_status` vs installation existence, carrier `deploy_application_id` vs deploy inventory, installation environment domains vs carrier hosts, and token anchor vs installation. A dangling reference is an alert, not a valid state. — *Violation:* a carrier linked to a deleted deploy application; reconciliation reports zero because nobody checks.
-- **MUST NOT** introduce a fallback credential, a "repair" that rewrites the anchor, or an out-of-band SQL fix as the normal recovery. A repair `MUST` be an explicit operator action recorded in the runbook, and the normal path `MUST` be idempotent replay. — *Check:* the operator runbook has a retry command, and the record types an audit event.
+- **MUST NOT** introduce a fallback credential, a "repair" that rewrites the anchor, or an out-of-band SQL fix as the normal recovery. A repair `MUST` be an explicit developer action recorded in the runbook, and the normal path `MUST` be idempotent replay. — *Check:* the developer runbook has a retry command, and the record types an audit event.
 
 ## 10. Deduplication And Cross-Standard Boundaries
 
@@ -396,7 +396,7 @@ Each row carries the **evidence** that proves it and the **reviewed** date on wh
 | Source and remix | `deploy_app_source` with one-source unique index, validation probe, readiness reasons, remix download coordinates. The delivery plane's `deploy_app_source_spec` (source per app, environment, and spec key) is a **different concept**: it records the uploaded sources a release is built from, so one deploy application may carry several delivered sources (for example a PC bundle and an H5 bundle) while its remix source stays one. Section 5's "one endpoint surface is one deploy application" is unchanged; section 6's "at most one remix source" applies to `deploy_app_source` only | a market-template install that reads an author-scoped version is still a known service gap (deploy `template_market`); it must not be treated as a ready source | 2026-11-20 |
 | Environment and hosts | five-environment host formula, suffix catalog, carrier anchor, installation environments/credentials. The five-value vocabulary is a database CHECK in both planes: `chk_deploy_app_environment_env_key` and `chk_deploy_deployment_environment` (deploy 0015, folded into the baseline) and `chk_iam_application_installation_environment_env_key` (IAM 0045); `deploy_app_environment.approval_required` is enforced by the promotion fence, which requires `approve: true` **and** an `approverUserId` naming a different subject, recorded on `deploy_environment_promotion.approver_user_id` (deploy 0016) | the upgrade/uninstall **product surface** (console pages) is not wired yet; the lifecycle is exercised through the commands (`apps.uninstall`, `apps.readiness`, `apps.identityProvision`) rather than a single console wizard. The approver is a second recorded subject **and** recording an approval requires the narrower `deploy.apps.approve` grant (`DeployAppRequestContext.require_promotion_approval`, fail-closed) on top of the route's `deploy.apps.write`; a caller who can promote can no longer self-authorize a promotion without that grant | 2026-11-20 |
 | Uninstall and readiness | `apps.uninstall` (IAM disable before archive, durable `deploy_app.uninstall_status`, `identity_disabled` then `ARCHIVED`, no DELETE) and `apps.readiness` (six derived checks) exist on the app API; `deploy_app.app_status` transitions go through one rule with `ARCHIVED` terminal (`sdkwork-deploy-core::app_status`); both installation-child foreign keys are `ON DELETE RESTRICT` (IAM 0045) so delete-as-uninstall fails loudly. A split deployment disables through the anchor-addressed IAM operation `installations.management.byDeployApplication.disable` (`bootstrap_body` auth, permission `iam.installations.disable`), so both the in-process and HTTP lifecycle adapters are wired | the carrier is still released only through `sdkwork-webserver`; the uninstall command stops at the deploy boundary and does not itself remove a webserver host | 2026-11-20 |
-| Reconciliation | `GET /backend/v3/api/apps/factory_reconciliation` (`apps.factoryReconciliation.list`, `deploy.apps.read`) returns a typed report: `IDENTITY_ACTIVE_WITHOUT_INSTALLATION`, `INSTALLATION_ENABLED_BUT_DEPLOY_PENDING`, `UNINSTALLED_INSTALLATION_STILL_ENABLED`, `INSTALLATION_DOMAIN_NOT_PLANNED`, `MULTIPLE_CARRIERS_FOR_ONE_APPLICATION`, `CARRIER_WITHOUT_DEPLOY_APPLICATION`. Read-only; it never repairs. Sibling authorities are probed per-schema (`to_regclass` of `current_schema()`), so a deploy-only schema reports `PARTIAL` with `unavailable` rather than a false clean report. The long-running owner is `sdkwork-deploy-factory-reconciliation-worker`: it walks the tenants that own applications, runs the same repository report, and logs `DRIFT` at ERROR, `PARTIAL` at WARN, `CLEAN` at INFO (`SDKWORK_DEPLOY_FACTORY_RECONCILIATION_INTERVAL_SECONDS`, default 300) | the token-anchor half is tool-side (`check-release-access-token-env.mjs`) and is not part of the database report; an operator still has to map `DRIFT` findings to the owning module, and the worker only logs (no paging integration) | 2026-11-20 |
+| Reconciliation | `GET /backend/v3/api/apps/factory_reconciliation` (`apps.factoryReconciliation.list`, `deploy.apps.read`) returns a typed report: `IDENTITY_ACTIVE_WITHOUT_INSTALLATION`, `INSTALLATION_ENABLED_BUT_DEPLOY_PENDING`, `UNINSTALLED_INSTALLATION_STILL_ENABLED`, `INSTALLATION_DOMAIN_NOT_PLANNED`, `MULTIPLE_CARRIERS_FOR_ONE_APPLICATION`, `CARRIER_WITHOUT_DEPLOY_APPLICATION`. Read-only; it never repairs. Sibling authorities are probed per-schema (`to_regclass` of `current_schema()`), so a deploy-only schema reports `PARTIAL` with `unavailable` rather than a false clean report. The long-running owner is `sdkwork-deploy-factory-reconciliation-worker`: it walks the tenants that own applications, runs the same repository report, and logs `DRIFT` at ERROR, `PARTIAL` at WARN, `CLEAN` at INFO (`SDKWORK_DEPLOY_FACTORY_RECONCILIATION_INTERVAL_SECONDS`, default 300) | the token-anchor half is tool-side (`check-release-access-token-env.mjs`) and is not part of the database report; an developer still has to map `DRIFT` findings to the owning module, and the worker only logs (no paging integration) | 2026-11-20 |
 | Token anchor | `SDKWORK_DEPLOY_APPLICATION_ID`, `appIdEnv`, placeholder, fail-closed materialization and release gate. The public token generator **does** stamp `ownership_scope` (`tools/app-access-token.mjs`), `check-app-access-token-env.mjs` asserts it with the USER owner user id, and `check-release-access-token-env.mjs --require-anchor` gates packaging | the OAuth authorization-server token does not sign `ownership_scope`; its consumers resolve the scope from the installation at request time | 2026-11-20 |
 | Scaffold and price | scaffold CRUD and marketplace paths in deploy use the scaffold vocabulary end to end (`/app/v3/api/scaffolds`, `/app/v3/api/scaffold_categories`, `/app/v3/api/marketplace/scaffolds`, `/backend/v3/api/scaffolds`, `/backend/v3/api/scaffold_categories`; operationIds `scaffolds.*`, `scaffolds.categories.*`, `scaffolds.versions.*`, `marketplace.scaffolds.*`); a paid install requires a settled `commerce_order` whose `subject = 'app_template'`, owner and template match, verified by `verify_paid_application_scaffold_order`; that check fails closed when commerce tables are absent (regression test `factory_price_authority_postgres`) | the price **authority is blocked on an appstore contract**: `appstore_application_listing` carries only `pricing_model` and `commerce_product_id` — no price amount/currency table and no price field on the appstore API — so deploy's scaffold `pricing_model`/`price_minor`/`currency` remain the paid/free decision and the settlement read joins `commerce_order` directly. Moving the authority requires appstore to publish a listing-price contract first | 2026-11-21 |
 | Naming | `runtime_app_id` is used for the installation's IAM runtime id | the acceptance report records this as a naming debt (D3); it must not be read as the deploy anchor | 2026-11-20 |
@@ -419,8 +419,8 @@ property of the repository layout, not a hand-maintained list.
 
 | Caller | Deploy owner | IAM `ownership_scope` | Who may use it |
 | --- | --- | --- | --- |
-| Operator/admin credential | `TENANT` | `TENANT` (organization id `0`) | The whole tenant; the app center lists it for tenant administrators |
-| Organization-scoped operator/org admin credential | organization-scoped deploy app (`organization_id <> 0`) | `ORGANIZATION` with non-zero `organizationId` | The members of that organization |
+| Developer/admin credential | `TENANT` | `TENANT` (organization id `0`) | The whole tenant; the app center lists it for tenant administrators |
+| Organization-scoped developer/org admin credential | organization-scoped deploy app (`organization_id <> 0`) | `ORGANIZATION` with non-zero `organizationId` | The members of that organization |
 | Signed-in user session | `USER` | `USER` with `ownerUserId` = the session user | Only that user's own app center and personal release |
 
 - The registrar **MUST NOT** choose the owner locally, but it **MUST** send the
@@ -443,9 +443,9 @@ property of the repository layout, not a hand-maintained list.
   (`APP_ACCESS_TOKEN_SPEC.md` §3.2.1). The owner is a positive decimal IAM user
   id; a user session without one is refused.
 - Enabling/provisioning an installation is the super-admin step. `--auth user`
-  therefore still needs an operator credential for the IAM leg
-  (`--operator-username`/`--operator-password` or the bootstrap operator env).
-  A platform that lets users publish without an operator must perform the
+  therefore still needs an developer credential for the IAM leg
+  (`--developer-username`/`--developer-password` or the bootstrap developer env).
+  A platform that lets users publish without an developer must perform the
   equivalent enable in its own publish pipeline before the token is usable.
 - Both modes are idempotent: the deploy application is resolved by slug, the
   installation by `deploy_application_id`, and the environment row by
@@ -453,7 +453,7 @@ property of the repository layout, not a hand-maintained list.
   a second anchor for the same surface.
 - **ORGANIZATION** registration is the organization-level isolation path
   (`APP_ACCESS_TOKEN_SPEC.md` ?3.2): the caller is an organization-scoped
-  operator/org administrator, the deploy app carries the organization, and the
+  developer/org administrator, the deploy app carries the organization, and the
   installation is provisioned with `ownershipScope=ORGANIZATION` and a non-zero
   `organizationId`. Tenant (`0`) and organization (`>0`) ids are never
   interchanged, and the public token keeps
@@ -512,7 +512,7 @@ never source constants:
 - Quick initialization order (applies to every module):
   1. Deploy the cluster and expose the gateway; record its API host.
   2. Set the OEM brand/suffix (or pass the flags) and run
-     `register-module --environment production --auth operator --api-domain <host> ...`.
+     `register-module --environment production --auth developer --api-domain <host> ...`.
   3. Add every returned deploy anchor to the gateway's IAM allowed audiences
      (`GATEWAY_IAM_ALLOWED_AUDIENCES` / OEM cluster config): tenant anchors and,
      for self-service, each user app anchor. Without that entry the
@@ -548,7 +548,7 @@ accepts them as long as the identity the deployment needs can be supplied:
 ### 14.5 Acceptance
 
 - The module registers with one command and no hand-written `--only` list.
-- Operator mode creates `TENANT` apps and the app center lists them.
+- Developer mode creates `TENANT` apps and the app center lists them.
 - User mode creates `USER` apps, the owner can see them, and the installation
   carries the same owner id in IAM and in the public token.
 - TENANT, ORGANIZATION, and USER registrations each carry their own
@@ -572,7 +572,7 @@ accepts them as long as the identity the deployment needs can be supplied:
   `check-release-access-token-env.mjs`.
 - The app center lists every ownership scope the server authorizes (`USER`,
   `TENANT`, `ORGANIZATION`), not only the caller's personal `USER` rows; a
-  tenant-owned application published by an operator must be visible in the
+  tenant-owned application published by an developer must be visible in the
   admin's app center.
 - The Electron Desktop and Web manifests agree with their actual packages: the
   Desktop manifest names the packaging `appId`/product (for example
@@ -600,7 +600,7 @@ Precedence, highest first:
 | `runtime.framework = harmony-native` / `arkts` | `HARMONYOS_APP` |
 | `runtime.framework = android-native` / `ios-native` | `ANDROID_APP` / `IOS_APP` |
 | `runtime.family = mini-program` or a `*-mini-program` framework, with `MP_WEIXIN` / `MP_DOUYIN` | `WECHAT_MINIPROGRAM` / `DOUYIN_MINIPROGRAM` |
-| `uni-app` / `uni-app-x` with one App platform | that platform's native kind; more than one App platform fails closed |
+| `uni-app` / `uni-app-x` with one App platform | that platform's native kind; a multi-target `uni-app-x` root uses `runtime.defaultPlatform` when it names a delivered `APP_*` platform, otherwise fails closed; plain `uni-app` with more than one App platform fails closed |
 | `runtime.framework = static-html` | `STATIC_WEB` |
 | desktop host framework (`electron`, `tauri`) with only `tablet-ipados` / `tablet-android` runtime targets and no non-tablet platform | `PAD_APP` (tablet-first pad root per `APP_PAD_ARCHITECTURE_SPEC.md`) |
 | desktop host framework (`electron`, `tauri`) with non-tablet targets | `DESKTOP_APP` |
@@ -628,7 +628,7 @@ Correction, in the order the registrar applies it:
    names the missing or conflicting fact; nothing reaches Deploy or IAM.
 2. **Resolve, never guess, a multi-surface root.** A root that declares, for
    example, a mini program and a web surface is registered under its primary
-   surface with a note naming the extra surface, or the operator resolves the
+   surface with a note naming the extra surface, or the developer resolves the
    choice with `--deploy-app-kind <kind>` (recorded as the source in the report).
    A uni-app root that delivers several App platforms fails closed because no
    single canonical kind covers them.

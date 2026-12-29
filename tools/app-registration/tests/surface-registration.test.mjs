@@ -248,7 +248,7 @@ function settingsFor(stack) {
     },
     iam: {
       baseUrl: stack.baseUrl,
-      auth: { authToken: 'operator-token' },
+      auth: { authToken: 'developer-token' },
       management: { accessToken: 'management-access', authToken: 'management-auth' },
       timeoutMs: 2_000,
     },

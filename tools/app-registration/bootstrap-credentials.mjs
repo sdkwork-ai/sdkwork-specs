@@ -14,12 +14,12 @@
  *    upsert (`PUT /backend/v3/api/iam/tenants/{tenant}/applications/{id}/environments/{key}`).
  *
  * Neither token is printed by `sdkwork-iam-db init/seed`, and the two routes
- * authenticate differently, so a rehearsal that only has the operator password
+ * authenticate differently, so a rehearsal that only has the developer password
  * cannot start registering. This tool performs the two-step chain once and emits
  * the environment assignments:
  *
  * ```text
- *   operator username + password
+ *   developer username + password
  *          │
  *          ├─ POST /backend/v3/api/iam/access_credentials      (bootstrap-body)
  *          │     body: tenantId + organizationId + appId + username + password
@@ -60,9 +60,12 @@ import { resolveIamOrigin } from './iam-client.mjs';
 export const BOOTSTRAP_SETTINGS_ENV = Object.freeze({
   iamBaseUrl: ['SDKWORK_IAM_BACKEND_API_BASE_URL', 'SDKWORK_BACKEND_BASE_URL'],
   deployBaseUrl: ['SDKWORK_DEPLOY_BACKEND_API_BASE_URL'],
-  authToken: ['SDKWORK_IAM_BOOTSTRAP_OPERATOR_AUTH_TOKEN', 'SDKWORK_IAM_BOOTSTRAP_AUTH_TOKEN'],
-  username: ['SDKWORK_IAM_BOOTSTRAP_OPERATOR_USERNAME', 'SDKWORK_IAM_BOOTSTRAP_USERNAME'],
-  password: ['SDKWORK_IAM_BOOTSTRAP_OPERATOR_PASSWORD', 'SDKWORK_IAM_BOOTSTRAP_PASSWORD'],
+  authToken: ['SDKWORK_IAM_BOOTSTRAP_DEVELOPER_AUTH_TOKEN',
+      'SDKWORK_IAM_BOOTSTRAP_AUTH_TOKEN'],
+  username: ['SDKWORK_IAM_BOOTSTRAP_DEVELOPER_USERNAME',
+      'SDKWORK_IAM_BOOTSTRAP_USERNAME'],
+  password: ['SDKWORK_IAM_BOOTSTRAP_DEVELOPER_PASSWORD',
+      'SDKWORK_IAM_BOOTSTRAP_PASSWORD'],
   appId: ['SDKWORK_IAM_BOOTSTRAP_APP_ID'],
   tenantId: ['SDKWORK_TENANT_ID'],
   organizationId: ['SDKWORK_ORGANIZATION_ID'],
@@ -93,7 +96,7 @@ export const IAM_SESSION_LOGIN_PATH = '/app/v3/api/auth/sessions';
 /** Typed failure that names the link of the chain that could not be completed. */
 export class BootstrapCredentialError extends Error {
   /**
-   * @param message - operator-facing message naming the route/variable to fix
+   * @param message - developer-facing message naming the route/variable to fix
    * @param options - `stage` (config | deploy-credential | management-session),
    *   HTTP status, problem code, retryability, and the route path
    */
@@ -127,7 +130,7 @@ function firstDefined(values) {
  * Resolve the bootstrap settings from flags plus the process environment.
  *
  * Every missing value is named before a single request is attempted, so a
- * rehearsal fails with "set SDKWORK_IAM_BOOTSTRAP_OPERATOR_PASSWORD" instead of
+ * rehearsal fails with "set SDKWORK_IAM_BOOTSTRAP_DEVELOPER_PASSWORD" instead of
  * an opaque 401.
  * @param options - flag values (`iamBaseUrl`, `username`, `password`, `authToken`, ...)
  * @param env - process environment (injected by tests)
@@ -147,9 +150,9 @@ export function resolveBootstrapSettings(options = {}, env = process.env) {
   const password = trim(options.password) || pick(BOOTSTRAP_SETTINGS_ENV.password);
   if (!authToken && !(username && password)) {
     throw new BootstrapCredentialError(
-      'the bootstrap operator credential is required: pass --username + --password (or set '
+      'the bootstrap developer credential is required: pass --username + --password (or set '
       + `${BOOTSTRAP_SETTINGS_ENV.username[0]} + ${BOOTSTRAP_SETTINGS_ENV.password[0]}), `
-      + `or pass --operator-auth-token (${BOOTSTRAP_SETTINGS_ENV.authToken[0]})`,
+      + `or pass --developer-auth-token (${BOOTSTRAP_SETTINGS_ENV.authToken[0]})`,
       { stage: 'config' },
     );
   }
@@ -534,9 +537,9 @@ Options:
   --iam-base-url <url>        IAM gateway origin (env ${BOOTSTRAP_SETTINGS_ENV.iamBaseUrl[0]})
   --deploy-base-url <url>     Deploy app-api origin; emitted as
                               SDKWORK_DEPLOY_BACKEND_API_BASE_URL (env ${BOOTSTRAP_SETTINGS_ENV.deployBaseUrl[0]})
-  --username <name>           bootstrap operator username (env ${BOOTSTRAP_SETTINGS_ENV.username[0]})
-  --password <password>       bootstrap operator password (env ${BOOTSTRAP_SETTINGS_ENV.password[0]})
-  --operator-auth-token <jwt> bootstrap-body authToken instead of username + password
+  --username <name>           bootstrap developer username (env ${BOOTSTRAP_SETTINGS_ENV.username[0]})
+  --password <password>       bootstrap developer password (env ${BOOTSTRAP_SETTINGS_ENV.password[0]})
+  --developer-auth-token <jwt> bootstrap-body authToken instead of username + password
                               (env ${BOOTSTRAP_SETTINGS_ENV.authToken[0]})
   --app-id <anchor>           deploy application anchor of the issuing installation
                               (env ${BOOTSTRAP_SETTINGS_ENV.appId[0]}, default ${DEFAULT_BOOTSTRAP_APP_ID})
@@ -590,7 +593,8 @@ export function parseArgs(argv) {
         options.password = valueOf(index, arg);
         index += 1;
         break;
-      case '--operator-auth-token':
+      case '--developer-auth-token':
+      case '--developer-auth-token':
         options.authToken = valueOf(index, arg);
         index += 1;
         break;

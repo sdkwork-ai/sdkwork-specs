@@ -38,7 +38,7 @@ test('auto transport retries the legacy installation route after a canonical 404
   });
   const client = createIamApplicationClient({
     baseUrl: 'https://api.example.com',
-    auth: { authToken: 'operator' },
+    auth: { authToken: 'developer' },
     management: { accessToken: 'session-access', authToken: 'session-auth' },
     transport: 'auto',
     fetchImpl,
@@ -60,7 +60,7 @@ test('auto transport retries the legacy enable and environment routes', async ()
   });
   const client = createIamApplicationClient({
     baseUrl: 'https://api.example.com',
-    auth: { authToken: 'operator' },
+    auth: { authToken: 'developer' },
     management: { accessToken: 'session-access', authToken: 'session-auth' },
     transport: 'auto',
     fetchImpl,
@@ -89,7 +89,7 @@ test('legacy transport skips the canonical route entirely', async () => {
   });
   const client = createIamApplicationClient({
     baseUrl: 'https://api.example.com',
-    auth: { authToken: 'operator' },
+    auth: { authToken: 'developer' },
     management: { accessToken: 'session-access', authToken: 'session-auth' },
     transport: 'legacy',
     fetchImpl,

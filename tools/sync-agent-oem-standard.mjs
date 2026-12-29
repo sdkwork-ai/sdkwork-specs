@@ -53,7 +53,7 @@ An OEM/white-label build selects exactly one binding from \`etc/oem/oem.catalog.
 (authoring, development, build, registration, gates, and deployment). The binding key and the
 recorded \`SDKWORK_OEM\` value are provenance, never selectors; there is no \`--oem <key>\` alias.
 Load the following authority sections only when the current task touches OEM binding, domain
-selection, release/packaging, access-token generation, operator credentials, or deployment.
+selection, release/packaging, access-token generation, developer credentials, or deployment.
 Do not eagerly load them for unrelated work.
 
 1. \`${specsRel}/OEM_DEPLOYMENT_SPEC.md\` §2-§9 — catalog/binding, selection, lifecycle origins,
@@ -61,7 +61,7 @@ Do not eagerly load them for unrelated work.
 2. \`${specsRel}/OEM_SURFACE_CONFIG_SPEC.md\` §2-§7 — explicit \`--oem-domain\`, domain-named
    surface-config sets, build context and artifact readback.
 3. \`${specsRel}/APP_ACCESS_TOKEN_SPEC.md\` §2.1, §8 — OEM token matrix and runtime API refresh.
-4. \`${specsRel}/IAM_APPLICATION_BOOTSTRAP_SPEC.md\` §5.2 — domain-isolated local operator profile.
+4. \`${specsRel}/IAM_APPLICATION_BOOTSTRAP_SPEC.md\` §5.2 — domain-isolated local developer profile.
 5. \`${specsRel}/PACKAGING_SPEC.md\` §4.0, \`${specsRel}/RELEASE_SPEC.md\` §4, and
    \`${specsRel}/GITHUB_WORKFLOW_SPEC.md\` §4 — access-token env hook, artifact identity, and
    release preflight.
@@ -107,8 +107,8 @@ Rules (the linked specs remain authoritative):
   and no domain fails at the release-token preflight.
 - Public application tokens are generated locally but require the OEM domain. A signed runtime
   token refresh MUST call the selected binding's \`environments.<environment>.iamBaseUrl\` at
-  \`appAccessTokens.create\`; a missing local operator fails closed.
-- Local operator profiles live only at \`~/.sdkwork/iam-bootstrap/<domain>/<profile>.json\`;
+  \`appAccessTokens.create\`; a missing local developer fails closed.
+- Local developer profiles live only at \`~/.sdkwork/iam-bootstrap/<domain>/<profile>.json\`;
   issued credential bundles live only at
   \`~/.sdkwork/oem/<domain>/<application-code>/credentials/<profile-id>.json\`. Never read the
   flat/legacy profile or a sibling domain's credential.
@@ -118,7 +118,7 @@ Rules (the linked specs remain authoritative):
 - Remote deployment for a selected OEM domain uses key-based non-interactive
   \`ssh ubuntu@api.<brand.primaryDomain>\` (production API role host; tier hosts use
   \`api-<tier>.<brand.primaryDomain>\`). Never deploy to another OEM's host, prompt for a password,
-  or fall back when the key/operator is missing.
+  or fall back when the key/developer is missing.
 - Deployment entrypoints (\`bin/apps-deploy.sh\`, \`bin/docker-deploy.sh\`, and the bundle
   \`deploy.sh\`) MUST require \`--oem-domain <domain>\` for an OEM-hosting module, verify the built
   artifact/runtime document records that OEM key, binding digest, API origin, and application
@@ -126,7 +126,7 @@ Rules (the linked specs remain authoritative):
   the OEM env configuration paths they verified. A deployment without a domain or with an
   artifact from a sibling/default OEM fails before SSH or mutation.
 - The server's default invite-free login (\`login_required=false\`) never substitutes for the
-  domain-local operator credential.
+  domain-local developer credential.
 
 Do not hand-edit this block; edit the owning sync tool or authority spec and rerun:
 \`node ${specsRel}/tools/sync-agent-oem-standard.mjs --root . --apply\`.
