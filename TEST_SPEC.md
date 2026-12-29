@@ -1834,6 +1834,7 @@ Rules:
 
 - P0/P1 APIs `SHOULD` include pagination/bounded-query verification.
 - P0/P1 list/search APIs `MUST` include tests that prove store-level or index-level pagination and reject in-process full collect + slice patterns per `PAGINATION_SPEC.md` §10.
+- List/search tests `MUST` prove constant query/request count independent of row count per `LIST_QUERY_SPEC.md` §10: a page with one row and a page with many rows execute the same fixed number of queries or SDK list requests; batch hydration covers every page row; no per-row detail/member/count fetch occurs on list render. Static/component review alone does not satisfy this requirement.
 - SDKWork-owned list/search API tests `MUST` reject forbidden pagination aliases (`pageSize`, `limit`, `page_no`, `pageNo`, `per_page`, `size`) on HTTP GET query strings with `40003 INVALID_PARAMETER` for new and pre-launch applications.
 - Cursor-mode list/search API tests `MUST` reject requests that combine `page` and `cursor`; numeric offset strings as cursor are forbidden for new and pre-launch applications.
 - Frontend list service tests `SHOULD` fail when interactive screens use `listAll*` + `slice` instead of server `cursor`/`page`.

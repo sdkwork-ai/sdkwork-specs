@@ -1,8 +1,8 @@
 # Pad Application Architecture Standard
 
-- Version: 1.1
+- Version: 1.2
 - Scope: SDKWork pad/tablet application roots for iPadOS and Android tablets, including the PC-aligned React renderer, tablet host package, app/console/admin package taxonomy, tablet adaptation contract, SDK/IAM boundary, config, release, and verification
-- Related: `SDKWORK_WORKSPACE_SPEC.md`, `APP_CLIENT_ARCHITECTURE_ALIGNMENT_SPEC.md`, `APP_PC_ARCHITECTURE_SPEC.md`, `APP_PC_REACT_UI_SPEC.md`, `DESKTOP_APP_ARCHITECTURE_SPEC.md`, `APPLICATION_SPEC.md`, `UI_ARCHITECTURE_SPEC.md`, `ICON_SPEC.md`, `FRONTEND_SPEC.md`, `APP_SDK_INTEGRATION_SPEC.md`, `APP_MANIFEST_SPEC.md`, `CONFIG_SPEC.md`, `ENVIRONMENT_SPEC.md`, `NAMING_SPEC.md`, `PNPM_SCRIPT_SPEC.md`, `RUNTIME_DIRECTORY_SPEC.md`, `DEPLOYMENT_SPEC.md`, `SECURITY_SPEC.md`, `APP_ASSETS_SPEC.md`, `TAILWIND_CSS_INTEGRATION_SPEC.md`, `THEME_DARKMODE_SPEC.md`, `I18N_SPEC.md`, `COMPONENT_SPEC.md`, `MODULE_SPEC.md`, `TEST_SPEC.md`
+- Related: `SDKWORK_WORKSPACE_SPEC.md`, `APP_CLIENT_ARCHITECTURE_ALIGNMENT_SPEC.md`, `APP_PC_ARCHITECTURE_SPEC.md`, `APP_PC_REACT_UI_SPEC.md`, `DESKTOP_APP_ARCHITECTURE_SPEC.md`, `APPLICATION_SPEC.md`, `UI_ARCHITECTURE_SPEC.md`, `ICON_SPEC.md`, `FRONTEND_SPEC.md`, `APP_SDK_INTEGRATION_SPEC.md`, `APP_MANIFEST_SPEC.md`, `CONFIG_SPEC.md`, `ENVIRONMENT_SPEC.md`, `NAMING_SPEC.md`, `PNPM_SCRIPT_SPEC.md`, `RUNTIME_DIRECTORY_SPEC.md`, `DEPLOYMENT_SPEC.md`, `SECURITY_SPEC.md`, `APP_ASSETS_SPEC.md`, `TAILWIND_CSS_INTEGRATION_SPEC.md`, `THEME_DARKMODE_SPEC.md`, `I18N_SPEC.md`, `COMPONENT_SPEC.md`, `MODULE_SPEC.md`, `PERFORMANCE_SPEC.md`, `APP_PERFORMANCE_ARCHITECTURE_SPEC.md`, `TEST_SPEC.md`
 
 This standard defines the architecture for SDKWork pad applications. A pad application is a tablet-first, large-screen client root that delivers native iPadOS and Android tablet packages. Its application architecture is aligned with `APP_PC_ARCHITECTURE_SPEC.md`: the same thin bootstrap, package roles, app/console/admin separation, generated-SDK boundary, appbase IAM runtime, global TokenManager, host adapter boundary, route identity, and config discipline. The difference is the product target and the mandatory tablet adaptation contract in section 5.
 
@@ -401,13 +401,17 @@ Rules:
 
 ### 5.9 Performance
 
+`APP_PERFORMANCE_ARCHITECTURE_SPEC.md` and `PERFORMANCE_SPEC.md` §4 are the page-load authorities; this section states tablet-first obligations.
+
 Rules:
 
-- Scrolling and resizing `SHOULD` hold the platform refresh rate on the supported device baseline. Long lists, tables, and media grids `MUST` virtualize.
-- Image decode, thumbnails, and video posters `MUST` match the rendered size and density.
-- Window resize and split-view transitions `MUST NOT` trigger full data reloads or layout thrash.
-- Startup, route transition, and first meaningful paint `SHOULD` be measured on the oldest supported tablet, not only on a current simulator.
-- Memory budgets `MUST` account for multiple windows and large media.
+- The first route `MUST` meet the `web-desktop` entry budget (`PERFORMANCE_SPEC.md` §4.1): initial JS <= 400 KiB gzip, CSS <= 48 KiB gzip, total <= 448 KiB gzip, largest initial chunk <= 160 KiB gzip, initial assets <= 96. Every app, console, and admin route `MUST` be loaded through dynamic `import()` / `lazy()`; no route package, admin SDK, editor, chart, PDF/office engine, 3D/map, or media player may be statically reachable from the entry.
+- The pad root `MUST` provide and run the same entry-graph bundle budget gate and static performance gate as PC (`scripts/audit-bundle-budget.mjs`/`check:size` plus `check-app-performance-standard.mjs`) against its built HTML entry and lazy chunk graph.
+- Scrolling and resizing `SHOULD` hold the platform refresh rate on the supported device baseline. Long lists, tables, and media grids `MUST` virtualize; memoisation and expensive renders are bounded by measurement.
+- Image decode, thumbnails, and video posters `MUST` match the rendered size and density; responsive sources/lazy loading apply to offscreen content.
+- Window resize and split-view transitions `MUST NOT` trigger full data reloads or layout thrash; route data stays cached in the query layer across pane resizing and focus changes.
+- Startup, route transition, and first meaningful paint `SHOULD` be measured on the oldest supported tablet, not only on a current simulator; first interactive content p75 <= 2.0 s and route transition <= 300 ms on the declared baseline.
+- Memory budgets `MUST` account for multiple windows and large media; offscreen media/list work releases or pauses.
 
 ### 5.10 Tablet Capability Adapters
 
@@ -760,7 +764,7 @@ Required verification for pad application architecture changes:
 | Safe areas | Tests or screenshots prove all four insets, home indicator, status bar, camera cutout, multitasking controls, Android edge-to-edge, and gesture exclusion zones. |
 | Accessibility | Tests or audit evidence prove labels/roles, screen-reader order, keyboard-only operation, large text reflow, reduced motion, contrast, and captions. |
 | Navigation icons | Tests or screenshots prove the active rail/sidebar destination renders the filled icon variant, every inactive destination renders the outline variant of the same glyph, and both remain legible in light and dark themes (`ICON_SPEC.md` section 3.3). |
-| Performance | Evidence proves virtualization for long collections, rendered-size media, resize without full reload, startup/first-paint budget, and memory behavior with multiple windows. |
+| Performance | Evidence proves virtualization for long collections, rendered-size media, resize without full reload, startup/first-paint budget, and memory behavior with multiple windows. Static gate (`check-app-performance-standard.mjs`) and built artifact gate (`audit-web-app-bundle-budget.mjs` or stricter local budget script) prove route-level lazy loading, entry heavy-import hygiene, `web-desktop` entry budget, emitted lazy chunks, and precompressed assets (`APP_PERFORMANCE_ARCHITECTURE_SPEC.md` §11). |
 | Adaptation contract | App tests validate `specs/tablet-adaptation.spec.json` against `schemas/sdkwork.tablet-adaptation.spec.schema.v1.json`, declared host capabilities, and evidence paths; `node <sdkwork-specs>/tools/check-tablet-adaptation.mjs --root .` passes and fails when a declared target, class, orientation, or applicable multitasking mode has no coverage. |
 | Manifest/config boundary | `node <sdkwork-specs>/tools/check-tablet-adaptation.mjs --root .` proves pad `appType = APP_REACT`, `runtime.family = desktop`, `runtime.framework = react-tauri`, `clientArchitectures = ["tauri"]`, tablet-only package targets, and corresponding `targetPlatforms`/`publish.platforms`; tests prove deployment profile, environment, public/private separation, and test isolation. |
 | Assets/release | `node <sdkwork-specs>/tools/check-app-assets-standard.mjs --root .` passes; release preflight proves signing references, artifact naming, store media, checksums, and provenance without committed secrets. |
@@ -781,4 +785,5 @@ Acceptance checklist:
 - [ ] Touch targets, accessibility, text scaling, reduced motion, and contrast meet the platform baseline.
 - [ ] No phone-first navigation, hover-only action, full-screen-only assumption, fixed device-width layout, or WebView wrapper was introduced.
 - [ ] Tablet screenshots, store metadata, signing references, artifact names, and release evidence are complete and honest.
+- [ ] The first route meets the `web-desktop` entry budget, every route is a dynamic import boundary, and the bundle budget/static performance gates pass.
 - [ ] Verification evidence is recorded in the application PR or change note.

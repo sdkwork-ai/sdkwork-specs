@@ -1,8 +1,8 @@
 # Desktop App Architecture Standard
 
-- Version: 1.3
+- Version: 1.4
 - Scope: PC desktop and large-screen tablet native applications, especially Tauri-, Electron-, and Capacitor-hosted web apps, desktop shells, iPadOS/Android tablet targets, native host adapters, local runtime integration, packaging, and release boundaries
-- Related: `APPLICATION_SPEC.md`, `APP_SDK_INTEGRATION_SPEC.md`, `APP_PC_ARCHITECTURE_SPEC.md`, `APP_PAD_ARCHITECTURE_SPEC.md`, `APP_H5_ARCHITECTURE_SPEC.md`, `UI_ARCHITECTURE_SPEC.md`, `APP_PC_REACT_UI_SPEC.md`, `FRONTEND_SPEC.md`, `SDK_SPEC.md`, `IAM_LOGIN_INTEGRATION_SPEC.md`, `CONFIG_SPEC.md`, `ENVIRONMENT_SPEC.md`, `RUNTIME_DIRECTORY_SPEC.md`, `DEPLOYMENT_SPEC.md`, `SECURITY_SPEC.md`, `SUPPLY_CHAIN_SECURITY_SPEC.md`, `TEST_SPEC.md`
+- Related: `APPLICATION_SPEC.md`, `APP_SDK_INTEGRATION_SPEC.md`, `APP_PC_ARCHITECTURE_SPEC.md`, `APP_PAD_ARCHITECTURE_SPEC.md`, `APP_H5_ARCHITECTURE_SPEC.md`, `UI_ARCHITECTURE_SPEC.md`, `APP_PC_REACT_UI_SPEC.md`, `FRONTEND_SPEC.md`, `SDK_SPEC.md`, `IAM_LOGIN_INTEGRATION_SPEC.md`, `CONFIG_SPEC.md`, `ENVIRONMENT_SPEC.md`, `RUNTIME_DIRECTORY_SPEC.md`, `DEPLOYMENT_SPEC.md`, `SECURITY_SPEC.md`, `SUPPLY_CHAIN_SECURITY_SPEC.md`, `PERFORMANCE_SPEC.md`, `APP_PERFORMANCE_ARCHITECTURE_SPEC.md`, `TEST_SPEC.md`
 
 This standard defines the architecture boundary for SDKWork desktop and large-screen tablet native applications. It is intentionally product-neutral. It applies to Tauri, Electron, and Capacitor native shells, browser-installed desktop shells, tablet-native targets, and native wrappers that host a web UI. A tablet-first pad root uses the same Tauri host contract through `sdkwork-<application-code>-pad-tauri`, as defined by `APP_PAD_ARCHITECTURE_SPEC.md`.
 
@@ -413,6 +413,18 @@ Rules:
 - Authenticated route guards `MUST` re-check persisted session state after logout, token refresh failure, tenant switch, or account switch.
 - Tokens, QR keys, OAuth codes, refresh tokens, verification codes, and password reset tokens `MUST NOT` be logged or shown in UI.
 
+### 6.1 Renderer Page-Load And Asset Performance
+
+`APP_PERFORMANCE_ARCHITECTURE_SPEC.md` and `PERFORMANCE_SPEC.md` §4 are the authorities; desktop/tablet hosts apply them as follows.
+
+Rules:
+
+- The hosted renderer `MUST` follow the matching client root performance architecture: route-level dynamic imports, no forbidden heavy library/admin bundle in the entry graph, explicit vendor chunks, static chunk cycle guard, and the `web-desktop` (PC/pad) or `web-mobile` budgets for its first route. Desktop packaging ships the built renderer under `dist/<profile>/<envAlias>/`; it `MUST NOT` bundle separate unminified/development assets or public source maps.
+- The renderer `MUST` load static assets from the packaged local app resource as immutable local files with the same precompressed/hashed artifact set and CSP-compatible boot shaping; remote origins are limited to the selected deployment's API surfaces. Renderer startup must not wait on host-side native capability calls or local runtime processes beyond the bounded bootstrap sequence.
+- Native host bridge calls `MUST NOT` block the renderer main thread; long-running local operations are async with timeouts and progress/error states, and the renderer shell must paint its loading fallback before host capabilities resolve.
+- Cold start `SHOULD` be <= 3 s on the declared baseline hardware; first route interactive content, route transition, and frame/jank evidence follow `APP_PERFORMANCE_ARCHITECTURE_SPEC.md` §2 and §11. Auto-updates `SHOULD` use compressed/delta artifacts where supported and `MUST` preserve code-signing verification.
+- The host app and renderer `MUST` provide the same bundle-budget verification evidence as browser builds; host security baselines (Electron `contextIsolation`/`sandbox`, Tauri capabilities, Capacitor security defaults, CSP) remain enforced.
+
 ## 7. Config And Runtime Modes
 
 Desktop apps normally support more than one runtime mode.
@@ -669,6 +681,7 @@ Required verification for desktop architecture changes:
 | Capacitor config | Pinned provider reference and version floor, mandatory provider security defaults, plugin allow-list, bridge host plugin against the contract method table, `webDir`/`server.url` renderer binding, no development `server.url` in release config, scaffold thinness, and output directory are present and validated. |
 | Tablet config | iPadOS/Android config, signing references, large-screen behavior, safe-area handling, permissions/capabilities, and output artifact commands are present when enabled, and tablet targets declare the Tauri architecture only. |
 | Type and build | Changed packages pass typecheck and relevant build or smoke commands. |
+| Page-load performance | Evidence proves the hosted renderer follows the matched client root's route splitting/entry-budget/vendor-chunk/static-cycle rules, ships only production minified/hashed assets without public source maps, keeps bridge/local-runtime work off the main thread with async timeouts, and records cold-start/first-route/frame evidence on the declared baseline (`APP_PERFORMANCE_ARCHITECTURE_SPEC.md` §9, §11). |
 
 Suggested commands depend on the app, but every desktop app should define equivalents for:
 
@@ -715,3 +728,4 @@ pnpm --filter @sdkwork/<application-code>-pc-capacitor check:capacitor-config
 - [ ] Runtime config and directories follow `ENVIRONMENT_SPEC.md` and `RUNTIME_DIRECTORY_SPEC.md`.
 - [ ] Release builds do not hard-code localhost or developer-only paths, and no release configuration carries a development Capacitor `server.url`.
 - [ ] Verification covers package boundary, adapter ownership, SDK boundary, host boundary, host contract parity, config, and session behavior.
+- [ ] The renderer ships only production-split/hashed/precompressed assets, meets the matched entry budget, keeps host/local work off the main thread, and records cold-start/first-route evidence.

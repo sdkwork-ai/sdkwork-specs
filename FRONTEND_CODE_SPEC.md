@@ -1,8 +1,8 @@
 # Frontend Code Standard
 
-- Version: 2.1
+- Version: 2.2
 - Scope: React, PC browser UI, PC desktop renderer UI, H5 mobile React, Flutter UI, mini program UI, uni-app UI, uni-app x UI (`.uvue`, `vapor`/`vdom`), Unity UI, static web (pure HTML) UI, native Android UI, native iOS UI, native HarmonyOS UI, backend/admin UI, frontend services, state, i18n, and UI tests
-- Related: `CODE_STYLE_SPEC.md`, `NAMING_SPEC.md`, `APPLICATION_LAYERED_ARCHITECTURE_SPEC.md`, `FRONTEND_SPEC.md`, `UI_ARCHITECTURE_SPEC.md`, `ICON_SPEC.md`, `TAILWIND_CSS_INTEGRATION_SPEC.md`, `APP_CLIENT_ARCHITECTURE_ALIGNMENT_SPEC.md`, `APP_PC_ARCHITECTURE_SPEC.md`, `APP_H5_ARCHITECTURE_SPEC.md`, `FLUTTER_APP_MOBILE_ARCHITECTURE_SPEC.md`, `MINI_PROGRAM_APP_ARCHITECTURE_SPEC.md`, `ANDROID_APP_MOBILE_ARCHITECTURE_SPEC.md`, `IOS_APP_MOBILE_ARCHITECTURE_SPEC.md`, `HARMONY_APP_MOBILE_ARCHITECTURE_SPEC.md`, `UNIAPP_APP_ARCHITECTURE_SPEC.md`, `UNIAPP_X_APP_ARCHITECTURE_SPEC.md`, `UNITY_APP_ARCHITECTURE_SPEC.md`, `APP_STATIC_WEB_ARCHITECTURE_SPEC.md`, `APP_PC_REACT_UI_SPEC.md`, `APP_MOBILE_REACT_UI_SPEC.md`, `APP_FLUTTER_UI_SPEC.md`, `APP_MINI_PROGRAM_UI_SPEC.md`, `APP_ANDROID_NATIVE_UI_SPEC.md`, `APP_IOS_NATIVE_UI_SPEC.md`, `APP_HARMONY_NATIVE_UI_SPEC.md`, `BACKEND_UI_SPEC.md`, `TYPESCRIPT_CODE_SPEC.md`, `DART_CODE_SPEC.md`, `I18N_SPEC.md`, `TEST_SPEC.md`
+- Related: `CODE_STYLE_SPEC.md`, `NAMING_SPEC.md`, `APPLICATION_LAYERED_ARCHITECTURE_SPEC.md`, `FRONTEND_SPEC.md`, `UI_ARCHITECTURE_SPEC.md`, `ICON_SPEC.md`, `TAILWIND_CSS_INTEGRATION_SPEC.md`, `APP_CLIENT_ARCHITECTURE_ALIGNMENT_SPEC.md`, `APP_PC_ARCHITECTURE_SPEC.md`, `APP_H5_ARCHITECTURE_SPEC.md`, `FLUTTER_APP_MOBILE_ARCHITECTURE_SPEC.md`, `MINI_PROGRAM_APP_ARCHITECTURE_SPEC.md`, `ANDROID_APP_MOBILE_ARCHITECTURE_SPEC.md`, `IOS_APP_MOBILE_ARCHITECTURE_SPEC.md`, `HARMONY_APP_MOBILE_ARCHITECTURE_SPEC.md`, `UNIAPP_APP_ARCHITECTURE_SPEC.md`, `UNIAPP_X_APP_ARCHITECTURE_SPEC.md`, `UNITY_APP_ARCHITECTURE_SPEC.md`, `APP_STATIC_WEB_ARCHITECTURE_SPEC.md`, `APP_PC_REACT_UI_SPEC.md`, `APP_MOBILE_REACT_UI_SPEC.md`, `APP_FLUTTER_UI_SPEC.md`, `APP_MINI_PROGRAM_UI_SPEC.md`, `APP_ANDROID_NATIVE_UI_SPEC.md`, `APP_IOS_NATIVE_UI_SPEC.md`, `APP_HARMONY_NATIVE_UI_SPEC.md`, `BACKEND_UI_SPEC.md`, `TYPESCRIPT_CODE_SPEC.md`, `DART_CODE_SPEC.md`, `I18N_SPEC.md`, `PERFORMANCE_SPEC.md`, `APP_PERFORMANCE_ARCHITECTURE_SPEC.md`, `TEST_SPEC.md`
 
 This standard applies only when frontend, renderer, UI, React, Flutter, mini program UI, uni-app UI, uni-app x UI, Unity UI, static web UI, native Android/iOS/Harmony UI, or backend/admin UI code is touched. Application-wide UI-service-SDK dependency direction follows `APPLICATION_LAYERED_ARCHITECTURE_SPEC.md`.
 
@@ -114,21 +114,17 @@ Rules:
 
 ## 6. Performance
 
+`PERFORMANCE_SPEC.md` §4 and `APP_PERFORMANCE_ARCHITECTURE_SPEC.md` are the page-load and bundle budget authorities. This section states the code-level obligations.
+
 Rules:
 
-- `useMemo`/`useCallback` only where they measurably prevent re-render storms or unstable
-  dependency churn; do not sprinkle them by default. Profile before optimizing.
-- `React.memo` on expensive list items and stable presentational components; `MUST NOT` memo
-  components whose props change identity every render.
-- Lists beyond ~100 rows `MUST` virtualize (react-window or equivalent) when the list is
-  scrollable and data-driven.
-- Code splitting at route/page granularity; large charts, editors, and media viewers lazy-load.
-- Avoid layout thrash: batch state updates (`startTransition` for non-urgent updates), do not
-  read layout synchronously in a loop.
-- Debounce search/filter inputs that hit the network; cancel in-flight requests on unmount
-  (`AbortController`).
-- Bundle hygiene: no duplicate React copies, no huge dependency pulled into the entry chunk
-  without `import()` splitting; verify with the bundler analyzer in CI when budgets are set.
+- **Route-level splitting is mandatory**: every route/page module loads through dynamic `import()` / lazy route registration (`React.lazy`, router lazy loader, or framework equivalent). Entry and shell modules `MUST NOT` statically import route implementations, feature packages, admin/console SDK bundles, or feature runtime initialisers.
+- **Heavy dependencies stay lazy**: charts, rich editors/Markdown/syntax highlighters, PDF/office engines, 3D/WebGL, maps, media players/streaming libs, QR/barcode generators, WASM runtimes, and admin modules `MUST` load through dynamic import at the point of use, never through the entry or always-mounted shell. Import narrow subpaths/named exports; forbid `import * as` over large icon/UI libraries and full icon-pack barrels.
+- **Entry budget and bundler config**: PC/pad entries target `web-desktop` (initial JS <= 400 KiB gzip, CSS <= 48 KiB, total <= 448 KiB, largest chunk <= 160 KiB, <= 96 assets); H5 entries target `web-mobile` (<= 260/40/300/150/64); dedicated transaction entries target `transactional` (<= 120/10/130/32/32) and must not preload framework/console chunks. Configure explicit shared vendor chunks, leave lazy route chunks to the bundler, and fail the build on static chunk cycles. Every web build `MUST` run a bundle budget gate (`audit-web-app-bundle-budget.mjs` or stricter local equivalent) and `check-app-performance-standard.mjs`.
+- **No oversized payloads on first paint**: images follow sizing/lazy/format rules (dimensions/aspect-ratio, `loading="lazy"` below fold, at most one `fetchpriority="high"` LCP image, modern responsive formats); fonts use system stacks or self-hosted WOFF2 subsets with `font-display: swap`; no large base64 inline assets; media players/previews lazy-load.
+- **Runtime**: `useMemo`/`useCallback` only where they measurably prevent re-render storms or unstable dependency churn; `React.memo` on expensive list items and stable presentational components, never on props that change identity every render. Lists beyond ~100 rows `MUST` virtualize and use server pagination. Avoid layout thrash: batch state updates (`startTransition` for non-urgent updates), do not read layout synchronously in a loop. Debounce search/filter inputs that hit the network; cancel in-flight requests on unmount (`AbortController`); deduplicate/single-flight session and token refresh; bounded jittered retries only for safe operations; respect `429`/`Retry-After`; pause polling/streams offscreen/hidden.
+- **Bundle hygiene**: no duplicate React copies; no huge dependency pulled into the entry chunk without `import()` splitting; side-effect-free package metadata where verified; verify entry graph initial assets with the budget gate, not only the total `dist/` size. A build that exceeds budget, emits no lazy route chunks, or ships public source maps fails verification.
+- **Security**: render user content safely (no `dangerouslySetInnerHTML` with untrusted content), no `eval`/`new Function`, no secrets/tokens/source maps in artifacts, third-party scripts declared and SRI-protected (`SECURITY_SPEC.md` §4, `APP_PERFORMANCE_ARCHITECTURE_SPEC.md` §10).
 
 ## 7. UX And Accessibility
 
@@ -259,6 +255,7 @@ Rules:
 - Visual or browser verification is required for substantial UI changes when a runnable app exists.
 - Tailwind integration changes `MUST` run `check-tailwind-integration.mjs`.
 - Adaptive Web PC/H5 Vite builds `MUST` pass `check-browser-dist-layout.mjs`.
+- Browser client roots `MUST` pass `check-app-performance-standard.mjs` and the built entry-graph bundle budget gate (`audit-web-app-bundle-budget.mjs` or stricter local equivalent) for every HTML entry (`APP_PERFORMANCE_ARCHITECTURE_SPEC.md` §11).
 - React hook-rule and accessibility linting `MUST` be clean (`react-hooks`,
   `jsx-a11y` per repository baseline).
 
@@ -271,6 +268,7 @@ Rules:
 - [ ] Text, errors, and permissions are surfaced intentionally.
 - [ ] Package family naming and SDK surface checks pass.
 - [ ] PC/H5 `outDir` uses `dist/{standalone,cloud}/{dev,test,staging,prod}` (`check-browser-dist-layout.mjs`).
+- [ ] First route meets its page-class entry budget; every route is a dynamic import boundary; heavy libraries/admin SDKs/feature barrels are not statically reachable from the entry; the bundle budget and static performance gates pass.
 - [ ] React hooks rules are clean; no index keys on reorderable lists; error boundaries present.
 - [ ] Accessibility: interactive elements have accessible names and keyboard behavior; color is
       not the only signal.

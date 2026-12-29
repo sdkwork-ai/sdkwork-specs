@@ -1,8 +1,8 @@
 # Unity App Architecture Standard
 
-- Version: 1.0
+- Version: 1.1
 - Scope: SDKWork Unity application roots for games and interactive 3D/2D clients, UPM package taxonomy with Assembly Definitions, scene/prefab/asset ownership, generated C# app SDK integration, Unity host adapters, mobile/standalone/WebGL/mini-game delivery, and cross-client route alignment
-- Related: `APP_CLIENT_ARCHITECTURE_ALIGNMENT_SPEC.md`, `APPLICATION_SPEC.md`, `NAMING_SPEC.md`, `APP_SDK_INTEGRATION_SPEC.md`, `FRONTEND_SPEC.md`, `UI_ARCHITECTURE_SPEC.md`, `MODULE_SPEC.md`, `COMPONENT_SPEC.md`, `SDK_SPEC.md`, `SDK_WORKSPACE_GENERATION_SPEC.md`, `IAM_LOGIN_INTEGRATION_SPEC.md`, `CONFIG_SPEC.md`, `ENVIRONMENT_SPEC.md`, `APP_MANIFEST_SPEC.md`, `I18N_SPEC.md`, `SECURITY_SPEC.md`, `PRIVACY_SPEC.md`, `TEST_SPEC.md`
+- Related: `APP_CLIENT_ARCHITECTURE_ALIGNMENT_SPEC.md`, `APPLICATION_SPEC.md`, `NAMING_SPEC.md`, `APP_SDK_INTEGRATION_SPEC.md`, `FRONTEND_SPEC.md`, `UI_ARCHITECTURE_SPEC.md`, `MODULE_SPEC.md`, `COMPONENT_SPEC.md`, `SDK_SPEC.md`, `SDK_WORKSPACE_GENERATION_SPEC.md`, `IAM_LOGIN_INTEGRATION_SPEC.md`, `CONFIG_SPEC.md`, `ENVIRONMENT_SPEC.md`, `APP_MANIFEST_SPEC.md`, `I18N_SPEC.md`, `SECURITY_SPEC.md`, `PRIVACY_SPEC.md`, `PERFORMANCE_SPEC.md`, `APP_PERFORMANCE_ARCHITECTURE_SPEC.md`, `TEST_SPEC.md`
 
 This standard defines the application-root architecture for SDKWork Unity clients: games, simulations, digital twins, and interactive 3D/2D product surfaces delivered as mobile app packages (`APP_ANDROID`, `APP_IOS`), desktop standalone packages (`DESKTOP_WINDOWS`, `DESKTOP_MACOS`, `DESKTOP_LINUX`), WebGL (`WEB`), or platform mini-game packages (`MP_WEIXIN_GAME` and related `MP_*_GAME` values).
 
@@ -265,6 +265,18 @@ Rules:
 - Mini-game delivery (WebGL converted to platform mini-game packages) additionally follows the platform package rules of `MINI_PROGRAM_APP_ARCHITECTURE_SPEC.md` section 10 for `MP_*_GAME` platforms, including platform package-size budgets.
 - Unity version, render pipeline, and UPM dependency versions are pinned per root and recorded in release evidence.
 
+### 9.1 First-Scene And Asset Loading Performance
+
+`APP_PERFORMANCE_ARCHITECTURE_SPEC.md` and `PERFORMANCE_SPEC.md` §4 are the authorities; Unity roots apply them as follows.
+
+Rules:
+
+- The bootstrap scene `MUST` be minimal: only bootstrap/composition, loading UI, and the first-screen route. Business scenes, UI packs, textures, audio, and large addressable content `MUST` load on demand through Addressables/asset bundles with async loading and progress/error states; the boot scene `MUST NOT` preload all feature bundles.
+- Release builds `MUST` use IL2CPP/managed stripping, shader-variant stripping, per-platform texture compression, unused-asset/resource trimming, and compressed asset bundles where supported. Large media/editor/chart/3D content stays out of the first-screen graph.
+- Scene/route transitions `MUST` be measured on the declared target hardware baseline: first interactive content should appear within the declared startup budget (mid-tier mobile p75 <= 2.0 s where applicable; desktop <= 3 s cold), scene/route transition <= 300 ms loading overhead, and frame work within 16.7 ms (60 fps) with jank frames < 5%.
+- Object pooling, LODs, occlusion/culling, texture atlas/sprite batching, and bounded GC allocations apply to interactive scenes; avoid per-frame allocations and synchronous `Resources.Load` in hot paths.
+- Network/session rules follow `PERFORMANCE_SPEC.md` §4.3 (timeouts, bounded jittered retries, single-flight token refresh, P0 cache/invalidation, paginated lists). Mini-game delivery follows `MINI_PROGRAM_APP_ARCHITECTURE_SPEC.md` package-size budgets.
+
 ## 10. Standard Commands
 
 Unity roots should provide Unity CLI batch-mode equivalents and pnpm aliases:
@@ -316,6 +328,7 @@ Required verification for Unity architecture changes:
 | Route alignment | Tests prove scene/address keys map to shared route ids and align with cross-client route metadata where workflows match. |
 | Config boundary | Tests prove exactly one validated runtime-env profile is projected per build and host config stays secret-free. |
 | Release preflight | Checks validate signing references, store metadata, icons/screenshots, checksums/SBOM/provenance, and secret absence in build evidence. |
+| Page-load performance | Evidence proves a minimal bootstrap scene, Addressables/on-demand feature/asset loading, release stripping/texture compression/resource trimming, first-scene/transition/frame measurements on target hardware, and mini-game package-size compliance where delivered (`APP_PERFORMANCE_ARCHITECTURE_SPEC.md` §9, §11). |
 
 Acceptance checklist:
 
@@ -326,4 +339,5 @@ Acceptance checklist:
 - [ ] Tokens persist only through secure storage; engine/platform behavior uses typed host adapters.
 - [ ] Scene keys map to shared route ids where workflows match other client roots.
 - [ ] Config, manifest, and release metadata are separated and secret-free.
+- [ ] Bootstrap scene is minimal; unopened feature/asset bundles load on demand; release stripping/compression and startup/scene-load/frame evidence are recorded.
 - [ ] Unity edit-mode/play-mode tests or batch-mode equivalents pass for touched packages.

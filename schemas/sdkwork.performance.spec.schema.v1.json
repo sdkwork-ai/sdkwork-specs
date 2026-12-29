@@ -1,0 +1,94 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sdkwork.com/schemas/sdkwork.performance.spec.schema.v1.json",
+  "title": "SDKWork Application Performance Specification v1",
+  "description": "Machine contract for APP_PERFORMANCE_ARCHITECTURE_SPEC.md and PERFORMANCE_SPEC.md section 4. Declares the app page-load contract at specs/performance.spec.json: page classes, entry budgets, lazy boundaries, and verification commands.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "applicationCode", "entries"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "schemaVersion": { "const": 1 },
+    "applicationCode": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+    },
+    "entries": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "kind", "pageClass", "runtimeTargets"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
+          },
+          "kind": {
+            "enum": [
+              "browser-entry",
+              "native-route",
+              "mini-program-package",
+              "flutter-route",
+              "desktop-renderer",
+              "unity-scene"
+            ]
+          },
+          "pageClass": {
+            "enum": [
+              "web-desktop",
+              "web-mobile",
+              "transactional",
+              "static-web",
+              "admin-dense",
+              "native-mobile",
+              "desktop",
+              "mini-program",
+              "unity"
+            ]
+          },
+          "runtimeTargets": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "html": {
+            "type": "string",
+            "description": "HTML entry relative to the app root dist directory, for browser-entry kind."
+          },
+          "budget": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "initialJsGzipBytes": { "type": "integer", "minimum": 1 },
+              "initialCssGzipBytes": { "type": "integer", "minimum": 1 },
+              "initialTotalGzipBytes": { "type": "integer", "minimum": 1 },
+              "largestInitialChunkGzipBytes": { "type": "integer", "minimum": 1 },
+              "initialAssetCount": { "type": "integer", "minimum": 1 },
+              "minLazyRouteChunks": { "type": "integer", "minimum": 0 }
+            }
+          },
+          "lazyBoundaries": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "gateCommand": {
+            "type": "string",
+            "minLength": 1
+          },
+          "evidence": {
+            "oneOf": [
+              { "type": "string", "minLength": 1 },
+              {
+                "type": "array",
+                "items": { "type": "string", "minLength": 1 }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

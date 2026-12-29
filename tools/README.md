@@ -252,9 +252,11 @@ Rules:
   Its `alignment` object contains clean, hash-guarded targets for
   `align-agents-progressive-loading.mjs`; dirty or unsafe candidates remain in
   `alignment.deferred` with a reason.
-- `align-agents-pagination-standard.mjs` inserts or refreshes the
-  `## List And Search Pagination` section in repository `AGENTS.md` files per
-  `PAGINATION_SPEC.md` and `AGENTS_SPEC.md`.
+- `align-agents-pagination-standard.mjs` inserts or refreshes the managed
+  anti-N+1 list query block (`## List And Search Pagination`) in repository
+  `AGENTS.md` files per `LIST_QUERY_SPEC.md`, `PAGINATION_SPEC.md`, and
+  `AGENTS_SPEC.md`; `sync-agent-list-query-standard.mjs` is the workspace-wide
+  apply/check tool for that block.
 - `check-api-operation-patterns.mjs` validates SDKWork-owned custom OpenAPI
   operations against `API_SPEC.md` section 15.4: operationId action alignment,
   create `201`, update `200`, delete `204` without JSON bodies, command/bulk

@@ -1,8 +1,8 @@
 # App Client Architecture Alignment Standard
 
-- Version: 1.3
+- Version: 1.4
 - Scope: cross-client application architecture alignment for SDKWork PC, pad/tablet, H5/mobile React, Flutter, mini program, uni-app, uni-app x (`vapor`/`vdom`), Unity, static web (pure HTML), native Android, native iOS, native HarmonyOS, backend/admin UI, and future client roots
-- Related: `COMPOSABLE_ARCHITECTURE_SPEC.md`, `APPLICATION_SPEC.md`, `APP_COMPOSITION_SPEC.md`, `NAMING_SPEC.md`, `APP_MANIFEST_SPEC.md`, `APP_SDK_INTEGRATION_SPEC.md`, `APP_PC_ARCHITECTURE_SPEC.md`, `APP_PAD_ARCHITECTURE_SPEC.md`, `APP_H5_ARCHITECTURE_SPEC.md`, `FLUTTER_APP_MOBILE_ARCHITECTURE_SPEC.md`, `MINI_PROGRAM_APP_ARCHITECTURE_SPEC.md`, `ANDROID_APP_MOBILE_ARCHITECTURE_SPEC.md`, `IOS_APP_MOBILE_ARCHITECTURE_SPEC.md`, `HARMONY_APP_MOBILE_ARCHITECTURE_SPEC.md`, `UNIAPP_APP_ARCHITECTURE_SPEC.md`, `UNIAPP_X_APP_ARCHITECTURE_SPEC.md`, `UNITY_APP_ARCHITECTURE_SPEC.md`, `APP_STATIC_WEB_ARCHITECTURE_SPEC.md`, `MODULE_SPEC.md`, `COMPONENT_SPEC.md`, `FRONTEND_SPEC.md`, `UI_ARCHITECTURE_SPEC.md`, `ICON_SPEC.md`, `APP_PC_REACT_UI_SPEC.md`, `APP_MOBILE_REACT_UI_SPEC.md`, `APP_FLUTTER_UI_SPEC.md`, `APP_MINI_PROGRAM_UI_SPEC.md`, `APP_ANDROID_NATIVE_UI_SPEC.md`, `APP_IOS_NATIVE_UI_SPEC.md`, `APP_HARMONY_NATIVE_UI_SPEC.md`, `BACKEND_UI_SPEC.md`, `CONFIG_SPEC.md`, `ENVIRONMENT_SPEC.md`, `I18N_SPEC.md`, `SECURITY_SPEC.md`, `TEST_SPEC.md`
+- Related: `COMPOSABLE_ARCHITECTURE_SPEC.md`, `APPLICATION_SPEC.md`, `APP_COMPOSITION_SPEC.md`, `NAMING_SPEC.md`, `APP_MANIFEST_SPEC.md`, `APP_SDK_INTEGRATION_SPEC.md`, `APP_PC_ARCHITECTURE_SPEC.md`, `APP_PAD_ARCHITECTURE_SPEC.md`, `APP_H5_ARCHITECTURE_SPEC.md`, `FLUTTER_APP_MOBILE_ARCHITECTURE_SPEC.md`, `MINI_PROGRAM_APP_ARCHITECTURE_SPEC.md`, `ANDROID_APP_MOBILE_ARCHITECTURE_SPEC.md`, `IOS_APP_MOBILE_ARCHITECTURE_SPEC.md`, `HARMONY_APP_MOBILE_ARCHITECTURE_SPEC.md`, `UNIAPP_APP_ARCHITECTURE_SPEC.md`, `UNIAPP_X_APP_ARCHITECTURE_SPEC.md`, `UNITY_APP_ARCHITECTURE_SPEC.md`, `APP_STATIC_WEB_ARCHITECTURE_SPEC.md`, `MODULE_SPEC.md`, `COMPONENT_SPEC.md`, `FRONTEND_SPEC.md`, `UI_ARCHITECTURE_SPEC.md`, `ICON_SPEC.md`, `APP_PC_REACT_UI_SPEC.md`, `APP_MOBILE_REACT_UI_SPEC.md`, `APP_FLUTTER_UI_SPEC.md`, `APP_MINI_PROGRAM_UI_SPEC.md`, `APP_ANDROID_NATIVE_UI_SPEC.md`, `APP_IOS_NATIVE_UI_SPEC.md`, `APP_HARMONY_NATIVE_UI_SPEC.md`, `BACKEND_UI_SPEC.md`, `CONFIG_SPEC.md`, `ENVIRONMENT_SPEC.md`, `I18N_SPEC.md`, `SECURITY_SPEC.md`, `PERFORMANCE_SPEC.md`, `APP_PERFORMANCE_ARCHITECTURE_SPEC.md`, `TEST_SPEC.md`
 - Changelog v1.3: add section 7.1, the mobile bottom-navigation destination budget — a bottom tab bar renders at most five destinations including the account destination, a sixth destination or a "more" overflow tab is forbidden, and the tab set is one cross-client contract.
 
 This standard defines the common client architecture contract that keeps SDKWork application roots readable, composable, and aligned across PC, pad/tablet, H5/Capacitor, Flutter, mini program, uni-app, uni-app x, native Android, native iOS, native HarmonyOS, and future client surfaces. Cross-stack layer roles, component ports, and package composition closure follow `COMPOSABLE_ARCHITECTURE_SPEC.md`.
@@ -119,6 +119,16 @@ process `[app_roots]` owns roots (`SDKWORK_WEBSERVER_SPEC.md` §13.6).
    `standalone` is the default.
 
 Native / mini-program roots are additive and do not replace the PC/H5 pair. A pad root is a native tablet packaging root and is not a third browser surface; browser access from tablets continues to resolve through the PC/H5 Adaptive Web pair.
+
+### 2.2.1 Cross-Client Page-Load Performance Baseline
+
+Every client root is subject to the same page-load architecture rules (`APP_PERFORMANCE_ARCHITECTURE_SPEC.md`) regardless of technology:
+
+- First screen `MUST NOT` load assets/code for unopened features; routes/pages are split boundaries; heavy libraries and admin bundles are on-demand.
+- Browser entries follow the page-class byte budgets in `PERFORMANCE_SPEC.md` §4.1 (`web-desktop`, `web-mobile`, `transactional`, `static-web`, `admin-dense`) measured from the built HTML initial graph.
+- Non-browser roots follow the native/mini-program/desktop/Unity first-screen, package-size, lazy-loading, and startup budgets in `APP_PERFORMANCE_ARCHITECTURE_SPEC.md` §2, §9 (for example mini-program root package <= 1.5 MiB target with subpackages; Flutter deferred components; Android/iOS/Harmony lazy modules + release shrinking; Unity Addressables/minimal boot scene).
+- Web-producing roots `MUST` ship and run a bundle-budget gate and pass the shared static performance gate (`check-app-performance-standard.mjs`, `audit-web-app-bundle-budget.mjs`, or stricter equivalent); all roots record first-screen/startup evidence in `specs/performance.spec.json` or equivalent.
+- Production delivery keeps the security baseline (`SECURITY_SPEC.md` §4, `APP_PERFORMANCE_ARCHITECTURE_SPEC.md` §10): CSP/HSTS/security headers, SRI for declared third-party resources, no public source maps, no secrets in artifacts.
 
 ### 2.3 Industry Pattern Coverage Registry
 

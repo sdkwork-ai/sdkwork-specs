@@ -1,8 +1,8 @@
 # Static Web (Pure HTML) Application Architecture Standard
 
-- Version: 1.0
+- Version: 1.1
 - Scope: SDKWork pure-HTML/static web application roots built from framework-free HTML, CSS, and vanilla ES modules, content-only page-group packages, Adaptive Web static delivery (`<share>/web/static/` and the optional `deployments/webserver/static/` fallback), public runtime config, static i18n pages, and cross-client route alignment
-- Related: `APP_CLIENT_ARCHITECTURE_ALIGNMENT_SPEC.md`, `APPLICATION_SPEC.md`, `NAMING_SPEC.md`, `APP_SDK_INTEGRATION_SPEC.md`, `FRONTEND_SPEC.md`, `UI_ARCHITECTURE_SPEC.md`, `FRONTEND_CODE_SPEC.md`, `TYPESCRIPT_CODE_SPEC.md`, `MODULE_SPEC.md`, `COMPONENT_SPEC.md`, `SDK_SPEC.md`, `CONFIG_SPEC.md`, `ENVIRONMENT_SPEC.md`, `APP_MANIFEST_SPEC.md`, `SDKWORK_DEPLOY_SPEC.md`, `SDKWORK_WEBSERVER_SPEC.md`, `NGINX_SPEC.md`, `RUNTIME_DIRECTORY_SPEC.md`, `I18N_SPEC.md`, `SECURITY_SPEC.md`, `PRIVACY_SPEC.md`, `TEST_SPEC.md`
+- Related: `APP_CLIENT_ARCHITECTURE_ALIGNMENT_SPEC.md`, `APPLICATION_SPEC.md`, `NAMING_SPEC.md`, `APP_SDK_INTEGRATION_SPEC.md`, `FRONTEND_SPEC.md`, `UI_ARCHITECTURE_SPEC.md`, `FRONTEND_CODE_SPEC.md`, `TYPESCRIPT_CODE_SPEC.md`, `MODULE_SPEC.md`, `COMPONENT_SPEC.md`, `SDK_SPEC.md`, `CONFIG_SPEC.md`, `ENVIRONMENT_SPEC.md`, `APP_MANIFEST_SPEC.md`, `SDKWORK_DEPLOY_SPEC.md`, `SDKWORK_WEBSERVER_SPEC.md`, `NGINX_SPEC.md`, `RUNTIME_DIRECTORY_SPEC.md`, `I18N_SPEC.md`, `SECURITY_SPEC.md`, `PRIVACY_SPEC.md`, `PERFORMANCE_SPEC.md`, `APP_PERFORMANCE_ARCHITECTURE_SPEC.md`, `TEST_SPEC.md`
 
 This standard defines the application-root architecture for SDKWork static web clients: landing/marketing pages, help and documentation pages, status/error/fallback pages, download pages, and other framework-free HTML surfaces delivered as prebuilt static files. It is the root standard for the Adaptive Web "static fallback" surface (`APP_CLIENT_ARCHITECTURE_ALIGNMENT_SPEC.md` section 2.1: `<share>/web/static/`).
 
@@ -178,6 +178,18 @@ Rules:
 - `agent.app.config.json` uses `runtime.family = "web"`, `runtime.framework = "static-html"`, `clientArchitectures = ["static-web"]`, and `publish.platforms = ["WEB"]`.
 - Security headers (CSP, `X-Content-Type-Options`, referrer policy) are declared in webserver config; the root's markup must be CSP-compatible: no inline event handler attributes for logic, no `eval`, and documented nonces/hashes for required inline blocks.
 
+### 7.1 Page Performance, Delivery, And Security Baseline
+
+`APP_PERFORMANCE_ARCHITECTURE_SPEC.md` and `PERFORMANCE_SPEC.md` §4 are the authorities; static web roots apply them as follows.
+
+Rules:
+
+- Static pages follow the `static-web` page class: primary content is readable without JavaScript; when JavaScript is used, initial JS is <= 50 KiB gzip, initial CSS <= 60 KiB gzip, total initial <= 110 KiB gzip, largest initial chunk <= 50 KiB gzip, and initial assets <= 24. A page `MUST NOT` load a SPA framework bundle or large library for static content.
+- Page-group scripts/CSS `MUST` be split per page group and loaded only by the pages that need them (deferred ES modules, no blocking third-party scripts in `<head>`). Shared layout/bootstrap scripts stay small and cacheable; content-only pages `MUST NOT` import feature groups' heavy scripts.
+- Images/fonts/media `MUST` follow `PERFORMANCE_SPEC.md` §4.3: intrinsic dimensions/aspect ratio, responsive modern formats, `loading="lazy"` below the fold, at most one `fetchpriority="high"` LCP image, WOFF2 subset fonts with `font-display: swap`, no oversized base64 payloads.
+- Production output `MUST` emit content-hashed assets with `.gz`/`.br` sidecars (payloads >= 1 KiB) or declare equivalent edge compression, serve immutable assets long-term, serve HTML/runtime config with revalidation/no-store, and publish no public source maps. `SDKWORK_WEBSERVER_SPEC.md`/edge owns CSP, HSTS, `nosniff`, referrer policy, and compression headers; the root `MUST` remain CSP-compatible (no inline event handlers, no `eval`, declared SRI-protected third-party resources only).
+- The build `SHOULD` run a bundle/page-size budget check against the `static-web` class (using `tools/audit-web-app-bundle-budget.mjs` or equivalent) and verify the no-JS content baseline for representative pages.
+
 ## 8. Standard Commands
 
 ```text
@@ -213,6 +225,7 @@ Required verification for static web architecture changes:
 | Route alignment | Tests prove route metadata follows the shared route id format, generates sitemap/canonical entries, and aligns with other client roots where applicable. |
 | i18n | Tests prove locale fragments split by page and locale-prefixed output is generated, not hand-duplicated. |
 | Progressive function | Checks prove primary content is visible without JavaScript for representative pages. |
+| Page-load performance | Budget evidence proves the `static-web` class entry limits per page/group (no SPA framework bundle), deferred/per-group scripts and CSS, optimized images/fonts, content-hashed assets with precompressed sidecars or declared edge compression, and CSP-compatible security headers/markup (`APP_PERFORMANCE_ARCHITECTURE_SPEC.md` §9, §11). |
 | Output layout | Build evidence proves `dist/<profile>/<envAlias>/` layout and successful install mapping to `<share>/web/static/`. |
 
 Acceptance checklist:
@@ -224,4 +237,5 @@ Acceptance checklist:
 - [ ] Data comes from build-time content, public runtime config, or approved public/open-api clients only.
 - [ ] Route ids align with other client architectures where page identities match.
 - [ ] Build output uses `dist/<profile>/<envAlias>/` and deploys to `<share>/web/static/` secret-free.
+- [ ] Pages meet the `static-web` entry budget with per-group script/CSS splitting, optimized media, hashed/precompressed assets, and CSP-compatible delivery.
 - [ ] Verification evidence is recorded before completion.

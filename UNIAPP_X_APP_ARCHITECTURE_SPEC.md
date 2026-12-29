@@ -1,8 +1,8 @@
 # uni-app x Application Root Architecture Standard
 
-- Version: 1.0
+- Version: 1.1
 - Scope: SDKWork uni-app x application roots (`apps/sdkwork-<application-code>-uniappx/`), the `vapor` (蒸汽模式) and `vdom` (非蒸汽模式) Vue modes, `.uvue` page and component ownership, `pages.json` route projection, generated TypeScript app/backend SDK integration, `uni.*`/UTS host adapters, HBuilderX-based packaging, and cross-client route alignment
-- Related: `APP_CLIENT_ARCHITECTURE_ALIGNMENT_SPEC.md`, `APPLICATION_SPEC.md`, `NAMING_SPEC.md`, `APP_SDK_INTEGRATION_SPEC.md`, `UNIAPP_APP_ARCHITECTURE_SPEC.md`, `MINI_PROGRAM_APP_ARCHITECTURE_SPEC.md`, `FRONTEND_SPEC.md`, `UI_ARCHITECTURE_SPEC.md`, `ICON_SPEC.md`, `FRONTEND_CODE_SPEC.md`, `TYPESCRIPT_CODE_SPEC.md`, `MODULE_SPEC.md`, `COMPONENT_SPEC.md`, `SDK_SPEC.md`, `SDK_WORKSPACE_GENERATION_SPEC.md`, `IAM_LOGIN_INTEGRATION_SPEC.md`, `CONFIG_SPEC.md`, `ENVIRONMENT_SPEC.md`, `APP_MANIFEST_SPEC.md`, `APP_ASSETS_SPEC.md`, `I18N_SPEC.md`, `SECURITY_SPEC.md`, `PRIVACY_SPEC.md`, `TEST_SPEC.md`
+- Related: `APP_CLIENT_ARCHITECTURE_ALIGNMENT_SPEC.md`, `APPLICATION_SPEC.md`, `NAMING_SPEC.md`, `APP_SDK_INTEGRATION_SPEC.md`, `UNIAPP_APP_ARCHITECTURE_SPEC.md`, `MINI_PROGRAM_APP_ARCHITECTURE_SPEC.md`, `FRONTEND_SPEC.md`, `UI_ARCHITECTURE_SPEC.md`, `ICON_SPEC.md`, `FRONTEND_CODE_SPEC.md`, `TYPESCRIPT_CODE_SPEC.md`, `MODULE_SPEC.md`, `COMPONENT_SPEC.md`, `SDK_SPEC.md`, `SDK_WORKSPACE_GENERATION_SPEC.md`, `IAM_LOGIN_INTEGRATION_SPEC.md`, `CONFIG_SPEC.md`, `ENVIRONMENT_SPEC.md`, `APP_MANIFEST_SPEC.md`, `APP_ASSETS_SPEC.md`, `I18N_SPEC.md`, `SECURITY_SPEC.md`, `PRIVACY_SPEC.md`, `PERFORMANCE_SPEC.md`, `APP_PERFORMANCE_ARCHITECTURE_SPEC.md`, `TEST_SPEC.md`
 
 This standard defines the application-root architecture for SDKWork uni-app x clients. A uni-app x root is one HBuilderX-managed project that ships `.uvue` pages and projects to multiple delivery targets: App (`APP_ANDROID`, `APP_IOS`, `APP_HARMONY`), mini programs (`MP_WEIXIN`, `MP_ALIPAY`, and other `MP_*` profiles), and Web (`H5`, `WEB`).
 
@@ -358,6 +358,17 @@ export interface UniappxRoutePlacement {
 - uni-app x UI is touch-first, safe-area-aware, rpx-based, and package-size-conscious. It must not import desktop-only components, browser DOM-only helpers on mini program targets, or Node-only libraries.
 - The visual language and route identity stay the same across `vapor` and `vdom`; mode differences are rendering internals, never layout or behavior forks.
 
+### 11.1 First-Screen, Subpackage, And Performance Budgets
+
+`APP_PERFORMANCE_ARCHITECTURE_SPEC.md` and `PERFORMANCE_SPEC.md` §4 are the authorities; uni-app x roots apply them per target.
+
+Rules:
+
+- Mini program targets (`MP_*`) `MUST` apply the mini-program package rules: root package only for startup/tab/auth/callback pages (target <= 1.5 MiB under the platform 2 MiB limit), non-startup capabilities in projected `subPackages` within platform limits, lazy component/code loading where supported, no full-subpackage preload, and no large base64/root assets (`MINI_PROGRAM_APP_ARCHITECTURE_SPEC.md` §5.1).
+- Web/H5 targets `MUST` meet the web entry budgets (`web-mobile` <= 260 KiB JS gzip / 40 KiB CSS gzip / 300 KiB total / 150 KiB largest chunk / 64 assets; `web-desktop` <= 400/48/448/160/96) with lazy route/page loading and no forbidden heavy library in the startup graph.
+- App targets (`APP_ANDROID`, `APP_IOS`, `APP_HARMONY`) `MUST` keep the first page light: lazy route construction, deferred heavy feature initialisation, optimized local images, no unopened feature assets in the startup graph, and first-render/transition/jank evidence on the declared baseline (first interactive content p75 <= 2.0 s, transition <= 300 ms, jank frames < 5%).
+- The selected `vapor`/`vdom` mode `MUST NOT` change the package/splitting architecture or reintroduce eager feature imports; performance evidence is recorded per delivered target in the app performance contract (`specs/performance.spec.json` or equivalent).
+
 ## 12. Config, Mode Evidence, Build, And Release
 
 Rules:
@@ -429,6 +440,7 @@ Required verification for uni-app x architecture changes:
 | Route alignment | Static checks prove route ids follow the shared format and align with other client roots where applicable. |
 | Config boundary | Tests prove env and host config templates are non-secret and reject private keys, tokens, API keys, database URLs, and private endpoints. |
 | Build evidence | Release evidence records mode, HBuilderX version, view-layer compilation target, target runtime classification, and minimum-version compliance. |
+| Page-load performance | Per-target evidence proves mini-program root/subpackage budgets, Web/H5 entry-graph budgets with lazy routes and no forbidden heavy entry imports, App startup/lazy-feature evidence, and recorded first-render/startup measurements in both declared mode expectations (`APP_PERFORMANCE_ARCHITECTURE_SPEC.md` §9, §11). |
 
 Acceptance checklist:
 
@@ -444,6 +456,7 @@ Acceptance checklist:
 - [ ] Route ids align with other client architectures where workflows match.
 - [ ] Shared components come from `sdkwork-appbase` / `sdkwork-iam`, not application-local forks.
 - [ ] Config, manifest, platform package metadata, and release files are secret-free.
+- [ ] First-screen performance budgets pass per target (mini-program subpackages, Web/H5 entry graph, App startup assets) with lazy route/feature loading and no unopened heavy assets in the startup graph.
 - [ ] Verification evidence is recorded before completion.
 
 ## 15. Migration From uni-app And From VDOM

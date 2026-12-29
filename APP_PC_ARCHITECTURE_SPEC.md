@@ -1,8 +1,8 @@
 # PC Application Architecture Standard
 
-- Version: 1.2
+- Version: 1.3
 - Scope: SDKWork PC application roots that support PC browser web, desktop, and large-screen tablet native packaging, including app modules, user-facing console modules, internal admin modules, shared renderer packages, one host package per desktop architecture (Tauri, Electron, Capacitor), and iPadOS/Android tablet runtime/package targets
-- Related: `SDKWORK_WORKSPACE_SPEC.md`, `PNPM_SCRIPT_SPEC.md`, `APPLICATION_SPEC.md`, `NAMING_SPEC.md`, `APP_MANIFEST_SPEC.md`, `APP_SDK_INTEGRATION_SPEC.md`, `APP_PAD_ARCHITECTURE_SPEC.md`, `APP_PC_REACT_UI_SPEC.md`, `DESKTOP_APP_ARCHITECTURE_SPEC.md`, `FRONTEND_SPEC.md`, `UI_ARCHITECTURE_SPEC.md`, `ICON_SPEC.md`, `BACKEND_UI_SPEC.md`, `MODULE_SPEC.md`, `COMPONENT_SPEC.md`, `SDK_SPEC.md`, `SDK_WORKSPACE_GENERATION_SPEC.md`, `IAM_LOGIN_INTEGRATION_SPEC.md`, `CONFIG_SPEC.md`, `ENVIRONMENT_SPEC.md`, `RUNTIME_DIRECTORY_SPEC.md`, `SECURITY_SPEC.md`, `TEST_SPEC.md`
+- Related: `SDKWORK_WORKSPACE_SPEC.md`, `PNPM_SCRIPT_SPEC.md`, `APPLICATION_SPEC.md`, `NAMING_SPEC.md`, `APP_MANIFEST_SPEC.md`, `APP_SDK_INTEGRATION_SPEC.md`, `APP_PAD_ARCHITECTURE_SPEC.md`, `APP_PC_REACT_UI_SPEC.md`, `DESKTOP_APP_ARCHITECTURE_SPEC.md`, `FRONTEND_SPEC.md`, `UI_ARCHITECTURE_SPEC.md`, `ICON_SPEC.md`, `BACKEND_UI_SPEC.md`, `MODULE_SPEC.md`, `COMPONENT_SPEC.md`, `SDK_SPEC.md`, `SDK_WORKSPACE_GENERATION_SPEC.md`, `IAM_LOGIN_INTEGRATION_SPEC.md`, `CONFIG_SPEC.md`, `ENVIRONMENT_SPEC.md`, `RUNTIME_DIRECTORY_SPEC.md`, `SECURITY_SPEC.md`, `PERFORMANCE_SPEC.md`, `APP_PERFORMANCE_ARCHITECTURE_SPEC.md`, `TEST_SPEC.md`
 
 This standard defines the application-root architecture for SDKWork PC applications. A PC application is one application root that can run as a browser web application and, when required, as a desktop or large-screen tablet native application through one or more per-architecture native host packages.
 
@@ -634,6 +634,20 @@ Rules:
 - Admin route guards `MUST` enforce internal staff/operator permissions and audit-sensitive transitions.
 - Console route guards `MUST` enforce customer/tenant/app-owner permissions and must not grant internal staff permissions by route naming alone.
 
+### 9.1 Page-Load, Splitting, And Performance Architecture
+
+`APP_PERFORMANCE_ARCHITECTURE_SPEC.md` and `PERFORMANCE_SPEC.md` §4 are the authorities; this section states the PC-root obligations.
+
+Rules:
+
+- The first route (home/landing/sign-in) `MUST` meet the `web-desktop` entry budget (`PERFORMANCE_SPEC.md` §4.1): initial JS <= 400 KiB gzip, CSS <= 48 KiB gzip, total <= 448 KiB gzip, largest initial chunk <= 160 KiB gzip, initial assets <= 96. Dedicated transactional entries use the `transactional` budget and framework-free entry when possible.
+- Every app, console, and admin route package `MUST` be loaded through dynamic `import()` / `lazy()`; the route table and root `src/` bootstrap `MUST NOT` statically import page packages, admin SDKs, editors, charts, PDF/office engines, 3D/maps/media players, or feature barrels.
+- Production chunking `MUST` pin shared runtime vendor chunks (for example `vendor-react`, `vendor-router`, `vendor-i18n`) without sweeping lazy route packages or heavy admin/rich modules into the entry vendor chunk, `MUST` isolate the preload helper so it cannot be folded into a heavy lazy chunk, and `MUST` fail the build on a static chunk cycle.
+- HTML boot shaping, `runtime-env.json` preload, deferred credential scripts, `fetchpriority` on the primary module entry, and minimal loading fallback follow `APP_PERFORMANCE_ARCHITECTURE_SPEC.md` §4. Production builds `MUST` emit content-hashed assets with `.gz`/`.br` sidecars (or declare equivalent edge compression) and serve them with immutable cache policy while HTML and runtime env stay revalidated/no-store.
+- The PC root `MUST` provide and run an entry-graph bundle budget gate (for example `scripts/audit-bundle-budget.mjs` or `check:size`) wired to build/verification/release preflight. Reference implementation: CloudRouter PC's `audit-bundle-budget.mjs` measures only the built HTML initial graph and verifies initial JS/CSS/total/largest-chunk/asset-count limits plus lazy route chunk presence.
+- Security delivery (CSP from the edge, `script-src 'self'`, no public source maps, no secrets in artifacts, SRI for declared third-party resources) follows `APP_PERFORMANCE_ARCHITECTURE_SPEC.md` §10 and `SECURITY_SPEC.md` §4. CSP `connect-src` adapts to deployment API origins at the edge/server without rebuilding the bundle.
+- Verification tooling: `node <sdkwork-specs>/tools/check-app-performance-standard.mjs --root <repo-root>` and `node <sdkwork-specs>/tools/audit-web-app-bundle-budget.mjs --dist <dist> --html index.html --class web-desktop` (or a stricter local equivalent).
+
 ## 10. Standard Commands
 
 Every PC application root should provide these command equivalents:
@@ -739,6 +753,7 @@ Required verification for PC application architecture changes:
 | Root thinness | Static scan or code review proves root `src/` owns bootstrap/composition only, not business services or mock data. |
 | Desktop and tablet parity | When native targets exist, each shipped host's config, platform config files, host adapter, web fallback, and renderer reuse pass `DESKTOP_APP_ARCHITECTURE_SPEC.md`; iPadOS and Android tablet packaging pass the Tauri-only tablet rules and the `APP_PAD_ARCHITECTURE_SPEC.md` section 5 adaptation contract, including `specs/tablet-adaptation.spec.json`. |
 | Host package separation | Static scan proves each shipped desktop architecture has its own host package with its own adapter, config family, and native dependencies, and that no host package contains a second architecture's scaffold, dependencies, or config. |
+| Page-load performance | Static gate (`check-app-performance-standard.mjs`) and built artifact gate (`audit-web-app-bundle-budget.mjs` or stricter local budget script) prove route-level lazy loading, entry-file heavy-import hygiene, first-route `web-desktop`/`transactional` budgets, emitted vendor/lazy chunks, precompressed assets, and budget gate wiring (`APP_PERFORMANCE_ARCHITECTURE_SPEC.md` §11). |
 | Package build | Changed packages pass typecheck, tests, and build or smoke commands. |
 
 Acceptance checklist:
@@ -759,4 +774,5 @@ Acceptance checklist:
 - [ ] Each shipped desktop architecture has its own host package (`pc-tauri`, `pc-electron`, `pc-capacitor`) with its own adapter, config family, and native dependencies.
 - [ ] iPadOS and Android tablet packaging rules are documented and verified when tablet native targets are enabled, and tablet targets declare the Tauri architecture only.
 - [ ] Tablet-enabled roots provide `specs/tablet-adaptation.spec.json` and pass the `APP_PAD_ARCHITECTURE_SPEC.md` section 5 adaptation contract.
+- [ ] The first route meets the `web-desktop` entry budget; every route is a dynamic import boundary; the entry graph contains no forbidden heavy/admin/editor/chart/PDF modules; the build fails on static chunk cycles and passes the bundle budget gate.
 - [ ] Verification evidence is recorded in the application PR or change note.

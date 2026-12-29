@@ -1,8 +1,8 @@
 # H5 Application Architecture Standard
 
-- Version: 1.3
+- Version: 1.4
 - Scope: SDKWork phone-first H5 application roots, mobile browser applications, WeChat-H5 style browser runtimes, embedded WebView mobile runtimes, and multi-platform mobile app packaging (iOS and Android) through one Capacitor host that reuses the same H5 renderer
-- Related: `SDKWORK_WORKSPACE_SPEC.md`, `APPLICATION_SPEC.md`, `APP_CLIENT_ARCHITECTURE_ALIGNMENT_SPEC.md`, `NAMING_SPEC.md`, `APP_MANIFEST_SPEC.md`, `APP_SDK_INTEGRATION_SPEC.md`, `APP_MOBILE_REACT_UI_SPEC.md`, `ICON_SPEC.md`, `FRONTEND_SPEC.md`, `UI_ARCHITECTURE_SPEC.md`, `MODULE_SPEC.md`, `COMPONENT_SPEC.md`, `SDK_SPEC.md`, `SDK_WORKSPACE_GENERATION_SPEC.md`, `IAM_LOGIN_INTEGRATION_SPEC.md`, `CONFIG_SPEC.md`, `ENVIRONMENT_SPEC.md`, `RUNTIME_DIRECTORY_SPEC.md`, `SECURITY_SPEC.md`, `PRIVACY_SPEC.md`, `SUPPLY_CHAIN_SECURITY_SPEC.md`, `GOVERNANCE_SPEC.md`, `TEST_SPEC.md`
+- Related: `SDKWORK_WORKSPACE_SPEC.md`, `APPLICATION_SPEC.md`, `APP_CLIENT_ARCHITECTURE_ALIGNMENT_SPEC.md`, `NAMING_SPEC.md`, `APP_MANIFEST_SPEC.md`, `APP_SDK_INTEGRATION_SPEC.md`, `APP_MOBILE_REACT_UI_SPEC.md`, `ICON_SPEC.md`, `FRONTEND_SPEC.md`, `UI_ARCHITECTURE_SPEC.md`, `MODULE_SPEC.md`, `COMPONENT_SPEC.md`, `SDK_SPEC.md`, `SDK_WORKSPACE_GENERATION_SPEC.md`, `IAM_LOGIN_INTEGRATION_SPEC.md`, `CONFIG_SPEC.md`, `ENVIRONMENT_SPEC.md`, `RUNTIME_DIRECTORY_SPEC.md`, `SECURITY_SPEC.md`, `PRIVACY_SPEC.md`, `SUPPLY_CHAIN_SECURITY_SPEC.md`, `PERFORMANCE_SPEC.md`, `APP_PERFORMANCE_ARCHITECTURE_SPEC.md`, `GOVERNANCE_SPEC.md`, `TEST_SPEC.md`
 
 This standard defines the application-root architecture for SDKWork H5 applications. H5 is the canonical phone-first mobile web runtime. Capacitor is one optional native host that packages the H5 renderer as installable iOS and Android applications; it is not a separate application architecture. H5 browser mode, WeChat-H5 mode, embedded WebView mode, Capacitor iOS mode, and Capacitor Android mode reuse one mobile renderer, one route contribution model, one generated TypeScript app SDK composition layer, one appbase IAM runtime, and one package taxonomy.
 
@@ -715,6 +715,21 @@ Rules:
 - Deep links resolve to route ids first, then navigation adapters map the route id to stack/tab/modal/sheet presentation.
 - Bottom-tab visibility is a composition-level decision: the app root mounts route identities that own a bottom tab inside the tab-shell layout, and mounts every other identity inside a secondary stack layout that renders no tab bar. The composed route table's tab ownership `MUST` drive this split; screens `MUST NOT` toggle tab-bar visibility themselves, and secondary routes `MUST NOT` mount inside the tab-shell layout (APP_MOBILE_REACT_UI_SPEC.md §5).
 
+### 11.1 Page-Load, Splitting, And Performance Architecture
+
+`APP_PERFORMANCE_ARCHITECTURE_SPEC.md` and `PERFORMANCE_SPEC.md` §4 are the authorities; this section states the H5-root obligations.
+
+Rules:
+
+- The main H5 shell (home/first route) `MUST` meet the `web-mobile` entry budget (`PERFORMANCE_SPEC.md` §4.1): initial JS <= 260 KiB gzip, CSS <= 40 KiB gzip, total <= 300 KiB gzip, largest initial chunk <= 150 KiB gzip, initial assets <= 64. Dedicated cashier/payment/auth-callback entries `MUST` meet the `transactional` budget (JS <= 120 KiB gzip, CSS <= 10 KiB gzip, total <= 130 KiB gzip, largest chunk <= 32 KiB gzip, assets <= 32) and `MUST NOT` preload React/router/i18n/console chunks.
+- Every top-level H5 route `MUST` be a dynamic import/lazy boundary. Feature runtimes (auth, orders, membership, messages, playground, community, and similar) `MUST` load through dynamic `ensure*Runtime()`-style loaders before the route that needs them; the root provider `MUST NOT` eagerly initialise every feature runtime or feature package.
+- A dedicated transactional page (for example an anonymous cashier) `MUST` use its own HTML entry, own stylesheet scanning (scoped Tailwind source), minimal SSR/loading markers, and a framework-free or minimal-dependency bootstrap when it does not need the SPA shell. It `MUST` not share the console shell chunk graph.
+- HTML boot shaping for built H5 entries `MUST` include: primary module script with `crossorigin` and `fetchpriority="high"`, `defer` on non-critical credential/bootstrap scripts, `<link rel="preload" as="fetch" href="/runtime-env.json" ...>` to parallelize runtime config, and a minimal loading fallback in the mount element. Production builds `MUST` emit `.gz`/`.br` sidecars for payloads >= 1 KiB (or declare equivalent edge compression) and content-hashed immutable assets with revalidated HTML/runtime env.
+- Edge/webserver delivery `MUST` enable static gzip (`gzip_static on`), preconnect to the required API origin only, HTTP/2+ TLS, and the security header/CSP baseline of `APP_PERFORMANCE_ARCHITECTURE_SPEC.md` §10. No inline bootstrap token may be required when production CSP forbids inline scripts; use the external same-origin credential-entry carrier.
+- First-screen data fetching `MUST` be bounded and deferred for non-visible surfaces; lists paginate/virtualise; duplicated token refresh/session requests are single-flight; retries respect `429`/`Retry-After` and backoff with jitter.
+- The H5 root `MUST` provide and run an entry-graph bundle budget gate for every HTML entry (`scripts/audit-bundle-budget.mjs` or stricter local equivalent) wired to build/verification/release preflight. Reference implementation: CloudRouter H5's `audit-bundle-budget.mjs` verifies `index.html` and `cashier.html` initial graphs, precompressed sidecars, and entry isolation.
+- Verification tooling: `node <sdkwork-specs>/tools/check-app-performance-standard.mjs --root <repo-root>` and `node <sdkwork-specs>/tools/audit-web-app-bundle-budget.mjs --dist <dist> --html index.html --class web-mobile` (plus `--html cashier.html --class transactional` for transaction entries).
+
 ## 12. Config And Manifest
 
 Rules:
@@ -838,6 +853,7 @@ Required verification for H5 application architecture changes:
 | Platform adapter parity | Typecheck proves each platform adapter implementation satisfies the shared adapter interface, and tests prove a browser fallback exists for every adapter in the section 9 catalog. |
 | Platform toolchain and SDK floors | Static check proves the iOS deployment target and the Android `minSdkVersion`, `compileSdkVersion`, and `targetSdkVersion` match the section 2.2 contract for the declared Capacitor major. |
 | Generated-output discipline | Static check proves `ios/App/CapApp-SPM/Package.swift` and `ios/App/debug.xcconfig` were not hand-edited, and that no keystore, provisioning profile, certificate, or `google-services.json` carrying project keys is committed. |
+| Page-load performance | Static gate (`check-app-performance-standard.mjs`) and built artifact gate (`audit-web-app-bundle-budget.mjs` or stricter local budget script) prove route-level lazy loading, lazy feature runtime loaders, entry-file heavy-import hygiene, main/cashier budgets, precompressed sidecars, and entry isolation (`APP_PERFORMANCE_ARCHITECTURE_SPEC.md` §11). |
 | Package build | Changed packages pass typecheck, tests, and build or smoke commands. |
 
 Acceptance checklist:
@@ -861,4 +877,5 @@ Acceptance checklist:
 - [ ] Test profile isolates database/schema, Redis key prefix, logs, cache, runtime, and temp directories.
 - [ ] Appbase IAM runtime and one global TokenManager are wired by bootstrap/core.
 - [ ] Release metadata, screenshots, checksums, signing references, SBOM/provenance, and package artifacts are validated.
+- [ ] The H5 main shell meets `web-mobile`, dedicated transaction entries meet `transactional` without preloading console/framework chunks, every route/runtime is lazily loaded, and the HTML/boot/asset-delivery budget gates pass.
 - [ ] Verification evidence is recorded in the application PR or change note.

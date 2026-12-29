@@ -1,8 +1,8 @@
 # Mini Program App Architecture Standard
 
-- Version: 1.1
+- Version: 1.2
 - Scope: SDKWork mini program application roots, SDKWork package taxonomy for mini programs, platform pages/subpackages projection, generated TypeScript app SDK integration, host adapters for mini program APIs, and cross-client route alignment
-- Related: `APP_CLIENT_ARCHITECTURE_ALIGNMENT_SPEC.md`, `APPLICATION_SPEC.md`, `NAMING_SPEC.md`, `APP_SDK_INTEGRATION_SPEC.md`, `APP_MINI_PROGRAM_UI_SPEC.md`, `FRONTEND_SPEC.md`, `UI_ARCHITECTURE_SPEC.md`, `MODULE_SPEC.md`, `COMPONENT_SPEC.md`, `SDK_SPEC.md`, `SDK_WORKSPACE_GENERATION_SPEC.md`, `TYPESCRIPT_CODE_SPEC.md`, `IAM_LOGIN_INTEGRATION_SPEC.md`, `CONFIG_SPEC.md`, `ENVIRONMENT_SPEC.md`, `APP_MANIFEST_SPEC.md`, `SECURITY_SPEC.md`, `PRIVACY_SPEC.md`, `TEST_SPEC.md`
+- Related: `APP_CLIENT_ARCHITECTURE_ALIGNMENT_SPEC.md`, `APPLICATION_SPEC.md`, `NAMING_SPEC.md`, `APP_SDK_INTEGRATION_SPEC.md`, `APP_MINI_PROGRAM_UI_SPEC.md`, `FRONTEND_SPEC.md`, `UI_ARCHITECTURE_SPEC.md`, `MODULE_SPEC.md`, `COMPONENT_SPEC.md`, `SDK_SPEC.md`, `SDK_WORKSPACE_GENERATION_SPEC.md`, `TYPESCRIPT_CODE_SPEC.md`, `IAM_LOGIN_INTEGRATION_SPEC.md`, `CONFIG_SPEC.md`, `ENVIRONMENT_SPEC.md`, `APP_MANIFEST_SPEC.md`, `SECURITY_SPEC.md`, `PRIVACY_SPEC.md`, `PERFORMANCE_SPEC.md`, `APP_PERFORMANCE_ARCHITECTURE_SPEC.md`, `TEST_SPEC.md`
 
 This standard defines the application-root architecture for SDKWork mini program clients, including WeChat Mini Program and future Alipay, DingTalk, Lark, Baidu, QQ, Kuaishou, JD, and other mini program profiles.
 
@@ -221,6 +221,20 @@ export const ordersRoute = {
 };
 ```
 
+### 5.1 First-Screen And Package-Size Budgets
+
+`APP_PERFORMANCE_ARCHITECTURE_SPEC.md` and `PERFORMANCE_SPEC.md` §4 are the authorities; mini program roots apply them as follows.
+
+Rules:
+
+- The root package `MUST` contain only startup-route code, login/auth gate, tab pages, callback pages, and shared startup primitives. Non-startup business capabilities `MUST` live in platform subpackages; a large capability that cannot fit its subpackage budget `MUST` split further along route/feature boundaries.
+- Root package target size `MUST` stay <= 1.5 MiB to preserve headroom under the 2 MiB platform limit; total package size and per-subpackage size `MUST` stay within the target platform's current limits with headroom. The build `SHOULD` fail when root or subpackage size crosses the declared budget.
+- Startup `MUST NOT` download or initialise unopened subpackages, preload every subpackage, or bundle large assets/libraries in the root package. Only the likely next route `MAY` be preloaded; guard preloads behind measured navigation intent. Enable component/code lazy loading (`lazyCodeLoading` / equivalent) where the platform supports it.
+- Local images/icons/fonts `MUST` be compressed/subset and sized to the rendered resolution; large base64 assets inside JS/JSON/WXML are forbidden. Prefer remote optimized media/CDN for content imagery with explicit domain allowlist configuration. Third-party packages/frameworks `MUST` be evaluated for package-size cost; a full UI/icon/editor/chart bundle `MUST NOT` be imported by the root package.
+- First render and route transition on the declared mid-tier phone baseline: first interactive content p75 <= 2.0 s, transition <= 300 ms, 60 fps frame budget with jank frames < 5%. SetData `MUST` be bounded/batched; lists virtualise via platform recycling/scroll components and paginate via server pages (`PAGINATION_SPEC.md` §8).
+- Network calls use timeout, cancellation where supported, bounded backoff retries, single-flight token refresh, and P0 cache/invalidation (`PERFORMANCE_SPEC.md` §4.3). Request domains `MUST` be declared in the platform allowlist and served over HTTPS.
+- Performance/package-size evidence `MUST` be recorded in release preflight or the app performance contract (`specs/performance.spec.json` or equivalent), including root/subpackage sizes and first-render measurements.
+
 ## 6. Dependency Direction
 
 Allowed flow:
@@ -365,7 +379,8 @@ Required verification for mini program architecture changes:
 | IAM clearing | Tests prove platform storage, token manager, context store, caches, and sensitive state clear on logout/refresh failure/account switch. |
 | Host boundary | Static scan proves feature packages do not call platform globals directly. |
 | Config boundary | Tests prove runtime and host config templates are non-secret and reject platform private keys, tokens, API keys, database URLs, and private endpoints. |
-| Package-size boundary | Checks prove root package and subpackages stay within documented platform limits when tooling supports it. |
+| Package-size boundary | Checks prove root package and subpackages stay within documented platform limits with headroom (root target <= 1.5 MiB), fail when declared budgets are exceeded, and record root/subpackage/startup-asset evidence. |
+| Page-load performance | Evidence proves startup root contains only startup/tab/auth/callback pages, non-startup capabilities are subpackages, no full-subpackage preload or large root assets, lazy component loading where supported, bounded setData, and first-render/transition/jank measurements on the device baseline (`APP_PERFORMANCE_ARCHITECTURE_SPEC.md` §9, §11). |
 | Language boundary | Static checks prove authored page/bootstrap/package sources are TypeScript, strict `tsc --noEmit` passes over the whole authored graph, and platform JavaScript under `src/` is generated output only. |
 
 Acceptance checklist:
@@ -374,6 +389,7 @@ Acceptance checklist:
 - [ ] SDKWork packages, not platform subpackages, define the source architecture.
 - [ ] Platform pages/subpackages are generated or assembled from route contributions.
 - [ ] Package names use the `mp` segment unless a platform-specific exception is approved.
+- [ ] Startup root package stays within its budget (target <= 1.5 MiB) and contains no non-startup capability assets; subpackages are within platform limits; first-render evidence is recorded.
 - [ ] Generated TypeScript app SDKs or approved wrappers are injected from bootstrap/core.
 - [ ] Platform APIs are behind typed host adapters.
 - [ ] Authored mini program sources are TypeScript under the strict baseline; committed platform JavaScript is generated output only.

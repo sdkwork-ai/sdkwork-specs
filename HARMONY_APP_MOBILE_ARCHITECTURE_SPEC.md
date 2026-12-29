@@ -1,8 +1,8 @@
 # Harmony App Mobile Architecture Standard
 
-- Version: 1.0
+- Version: 1.1
 - Scope: SDKWork native HarmonyOS mobile application roots, ArkTS/ArkUI package taxonomy, generated ArkTS/TypeScript app SDK integration, HarmonyOS host adapters, AppGallery/private distribution metadata, and cross-client route alignment
-- Related: `APP_CLIENT_ARCHITECTURE_ALIGNMENT_SPEC.md`, `APPLICATION_SPEC.md`, `NAMING_SPEC.md`, `APP_SDK_INTEGRATION_SPEC.md`, `APP_HARMONY_NATIVE_UI_SPEC.md`, `FRONTEND_SPEC.md`, `UI_ARCHITECTURE_SPEC.md`, `MODULE_SPEC.md`, `COMPONENT_SPEC.md`, `SDK_SPEC.md`, `SDK_WORKSPACE_GENERATION_SPEC.md`, `IAM_LOGIN_INTEGRATION_SPEC.md`, `CONFIG_SPEC.md`, `ENVIRONMENT_SPEC.md`, `APP_MANIFEST_SPEC.md`, `SECURITY_SPEC.md`, `PRIVACY_SPEC.md`, `TEST_SPEC.md`
+- Related: `APP_CLIENT_ARCHITECTURE_ALIGNMENT_SPEC.md`, `APPLICATION_SPEC.md`, `NAMING_SPEC.md`, `APP_SDK_INTEGRATION_SPEC.md`, `APP_HARMONY_NATIVE_UI_SPEC.md`, `FRONTEND_SPEC.md`, `UI_ARCHITECTURE_SPEC.md`, `MODULE_SPEC.md`, `COMPONENT_SPEC.md`, `SDK_SPEC.md`, `SDK_WORKSPACE_GENERATION_SPEC.md`, `IAM_LOGIN_INTEGRATION_SPEC.md`, `CONFIG_SPEC.md`, `ENVIRONMENT_SPEC.md`, `APP_MANIFEST_SPEC.md`, `SECURITY_SPEC.md`, `PRIVACY_SPEC.md`, `PERFORMANCE_SPEC.md`, `APP_PERFORMANCE_ARCHITECTURE_SPEC.md`, `TEST_SPEC.md`
 
 This standard defines the application-root architecture for SDKWork native HarmonyOS mobile apps. Harmony roots follow the same client architecture alignment model as PC, H5, Flutter, mini program, native Android, and native iOS roots, but use ArkTS, ArkUI, DevEco Studio, ohpm/hvigor, HAR/HAP-style modules, generated ArkTS/TypeScript SDK clients adapted for Harmony runtime, HarmonyOS host adapters, and HarmonyOS build/release tooling.
 
@@ -278,6 +278,18 @@ Rules:
 - Publish platform should be `APP_HARMONY` for Harmony-only native roots. Generic `APP` or `APP_PLUS` may be listed only when the product actually supports a broader mobile app family.
 - Harmony direct packages declare `packageFormat` as `HAP` for HarmonyOS module packages or `HARMONY_APP` for AppGallery APP Pack submissions, following `APP_MANIFEST_SPEC.md`. They must not fall back to `OTHER` for a plain HAP/APP artifact.
 
+### 9.1 Startup, First-Screen, And Loading Performance
+
+`APP_PERFORMANCE_ARCHITECTURE_SPEC.md` and `PERFORMANCE_SPEC.md` §4 are the authorities; Harmony roots apply them as follows.
+
+Rules:
+
+- The first screen `MUST NOT` initialise or load assets for unopened features. Feature modules/routes `MUST` load lazily (dynamic import / lazy-loaded HAR/HSP modules or on-demand page initialisation); the entry bootstrap `MUST NOT` eagerly initialise every capability package or SDK runtime.
+- Release builds `MUST` enable resource/symbol shrink and exclude unused assets/localisations where tooling supports it; large media/editor/chart/3D assets stay out of the startup resource graph.
+- Lists `MUST` be lazy (`LazyForEach`), images downsampled to rendered size and cached; no main-thread disk/network/image/JSON work; heavy work runs in task pools/workers.
+- Startup/first-frame evidence `MUST` be recorded on the declared mid-tier device baseline: first interactive content p75 <= 2.0 s, route transition <= 300 ms, 60 fps frame budget with jank frames < 5%.
+- Network/session rules follow `PERFORMANCE_SPEC.md` §4.3 (timeouts, bounded jittered retries, single-flight token refresh, P0 cache/invalidation, paginated lists).
+
 ## 10. Standard Commands
 
 Harmony native roots should provide equivalents for:
@@ -332,6 +344,7 @@ Required verification for Harmony native architecture changes:
 | Route alignment | Tests or static checks prove Harmony route ids align with cross-client route identity. |
 | UI states | UI tests cover loading, success, empty, validation-error, permission-denied, offline/unavailable, and unknown-error states for representative screens. |
 | Release preflight | Checks validate Harmony package metadata, icons, screenshots, signing references, checksums/SBOM/provenance, AppGallery/private distribution metadata, and secret absence. |
+| Page-load performance | Evidence proves lazy feature/route loading, no unopened feature assets in the startup graph, release shrink, lazy lists and downsampled images, and startup/first-frame/jank measurements on the declared device baseline (`APP_PERFORMANCE_ARCHITECTURE_SPEC.md` §9, §11). |
 
 Acceptance checklist:
 
@@ -342,4 +355,5 @@ Acceptance checklist:
 - [ ] HarmonyOS platform behavior uses typed host adapters.
 - [ ] Route ids align with other client architectures where workflows match.
 - [ ] Config, manifest, and release metadata are separated and secret-free.
+- [ ] Startup graph excludes unopened feature assets; heavy capabilities load lazily; release shrinking and startup/first-frame evidence are recorded.
 - [ ] Harmony tests/build or package equivalents pass for touched packages.

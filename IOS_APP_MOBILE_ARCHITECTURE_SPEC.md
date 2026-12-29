@@ -1,8 +1,8 @@
 # iOS App Mobile Architecture Standard
 
-- Version: 1.0
+- Version: 1.1
 - Scope: SDKWork native iOS mobile application roots, Swift/Xcode/Swift Package package taxonomy, generated Swift app SDK integration, iOS host adapters, App Store/private distribution metadata, and cross-client route alignment
-- Related: `APP_CLIENT_ARCHITECTURE_ALIGNMENT_SPEC.md`, `APPLICATION_SPEC.md`, `NAMING_SPEC.md`, `APP_SDK_INTEGRATION_SPEC.md`, `APP_IOS_NATIVE_UI_SPEC.md`, `FRONTEND_SPEC.md`, `UI_ARCHITECTURE_SPEC.md`, `MODULE_SPEC.md`, `COMPONENT_SPEC.md`, `SDK_SPEC.md`, `SDK_WORKSPACE_GENERATION_SPEC.md`, `IAM_LOGIN_INTEGRATION_SPEC.md`, `CONFIG_SPEC.md`, `ENVIRONMENT_SPEC.md`, `APP_MANIFEST_SPEC.md`, `SECURITY_SPEC.md`, `PRIVACY_SPEC.md`, `TEST_SPEC.md`
+- Related: `APP_CLIENT_ARCHITECTURE_ALIGNMENT_SPEC.md`, `APPLICATION_SPEC.md`, `NAMING_SPEC.md`, `APP_SDK_INTEGRATION_SPEC.md`, `APP_IOS_NATIVE_UI_SPEC.md`, `FRONTEND_SPEC.md`, `UI_ARCHITECTURE_SPEC.md`, `MODULE_SPEC.md`, `COMPONENT_SPEC.md`, `SDK_SPEC.md`, `SDK_WORKSPACE_GENERATION_SPEC.md`, `IAM_LOGIN_INTEGRATION_SPEC.md`, `CONFIG_SPEC.md`, `ENVIRONMENT_SPEC.md`, `APP_MANIFEST_SPEC.md`, `SECURITY_SPEC.md`, `PRIVACY_SPEC.md`, `PERFORMANCE_SPEC.md`, `APP_PERFORMANCE_ARCHITECTURE_SPEC.md`, `TEST_SPEC.md`
 
 This standard defines the application-root architecture for SDKWork native iOS mobile apps. iOS roots follow the same client architecture alignment model as PC, H5, Flutter, mini program, native Android, and native HarmonyOS roots, but use Swift, Xcode, Swift Package Manager, generated Swift SDK clients, iOS host adapters, and Apple build/release tooling.
 
@@ -264,6 +264,18 @@ Rules:
 - `agent.app.config.json` must include App Store/TestFlight/private distribution metadata, icons, screenshots, package ids, checksums where applicable, signing metadata references, SBOM/provenance, and release notes.
 - Publish platform should be `APP_IOS` for iOS-only native roots. Generic `APP` or `APP_PLUS` may be listed only when the product actually supports a broader mobile app family.
 
+### 9.1 Startup, First-Screen, And Loading Performance
+
+`APP_PERFORMANCE_ARCHITECTURE_SPEC.md` and `PERFORMANCE_SPEC.md` §4 are the authorities; iOS roots apply them as follows.
+
+Rules:
+
+- The first screen `MUST NOT` initialise or load assets for unopened features. Feature modules/routes `MUST` load lazily (lazy navigation destinations, on-demand package/resource loading); the app delegate/bootstrap `MUST NOT` eagerly initialise every capability package or SDK runtime.
+- Release builds `MUST` strip unused symbols/resources (dead code stripping, asset catalog thinning, on-demand app resources where supported) and exclude unused localizations/asset variants. Large media/editor/chart/3D assets stay out of the startup graph.
+- Lists `MUST` be lazy/virtualised (`List`/`LazyVStack`/`UICollectionView`), images downsampled to rendered size and cached; no main-thread disk/network/image/JSON work; heavy work runs off the main actor.
+- Startup/first-frame evidence `MUST` be recorded on the declared mid-tier device baseline: first interactive content p75 <= 2.0 s, route transition <= 300 ms, 60 fps frame budget with jank frames < 5%; launch metrics track pre-main and first-frame.
+- Network/session rules follow `PERFORMANCE_SPEC.md` §4.3 (timeouts, bounded jittered retries, single-flight token refresh, P0 cache/invalidation, paginated lists).
+
 ## 10. Standard Commands
 
 iOS native roots should provide equivalents for:
@@ -321,6 +333,7 @@ Required verification for iOS native architecture changes:
 | Route alignment | Tests or static checks prove iOS route ids align with cross-client route identity. |
 | UI states | UI tests cover loading, success, empty, validation-error, permission-denied, offline/unavailable, and unknown-error states for representative screens. |
 | Release preflight | Checks validate iOS package metadata, icons, screenshots, signing references, checksums/SBOM/provenance, App Store/TestFlight/private distribution metadata, and secret absence. |
+| Page-load performance | Evidence proves lazy feature/route loading, no unopened feature assets in the startup graph, release stripping/on-demand resources, lazy lists and downsampled images, and startup/first-frame/jank measurements on the declared device baseline (`APP_PERFORMANCE_ARCHITECTURE_SPEC.md` §9, §11). |
 
 Acceptance checklist:
 
@@ -331,4 +344,5 @@ Acceptance checklist:
 - [ ] iOS platform behavior uses typed host adapters.
 - [ ] Route ids align with other client architectures where workflows match.
 - [ ] Config, manifest, and release metadata are separated and secret-free.
+- [ ] Startup graph excludes unopened feature assets; heavy capabilities load lazily; release stripping and startup/first-frame evidence are recorded.
 - [ ] Swift/Xcode test/build or package equivalents pass for touched packages.
