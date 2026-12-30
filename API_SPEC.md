@@ -1340,7 +1340,7 @@ Rules:
 - The allowlist is closed. Any other domain — including account-group and upstream-account
   selection, credential routing, membership, authorization grants and role bindings, quotas,
   API keys, audit, and user or organization business data — `MUST NOT` fall back to `0`,
-  except the narrow enterprise-subscription auth-token routing profile in section 10.4.2.3.
+  except the seat-based auth-token organization-login routing profile in section 10.4.2.3.
   Adding a domain `MUST` amend this subsection in the same change.
 - The System role catalog fallback is limited to platform-defined system role definitions
   and their own permission/menu mapping rows. The role binding that grants them `MUST` still
@@ -1386,12 +1386,14 @@ Rules:
   tenant-global catalog read in an allowlisted domain, `MUST` keep the tiers distinguishable,
   and `MUST NOT` become a generic repository default.
 - Routing resources — account groups, upstream accounts, credentials, model-route
-  authorization, membership, and quotas — are never allowlisted, except the narrow
-  enterprise-subscription auth-token routing profile in section 10.4.2.3. An organization
-  login's route `MUST` select only that organization's groups and accounts by default; missing
-  organization data fails closed with the operation's explicit error instead of borrowing
-  tenant-global `0` resources. Model-pricing and base-catalog reads may fall back only under
-  the model-pricing and base-data declarations above.
+  authorization, membership, and quotas — are never allowlisted, except the seat-based
+  auth-token organization-login routing profile in section 10.4.2.3 (which routes through the
+  verified tenant's unified `organization_id = 0` pool while keeping billing/seat attribution
+  on the verified organization). Organization-owned account groups/accounts are reserved for
+  `ok-` organization API keys. Any other organization login's route `MUST` select only that
+  organization's own resources; missing data fails closed instead of borrowing tenant-global
+  `0` resources. Model-pricing and base-catalog reads may fall back only under the
+  model-pricing and base-data declarations above.
 - Absence of an explicit declaration means no fallback. Existing statements that use
   `organization_id IN (:organization_id, 0)` or `OR organization_id = 0` outside a declared
   allowlisted fallback `MUST` bind the resolved scope exactly or move behind a declared
@@ -1455,42 +1457,59 @@ Rules:
   resource id verified against the platform/tenant administration permission; it is never an
   ambient selector for ordinary catalog or asset APIs.
 
-#### 10.4.2.3 Enterprise Subscription Tenant-Unified Routing For Auth-Token Organization Logins
+#### 10.4.2.3 Seat-Based Organization Login Tenant-Unified Routing
 
-An enterprise-subscription open-api call authenticated by an SDKWork `auth_token`
+An open-api model call authenticated by an SDKWork `auth_token`
 (`Authorization: Bearer <auth_token>`, with the optional matching `Access-Token`) whose
 verified login scope is `ORGANIZATION` uses the verified organization as its authorization,
-seat admission, billing, usage, and request-log subject. Its model routing may use the
-verified tenant's unified (`organization_id = 0`) model configuration and account group when
-the organization has no usable organization-scoped route for the requested capability/model.
+seat admission, billing, usage, and request-log subject. Its model routing `MUST` use the
+verified tenant's unified (`organization_id = 0`) model configuration and account routing
+pool exclusively. Organization-owned account groups and accounts are reserved for `ok-`
+organization API keys (`API_KEY_SPEC.md` §4) and `MUST NOT` be routing candidates for an
+auth-token organization login, even when the organization owns a default group or user
+routing rule.
 
 Rules:
 
-- This routing fallback is limited to the open-api auth-token channel. API-key, OAuth,
-  `open-api-flexible`, and internal gateway credentials keep exact organization scope and
-  `MUST NOT` use the tenant-global routing pool.
-- The organization-scoped route is the primary tier. The tenant-unified route is consulted
-  only when no organization-scoped group/rule can serve the request; a capability or model
-  explicitly forbidden by the organization's own support scope or access policy fails closed
-  and `MUST NOT` bypass that decision through the tenant-unified route.
-- The fallback selects only the verified tenant's unified group (`organization_id = 0`,
-  matching the verified tenant or platform-global tenant). It never selects another
-  organization's group, another tenant's group, or an arbitrary platform resource.
+- This tenant-unified routing profile applies to the open-api auth-token `ORGANIZATION`
+  login channel supporting the seat-based login (including `api-key-or-dual-token` dual-token
+  sessions). API-key, OAuth, `open-api-flexible`, and internal gateway credentials keep exact
+  scope: only `ok-` API keys may use organization-owned configured account groups/accounts;
+  all other credentials stay on the tenant-level (`organization_id = 0`) pool. No
+  organization-login credential may use an organization-owned group, and no non-`ok-`
+  credential may use an organization-owned account group.
+- The selected routing group `MUST` be the verified tenant's unified group
+  (`organization_id = 0`, matching the verified tenant or platform-global tenant). It never
+  selects another organization's group, another tenant's group, or an arbitrary platform
+  resource. A request header or user routing rule naming an organization-owned group is
+  ignored for this profile.
+- A capability or model explicitly forbidden by the tenant-unified group's declared support
+  scope or access policy fails closed (`model_forbidden` or the organization account-group
+  unavailable error); it `MUST NOT` fall back to the organization's own accounts.
 - The seat admission gate, billing subject resolution, entitlement/credits gate, hold/debit
   settlement, usage facts, and request traces `MUST` stay bound to the verified organization
   and its seat/subscription evidence. The tenant-unified route changes only the upstream
   account group used to dispatch the model call; it does not transfer money or attribution to
-  the tenant-global bucket.
+  the tenant-global bucket. A seat-based organization login without an admitted commercial
+  team seat fails closed (`403 team_seat_required`) and `MUST NOT` route through personal
+  billing or organization-owned accounts.
 - The organization's login scope, `authorization_organization_id`, and
   `billing_organization_id` remain the verified organization id. Usage and request-log rows
-  record the routed tenant-unified account group id/code as the route snapshot while keeping
-  the organization as the billing and authorization organization.
+  record the routed tenant-unified account group id/code as the route snapshot, the verified
+  organization as the authorization and billing organization, the membership subscription
+  and seat assignment/no (and organization member id when present) as seat evidence.
+- A billable tenant-unified route whose upstream account participates in Token Bank billing
+  (`organization_id = 0` and `billing_enabled = true`) debits the verified organization's
+  own Token Bank wallet and seat-credit lots, never the personal wallet and never the
+  tenant-global bucket. The account billing history projection records the debit/credit
+  against that organization-owned wallet.
 - The provider-model configuration read for the enterprise client follows the same profile:
   the verified tenant's unified providers are the base tier and organization-owned providers
-  override the same provider code; the response carries no credentials or account identifiers.
-- Failure of both the organization-scoped and tenant-unified route tiers fails closed with
-  the existing organization account-group unavailable error; the implementation `MUST NOT`
-  fall back to personal billing or an arbitrary account group.
+  override the same provider code only as optional `ok-` provider entries; the response
+  carries no credentials or account identifiers.
+- Failure of the tenant-unified route tier fails closed with the existing organization
+  account-group unavailable error; the implementation `MUST NOT` fall back to the
+  organization's own accounts, personal billing, or an arbitrary account group.
 
 ### 10.5 Open-api Tenant Context From Credential Records
 
@@ -2962,7 +2981,7 @@ An API is standard only when this checklist passes:
 - [ ] Every non-public app-api/backend-api operation carries `Access-Token`, except `refresh-token` and explicitly governed internal/agent profiles; public operations require and forward neither credential, and no operation is left in an undeclared in-between state.
 - [ ] Access-token scope is classified as tenant-level (`login_scope: TENANT`, `organization_id` `0`/absent) or organization-level (`login_scope: ORGANIZATION`, non-zero organization); contradictory claims fail with `40103`.
 - [ ] Tenant-level requests bind `organization_id = 0` for every query, cache/audit key, and database initialization or seed; organization-level requests bind the extracted organization id and never mix both scopes in one ordinary result set.
-- [ ] An organization-login query binds its non-zero `organization_id` exactly and does not use `IN (:organization_id, 0)` by default; tenant-global `0` rows are read only through an explicitly declared, allowlisted fallback under section 10.4.2 (payment, storage, SMS, email, model pricing, base data, system role catalog) or the enterprise-subscription auth-token routing profile in section 10.4.2.3, which keeps billing/usage/request-log attribution on the verified organization.
+- [ ] An organization-login query binds its non-zero `organization_id` exactly and does not use `IN (:organization_id, 0)` by default; tenant-global `0` rows are read only through an explicitly declared, allowlisted fallback under section 10.4.2 (payment, storage, SMS, email, model pricing, base data, system role catalog) or the seat-based auth-token organization-login routing profile in section 10.4.2.3, which keeps billing/seat-credit/usage/request-log attribution on the verified organization while organization-owned accounts serve `ok-` API keys only.
 - [ ] Protected open-api operations require the exact security vector declared by `auth.mode`: `ApiKey`, `OAuthBearer`, either API-key/OAuth alternative, or either API-key/combined-dual-token alternative.
 - [ ] Every protected open-api profile resolves tenant and organization scope from exactly one validated server-side credential record; no path/query/body/header/SDK option selects or overrides them.
 - [ ] `iam_api_key` or a tenant-local equivalent persists `tenant_id`, `organization_id` (`0` or non-zero), hashed secret, global lookup handle, lifecycle state, and app/environment binding per `IAM_SPEC.md` section 5.3.1.

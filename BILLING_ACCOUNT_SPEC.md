@@ -32,11 +32,11 @@ request body, header, or client field may select or widen it.
 
 | Credential | Verified scope | Billing subject | Wallet / Token Bank owner |
 | --- | --- | --- | --- |
-| `sk-` API key | `organization_id > 0`, `user_id > 0`, active member | Organization | `ORGANIZATION`, owner id = organization id, organization id = organization id |
-| `sk-` API key | `organization_id = 0` (tenant-level) | Personal / tenant bucket | `USER`, owner id = `user_id`, organization id = 0 |
+| `sk-` API key | `organization_id = 0` (tenant-level; the supported `sk-` scope) | Personal / tenant bucket | `USER`, owner id = `user_id`, organization id = 0 |
+| `sk-` API key with a positive organization claim (legacy/unsupported for organization-owned routing) | Organization scope, but organization-owned account groups are reserved for `ok-` keys | Organization | Organization (must not use organization-owned routing resources) |
 | `sp-` platform key | platform/service principal (`tenant_id <= 0` or `user_id <= 0`) | Personal / platform bucket; never team-billed | `USER`/platform bucket; never an organization team wallet |
 | `ok-` enterprise key | `organization_id > 0`, `user_id > 0`, active member of that organization | Organization | `ORGANIZATION`, owner id = organization id, organization id = organization id |
-| IAM auth token, `ORGANIZATION` login | `organization_id > 0` | Organization | Organization Token Bank wallet |
+| IAM auth token, `ORGANIZATION` login | `organization_id > 0` | Organization (requires active commercial team seat) | Organization Token Bank wallet and its team seat-credit lots; routing uses the verified tenant's unified `organization_id = 0` pool |
 | IAM auth token, `TENANT` login | `organization_id = 0` | Personal / tenant bucket | `USER`, owner id = `user_id`, organization id = 0 |
 
 Rules:
@@ -51,9 +51,12 @@ Rules:
 - An `ok-` key MUST have `organization_id > 0` and `user_id > 0`; it is issued
   per authenticated organization member and is never shared across members.
   It always resolves the organization billing subject and organization Token
-  Bank wallet, including when routing uses the declared tenant-unified account
-  group fallback (`API_SPEC.md` §10.4.2.3). The fallback changes only the routed
-  account group, not authorization, seat, billing, usage, or request-log scope.
+  Bank wallet, and uses the organization's own configured account groups/accounts
+  (`API_KEY_SPEC.md` §4). The seat-based auth-token organization-login profile
+  (`API_SPEC.md` §10.4.2.3) routes those logins through the verified tenant's
+  unified `organization_id = 0` account group, but keeps authorization, seat
+  admission, billing, seat-credit deduction, usage, and request-log attribution
+  on the verified organization.
 - `sp-` platform/service keys never enter the organization team-seat or team
   Credits gate.
 
@@ -258,7 +261,10 @@ No charge and no Token Bank debit occur in any of these cases:
   for `upstream_id > 0`, the bound supplier.
 - Billing uses the organization subject: active membership + active team seat
   + organization Token Bank Credits/BYOK rules from §3. The personal wallet is
-  never used, and tenant-unified routing never changes billing scope.
+  never used. An `ok-` key routes through organization-owned configured accounts;
+  a seat-based auth-token organization login routes through the verified tenant's
+  unified `organization_id = 0` pool while still debiting the organization's
+  Token Bank wallet and seat-credit lots.
 - Removing a member from the organization, revoking/suspending the seat, or
   depleting organization Credits/BYOK availability makes new usage fail closed;
   existing keys are not reusable as personal credentials.

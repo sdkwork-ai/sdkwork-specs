@@ -119,6 +119,12 @@ Rules:
 An `ok-` key is always an organization credential and MUST obey the following
 rules in addition to the organization isolation rules of `API_SPEC.md` §10.4:
 
+- Only `ok-` keys are organization-owned account-routing credentials. An
+  organization-owned account group/account (positive `organization_id`) is
+  reserved for `ok-` organization API keys; `sk-`/`sp-` keys and seat-based
+  auth-token organization logins use the tenant-level (`organization_id = 0`)
+  routing pool. `ok-` keys remain bound to their organization and supplier as
+  defined in section 4 and never widen to the tenant-global pool.
 - `organization_id` on the resolved key context is the sole organization scope.
   Every account-group lookup, account candidate filter, resource/entitlement
   check, quota/policy rate-limit key, idempotency key, cache key, usage/audit
@@ -144,10 +150,12 @@ rules in addition to the organization isolation rules of `API_SPEC.md` §10.4:
   active organization membership and an active commercial membership team seat
   are required, positive unreserved organization Token Bank Credits are required
   unless the account billing policy is explicit BYOK, and every charged debit is
-  written to the organization Token Bank wallet. It MUST NOT fall back to the
-  member's personal wallet, a tenant-global wallet, or the batch/platform bucket.
-  The tenant-unified routing fallback does not move `ok-` billing off the
-  organization.
+  written to the organization Token Bank wallet (including its team seat-credit
+  lots). It MUST NOT fall back to the member's personal wallet, a tenant-global
+  wallet, or the batch/platform bucket. Only `ok-` keys route through the
+  organization's own configured accounts; a seat-based auth-token organization
+  login routes through the verified tenant's unified (`organization_id = 0`)
+  pool under `API_SPEC.md` §10.4.2.3.
 
 ## 5. Issuance and Disclosure
 
@@ -200,6 +208,10 @@ of the secret in error messages, traces, audit records, or client responses.
 - [ ] `ok-` billing resolves the organization subject, requires membership/seat
       and Credits/BYOK per `BILLING_ACCOUNT_SPEC.md`, and debits the organization
       Token Bank wallet only.
+- [ ] Only `ok-` keys use organization-owned account groups/accounts;
+      seat-based auth-token organization logins and non-`ok-` tenant keys use
+      the tenant-level (`organization_id = 0`) routing pool while keeping their
+      verified billing, seat-credit, usage, and request-log attribution.
 - [ ] Upstream-bound `ok-` keys filter routing/resource candidates to the same
       tenant, organization, and supplier; unbound `ok-0-` keys use only the
       organization default pool.
