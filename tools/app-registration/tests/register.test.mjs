@@ -283,6 +283,59 @@ test('an existing application and installation are reused without a second creat
   }
 });
 
+test('a recorded OEM deploy-application UUID is adopted instead of colliding with another application slug', async () => {
+  const workspace = createWorkspace({
+    repositories: [{ name: 'sdkwork-demo', manifest: manifest(), clientEnv: clientEnv() }],
+  });
+  const stack = await startFakeStack({
+    apps: [
+      {
+        uuid: 'uuid-other-oem',
+        deployApplicationId: '900111',
+        slug: 'sdkwork-demo',
+        name: 'SDKWork Demo',
+        appKind: 'API_SERVICE',
+        appStatus: 'ACTIVE',
+      },
+      {
+        uuid: 'uuid-oem-bound',
+        deployApplicationId: '900888',
+        slug: 'sdkwork-demo-bc',
+        name: 'SDKWork Demo',
+        appKind: 'PC_WEB',
+        appStatus: 'ACTIVE',
+      },
+    ],
+  });
+  try {
+    const { report } = await runRegistration({
+      workspaceRoot: workspace.root,
+      stack,
+      overrides: {
+        ignoreRecordedAnchor: true,
+        anchorOverrides: { 'sdkwork-demo': '900888' },
+        anchorUuidOverrides: { 'sdkwork-demo': 'uuid-oem-bound' },
+      },
+    });
+    assert.equal(report.counts.failed, 0, JSON.stringify(report.entries[0]?.error));
+    const entry = report.entries[0];
+    assert.equal(entry.deployApplicationId, '900888');
+    assert.equal(entry.deployApplicationUuid, 'uuid-oem-bound');
+    assert.equal(entry.deploy.lookup, 'oem-binding-uuid');
+    assert.equal(stack.requestsFor('POST', '/app/v3/api/apps').length, 0);
+    assert.equal(stack.requestsFor('PATCH', '/app/v3/api/apps/uuid-other-oem').length, 0);
+    assert.equal(stack.requestsFor('PATCH', '/app/v3/api/apps/uuid-oem-bound').length, 0);
+    assert.equal(
+      stack.apps.get('sdkwork-demo').deployApplicationId,
+      '900111',
+      'the other OEM application stays untouched',
+    );
+  } finally {
+    await stack.close();
+    workspace.cleanup();
+  }
+});
+
 test('a repeated run creates nothing and reuses the same identity', async () => {
   const workspace = createWorkspace({
     repositories: [{ name: 'sdkwork-demo', manifest: manifest(), clientEnv: clientEnv() }],

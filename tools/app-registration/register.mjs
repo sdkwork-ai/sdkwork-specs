@@ -748,6 +748,14 @@ export function planRegistrationItem(entry, allEntries, environment, options = {
     ?? options.anchorOverrides?.[entry.id]
     ?? '';
   plan.anchorOverride = trim(override);
+  // An OEM binding records both the decimal deploy anchor and the deploy UUID
+  // of the application it owns. The UUID is the only handle the Deploy app API
+  // can retrieve directly, so an OEM registration adopts that exact row instead
+  // of re-resolving by slug and colliding with another OEM's application.
+  const uuidOverride = options.anchorUuidOverrides?.[`${entry.id}@${environment}`]
+    ?? options.anchorUuidOverrides?.[entry.id]
+    ?? '';
+  plan.recordedDeployUuid = trim(uuidOverride);
   return { plan, defects };
 }
 
@@ -848,6 +856,26 @@ async function ensureDeployApplication(context, plan) {
     if (existing.value) {
       return adopt(existing.value, false, existing.attempts, 'anchor');
     }
+  }
+  // The selected OEM binding records the deploy application UUID it already
+  // owns. Adopt that exact row before any slug lookup: the base manifest slug
+  // can belong to another OEM application in the same tenant, while the bound
+  // UUID is the identity the binding's anchors and token matrix name.
+  const boundUuid = trim(plan.recordedDeployUuid);
+  if (boundUuid) {
+    const existing = await withRetries(
+      () => deployClient.retrieveApp(boundUuid),
+      context.retryPolicy,
+    );
+    if (!existing.value) {
+      throw new RegistrationConfigurationError(
+        `${plan.label}: the selected OEM binding records deploy application ${boundUuid}, `
+        + 'but the Deploy API does not return that application; reconcile the OEM binding anchors '
+        + 'before registering',
+        { slug: plan.slug, lookup: 'oem-binding-uuid' },
+      );
+    }
+    return adopt(existing.value, false, existing.attempts, 'oem-binding-uuid');
   }
   const found = await withRetries(
     () => findAppBySlug(deployClient, plan.slug),
@@ -1561,6 +1589,7 @@ export async function registerApplications(options = {}, dependencies = {}) {
   // `--deployment-profile`.
   const explicitDeploymentProfile = trim(options.deploymentProfile);
   const anchorOverrides = options.anchorOverrides ?? {};
+  const anchorUuidOverrides = options.anchorUuidOverrides ?? {};
 
   const plans = [];
   const report = {
@@ -1618,6 +1647,7 @@ export async function registerApplications(options = {}, dependencies = {}) {
         organizationId: options.organizationId,
         deploymentProfile: explicitDeploymentProfile,
         anchorOverrides,
+        anchorUuidOverrides,
         primaryDomainPattern: options.primaryDomainPattern,
         slugSuffix: options.slugSuffix,
         primaryDomainLabelSuffix: options.primaryDomainLabelSuffix,

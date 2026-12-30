@@ -925,7 +925,11 @@ table above keep their canonical OEM-free names.
   belong to that same OEM. `--all --require-materialized --release-context` remains valid across a
   multi-OEM repository because both bindings' domain-named sets are checked. Normal local
   application/profile checks without `--release-context` continue to require the selected binding
-  to match the materialized carrier.
+  to match the materialized carrier. When no explicit `--oem-domain`/`SDKWORK_OEM_DOMAIN` is given,
+  a read-only check resolves the selected binding from the domain recorded in the resolved
+  topology profile (falling back to the catalog default only when no profile records one), so
+  switching the active materialized OEM carrier does not make the multi-OEM gate demand the
+  catalog default's profiles.
 - Flutter APK/AAB/IPA artifacts are additionally verified by
   `tools/check-flutter-oem-artifact.mjs --root <repository> --artifact <artifact> --oem-domain
   <domain>`, which reopens the package and proves the embedded build record and carrier match the

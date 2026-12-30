@@ -200,6 +200,13 @@ Rules:
 - The generator `MUST` be deterministic: the same app, profile, manifest
   identity, and generation instant produce the same token. Regenerating without
   a rotation request `MUST NOT` rewrite committed files.
+- The generator supports both deployment profiles and defaults
+  `deployment_profile` to `cloud` when no profile is supplied; `standalone` is
+  an explicit selection. Materialization always stamps the profile whose carrier
+  file is being written.
+- The token level defaults to `TENANT`: `organization_id` defaults to `0` and
+  `ownership_scope` defaults to `TENANT`. `ORGANIZATION` requires an explicitly
+  non-zero `organization_id`; `--scope organization` without one fails closed.
 - The token `MUST` be permanent by default: `exp` is `0`, the explicit
   no-expiry sentinel (`app-access-token.mjs`
   `PUBLIC_APP_ACCESS_TOKEN_NO_EXPIRY`, `sdkwork-iam`
@@ -985,7 +992,13 @@ performs validation and planning without file writes or HTTP requests.
 
 - `register`: ensures the selected module's Deploy applications and IAM
   installations/environments exist in the selected OEM's own cluster and writes
-  returned anchors only into that module's selected OEM binding. It runs the
+  returned anchors only into that module's selected OEM binding. The selected
+  binding is the anchor authority: when it already records a repository or
+  surface `deployApplicationId`/`deployApplicationUuid`, registration adopts that
+  exact Deploy application row (by its UUID) instead of resolving the base
+  manifest slug again, so a repeated run or a second OEM in the same tenant
+  cannot collide with another OEM's same-slug application. A recorded UUID that
+  the Deploy API cannot return fails closed until the binding is reconciled. It runs the
   standard `register-module.mjs` cluster/registration flow with `--auth
   developer` and the domain-local developer credential; for an all-module
   workspace sync it opts in to server-only roots, supplies `iam:self` as the
@@ -1065,19 +1078,24 @@ routes.
 - The bundle ships `app-access-token` beside `deploy.sh` (wrapping the
   canonical `tools/app-access-token.mjs`). It resolves deployment defaults from
   the bundle's `env/<environment>.env` and `oem/<environment>.env`, reads
-  `--environment` (default `production`), and generates the public application
-  access token for a selected application anchor with:
-  - `TENANT` scope: `organization_id=0`, `login_scope=TENANT`,
-    `ownership_scope=TENANT` (default);
+  `--environment` (default `production`) and `--deployment-profile`
+  (`standalone` or `cloud`; default `cloud` when neither the flag nor the bundle
+  env declares one), and generates the public application access token for a
+  selected application anchor with:
+  - `TENANT` scope (default): `organization_id=0`, `login_scope=TENANT`,
+    `ownership_scope=TENANT`. A bundle's configured organization id is not
+    applied unless organization-level generation is requested explicitly;
   - `ORGANIZATION` scope: non-zero `organization_id`, `login_scope=ORGANIZATION`,
     `ownership_scope=ORGANIZATION` (`--organization-id <id>` and/or
-    `--scope organization`).
+    `--scope organization`; when `--scope organization` names no id the bundle's
+    non-zero organization id may supply it, and a zero/absent id fails closed).
   The command is deterministic, supports `--app-id`, `--tenant-id`,
-  `--organization-id`, `--scope`, `--environment`, `--deployment-profile`,
-  `--runtime-target`, `--permission-scope`, and `decode`/`verify`; it prints
-  only the public token or its claims and never a secret. Missing or
-  contradictory scope input fails closed. It uses the same canonical generator
-  as the committed profile matrix; no deployment-local token format is allowed.
+  `--organization-id`, `--scope`, `--ownership-scope`, `--environment`,
+  `--deployment-profile`, `--runtime-target`, `--permission-scope`, and
+  `decode`/`verify`; it prints only the public token or its claims and never a
+  secret. Missing or contradictory scope input fails closed. It uses the same
+  canonical generator as the committed profile matrix; no deployment-local token
+  format is allowed.
 - The bundle ships the server-only `iam-account` adapter for the canonical
   account operator. A deployment initializes the canonical system accounts
   (§6.3 of `IAM_APPLICATION_BOOTSTRAP_SPEC.md`) and the system developer
@@ -1115,7 +1133,17 @@ routes.
   for the public isolation token) for each application. TENANT and
   ORGANIZATION installation scopes are both supported by the same path; the
   installation's release scope decides the issued `organization_id` and
-  `ownership_scope`.
+  `ownership_scope`, with `TENANT` (`organization_id=0`) the default.
+- The workspace initializer `tools/oem-workspace-access-tokens.mjs` is the
+  canonical per-application initialization script for every module: its
+  `register` stage ensures each application installation exists in the selected
+  OEM cluster, its `public` stage materializes every declared surface's env
+  carrier files for both `standalone` and `cloud` profiles, and its `runtime`
+  stage issues one signed runtime token per anchored application surface. A
+  profile owned by an approved app-local generator (`excludeProfiles`,
+  `APP_RUNTIME_ENV_SPEC.md` §3.1) `MUST` be refreshed from the selected OEM's
+  materialized topology in the same module initialization run, so no
+  application env file or access token remains bound to another OEM.
 - All bundle credential files (`iam-account`, `app-access-token`, `ops/*`) are
   installed server-side only, never exposed through HTTP/CGI/an agent tool, and
   never placed in a client artifact.

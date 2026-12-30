@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import {
   APPLICATION_OWNERSHIP_SCOPE_ENV,
@@ -54,6 +56,47 @@ test('generates a deterministic three-part public application token', () => {
   assert.equal(payload.environment, 'production');
   assert.equal(payload.deployment_profile, 'cloud');
   assert.equal(payload.runtime_target, 'browser');
+});
+
+test('defaults to the cloud profile and a tenant-level token when scope inputs are omitted', () => {
+  const token = createApplicationAccessToken({
+    appId: identity.appId,
+    tenantId: identity.tenantId,
+    environment: identity.environment,
+    runtimeTarget: identity.runtimeTarget,
+  });
+  const payload = decodeApplicationAccessToken(token).payload;
+  assert.equal(payload.deployment_profile, 'cloud');
+  assert.equal(payload.deployment_mode, 'saas');
+  assert.equal(payload.organization_id, '0');
+  assert.equal(payload.login_scope, 'TENANT');
+  assert.equal(payload.ownership_scope, 'TENANT');
+
+  const standalone = decodeApplicationAccessToken(createApplicationAccessToken({
+    appId: identity.appId,
+    tenantId: identity.tenantId,
+    environment: identity.environment,
+    deploymentProfile: 'standalone',
+    runtimeTarget: identity.runtimeTarget,
+  })).payload;
+  assert.equal(standalone.deployment_profile, 'standalone');
+  assert.equal(standalone.deployment_mode, 'private');
+});
+
+test('CLI loads --json as a boolean flag and prints decoded claims', () => {
+  const output = execFileSync(process.execPath, [
+    fileURLToPath(new URL('./app-access-token.mjs', import.meta.url)),
+    'generate',
+    '--app-id', identity.appId,
+    '--tenant-id', identity.tenantId,
+    '--environment', identity.environment,
+    '--runtime-target', identity.runtimeTarget,
+    '--json',
+  ], { encoding: 'utf8' });
+  const parsed = JSON.parse(output);
+  assert.equal(parsed.payload.deployment_profile, 'cloud');
+  assert.equal(parsed.payload.organization_id, '0');
+  assert.equal(parsed.payload.ownership_scope, 'TENANT');
 });
 
 test('rejects a token whose app_id does not match the expected identity', () => {

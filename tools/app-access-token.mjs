@@ -504,7 +504,9 @@ function assertEnvironment(value) {
 }
 
 function assertDeploymentProfile(value) {
-  const deploymentProfile = requireText(value, 'deploymentProfile');
+  // Generators default to the cloud deployment profile; standalone is opt-in
+  // through an explicit declaration or CLI flag (APP_ACCESS_TOKEN_SPEC.md §3).
+  const deploymentProfile = normalizeText(value) || 'cloud';
   if (!DEPLOYMENT_PROFILES.has(deploymentProfile)) {
     throw new Error(`Unsupported deployment profile ${deploymentProfile}; expected standalone or cloud.`);
   }
@@ -831,6 +833,10 @@ function readOptions(argv) {
       throw new Error(`Unexpected argument: ${token}`);
     }
     const key = token.slice(2);
+    if (key === 'json') {
+      options[key] = true;
+      continue;
+    }
     const value = argv[index + 1];
     if (value === undefined || value.startsWith('--')) {
       throw new Error(`${token} requires a value.`);
@@ -844,13 +850,14 @@ function readOptions(argv) {
 function printHelp() {
   console.log(`Usage:
   app-access-token.mjs generate --app-id <id> --tenant-id <tenant> --environment <environment> \\
-    --deployment-profile <standalone|cloud> --runtime-target <target> [options]
+    [--deployment-profile <standalone|cloud>] --runtime-target <target> [options]
   app-access-token.mjs decode --token <jwt>
   app-access-token.mjs verify --token <jwt> --app-id <id> [--tenant-id <tenant>] \\
     [--environment <environment>] [--deployment-profile <standalone|cloud>] [--runtime-target <target>]
 
 Generate options:
-  --organization-id <id>       default 0; 0 = tenant-level token, non-zero = organization-level token
+  --deployment-profile <standalone|cloud>  deployment profile; default cloud
+  --organization-id <id>       default 0; 0 = tenant-level token (default), non-zero = organization-level token
   --scope <tenant|organization> explicit login-scope guard; must agree with --organization-id
   --ownership-scope <TENANT|ORGANIZATION|USER>  release scope claim, default TENANT
   --user-id <id>               owner user id; required for --ownership-scope USER, otherwise 0

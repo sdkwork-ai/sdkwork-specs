@@ -278,6 +278,51 @@ function writeJsonFile(filePath, value) {
  * binding is the only anchor authority for an OEM-enabled module; the shared
  * topology override layer must stay free of OEM-owned keys.
  */
+/**
+ * Translate the selected OEM binding's recorded surface/repository anchors into
+ * the registrar's per-entry anchor and deploy-UUID maps.
+ *
+ * The binding is the anchor authority for an OEM registration, so a repeated
+ * registration adopts the exact deploy applications recorded there (by UUID)
+ * instead of resolving the module slug again and colliding with another OEM's
+ * application in the shared tenant.
+ * @param moduleRoot - module repository root
+ * @param oemContext - selected OEM context, or null
+ * @returns anchor/UUID override maps keyed by registration entry id
+ */
+export function readOemBindingAnchorOptions(moduleRoot, oemContext) {
+  if (!oemContext?.binding) {
+    return {};
+  }
+  const moduleName = path.basename(moduleRoot);
+  const anchorOverrides = {};
+  const anchorUuidOverrides = {};
+  const record = (entryId, anchorSource) => {
+    const anchor = trim(anchorSource?.deployApplicationId);
+    if (!trim(entryId) || !anchor) {
+      return;
+    }
+    anchorOverrides[entryId] = anchor;
+    const uuid = trim(anchorSource?.deployApplicationUuid);
+    if (uuid) {
+      anchorUuidOverrides[entryId] = uuid;
+    }
+  };
+  record(moduleName, oemContext.binding.repository);
+  for (const surface of readMaterializationSurfaces(moduleRoot)) {
+    const surfaceId = trim(surface?.id);
+    const surfaceRoot = trim(surface?.root).replaceAll('\\', '/');
+    if (!surfaceId || !surfaceRoot || surfaceRoot === '.') {
+      continue;
+    }
+    record(`${moduleName}/${surfaceRoot}`, oemContext.binding.surfaces?.[surfaceId]);
+  }
+  return {
+    ...(Object.keys(anchorOverrides).length > 0 ? { anchorOverrides } : {}),
+    ...(Object.keys(anchorUuidOverrides).length > 0 ? { anchorUuidOverrides } : {}),
+  };
+}
+
 export function writeOemBindingAnchors({ moduleRoot, oemContext, report, materializationSurfaces }) {
   const bindingPath = oemContext.bindingPath;
   const binding = JSON.parse(fs.readFileSync(bindingPath, 'utf8').replace(/^\uFEFF/u, ''));
@@ -929,6 +974,7 @@ export async function registerModule(options = {}, deps = {}) {
     defaultApplicationType: options.defaultApplicationType,
     defaultPermissionScope: options.defaultPermissionScope,
     deployAppKind: options.deployAppKind,
+    ...readOemBindingAnchorOptions(moduleRoot, oemContext),
     fixAppTypes: options.fixAppTypes === true,
     repairAppKind: options.repairAppKind === true,
     activateApps: options.activateApps !== false,
@@ -1001,7 +1047,7 @@ export async function registerModule(options = {}, deps = {}) {
       ownershipScope: 'USER',
       userId: ownerUserId,
       environment,
-      deploymentProfile: options.deploymentProfile || 'standalone',
+      deploymentProfile: options.deploymentProfile || 'cloud',
       runtimeTarget,
       permissionScope,
     });

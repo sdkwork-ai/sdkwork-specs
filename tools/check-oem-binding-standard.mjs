@@ -261,6 +261,33 @@ function readResolvedValues(rootDir, deployment, profileId) {  const relative = 
   return { filePath, values };
 }
 
+function readRecordedOemDomain(rootDir) {
+  const deploymentPath = path.join(rootDir, 'etc', 'sdkwork.deployment.config.json');
+  if (!existsSync(deploymentPath)) {
+    return '';
+  }
+  let deployment;
+  try {
+    deployment = readJson(deploymentPath);
+  } catch {
+    return '';
+  }
+  for (const profile of Object.values(deployment.profiles ?? {})) {
+    const relative = String(profile?.config ?? '').trim();
+    if (!relative) continue;
+    const filePath = path.resolve(rootDir, 'etc', relative);
+    if (!existsSync(filePath)) continue;
+    for (const rawLine of readFileSync(filePath, 'utf8').split(/\r?\n/u)) {
+      const line = rawLine.trim();
+      if (line.startsWith('SDKWORK_OEM_DOMAIN=')) {
+        const value = line.slice('SDKWORK_OEM_DOMAIN='.length).trim().replace(/^["']|["']$/gu, '');
+        if (value) return value;
+      }
+    }
+  }
+  return '';
+}
+
 export function checkOemBindingStandard({
   rootDir = process.cwd(),
   domain = '',
@@ -285,6 +312,13 @@ export function checkOemBindingStandard({
       failures,
     };
   }
+  // A read-only check without an explicit domain may use the domain recorded in
+  // the resolved topology profile, so switching the active OEM carrier does not
+  // make the multi-OEM gate demand the catalog default's profile. Release
+  // packaging passes the domain explicitly via --oem-domain.
+  const selectionDomain = String(domain ?? '').trim()
+    || String(env?.SDKWORK_OEM_DOMAIN ?? '').trim()
+    || readRecordedOemDomain(root);
 
   let set;
   try {
@@ -306,8 +340,8 @@ export function checkOemBindingStandard({
   try {
     selected = resolveSelectedOem({
       rootDir: root,
-      domain,
-      env: { SDKWORK_OEM_DOMAIN: String(env?.SDKWORK_OEM_DOMAIN ?? '').trim() },
+      domain: selectionDomain,
+      env: { SDKWORK_OEM_DOMAIN: '' },
     });
   } catch (error) {
     failures.push({ scope: 'selection', reason: error instanceof Error ? error.message : String(error) });

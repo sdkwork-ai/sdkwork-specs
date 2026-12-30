@@ -134,6 +134,29 @@ test('the gate passes the selected binding and fails a foreign selection', () =>
   }
 });
 
+test('a read-only gate without an explicit domain follows the OEM recorded in the resolved profiles', () => {
+  const root = createRoot();
+  try {
+    materializeTopologyEnv({ root, oemDomain: 'beta.example.com' });
+    const result = checkOemBindingStandard({
+      rootDir: root,
+      env: {},
+      all: true,
+    });
+    assert.equal(result.selectedOem, 'beta', JSON.stringify(result.failures));
+    assert.equal(
+      result.failures.filter((entry) => entry.scope === 'profile').length,
+      0,
+      JSON.stringify(result.failures),
+    );
+    const foreign = checkOemBindingStandard({ rootDir: root, domain: 'alpha.example.com' });
+    assert.ok(foreign.failures.length > 0);
+    assert.match(JSON.stringify(foreign.failures), /SDKWORK_OEM=beta/u);
+  } finally {
+    rmSync(root, { force: true, recursive: true });
+  }
+});
+
 test('the gate fails a binding change that the resolved profile does not carry', () => {
   const root = createRoot();
   try {

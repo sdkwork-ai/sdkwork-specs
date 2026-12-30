@@ -834,7 +834,15 @@ test('workspace OEM CLI args reject implicit domains and non-domain selectors', 
   ]);
   assert.deepEqual(options.oemDomains, ['aidaxuesheng.com', 'birdcoder.com']);
   assert.deepEqual(options.stages, ['register', 'public', 'runtime']);
+  assert.equal(options.environment, 'production');
+  assert.equal(options.deploymentProfile, 'cloud');
   assert.equal(options.concurrency, 4);
+  const standalone = parseWorkspaceOemTokenArgs([
+    '--workspace', '.',
+    '--oem-domain', 'birdcoder.com',
+    '--deployment-profile', 'standalone',
+  ]);
+  assert.equal(standalone.deploymentProfile, 'standalone');
   assert.equal(typeof buildWorkspaceDiscoveryReport, 'function');
 });
 

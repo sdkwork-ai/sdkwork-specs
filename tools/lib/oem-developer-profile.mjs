@@ -222,7 +222,7 @@ export function resolveDeveloperProfileStems({
   if (lifecycle) add(lifecycle);
   const resolvedProfileId = trim(profileId) || trim(env.SDKWORK_PROFILE_ID);
   if (resolvedProfileId) add(resolvedProfileId);
-  const deployment = trim(deploymentProfile) || trim(env.SDKWORK_DEPLOYMENT_PROFILE) || 'standalone';
+  const deployment = trim(deploymentProfile) || trim(env.SDKWORK_DEPLOYMENT_PROFILE) || 'cloud';
   if (lifecycle) add(`${deployment}.${lifecycle}`);
   add('default');
   add('super-admin');

@@ -84,8 +84,22 @@ Rules:
   developer profile and, when missing or rejected, uses passwordless SSH to
   `ubuntu@api.<domain>` to create/repair the canonical `developer` account and
   write the 0600 profile (`APP_ACCESS_TOKEN_SPEC.md` §10).
+- The deployment bundle's server-only `app-access-token` wrapper (source:
+  `sdkwork-cloudrouter/scripts/docker/ops/app-access-token`, generated from
+  `tools/app-access-token.mjs`) supports `standalone` and `cloud` bundles and defaults
+  `--deployment-profile` to `cloud` when neither flag nor bundle env declares one. It
+  generates a TENANT-level token by default (`organization_id=0`, `ownership_scope=TENANT`);
+  ORGANIZATION-level generation requires an explicit `--scope organization` and/or
+  non-zero `--organization-id` (the bundle's configured organization id may supply it
+  only for that explicit request).
 - `oem-workspace-access-tokens.mjs --workspace <root> --oem-domain <domain>` (or `--all-oems`) is
-  the workspace-wide orchestrator (`APP_ACCESS_TOKEN_SPEC.md` §9). It performs one shallow metadata
+  the workspace-wide orchestrator (`APP_ACCESS_TOKEN_SPEC.md` §9). It initializes every selected
+  application surface: `register` ensures the application installations, `public` materializes
+  each surface's env carrier files for both `standalone` and `cloud` profiles, and `runtime`
+  issues a signed runtime token per anchored surface. `--deployment-profile <standalone|cloud>`
+  defaults to `cloud`; `--environment` defaults to `production`; the installation binding's
+  organization binding selects `TENANT` (`organization_id=0`, default) or `ORGANIZATION`
+  (non-zero organization id). It performs one shallow metadata
   scan to discover `sdkwork-*` module app roots and per-module OEM catalogs, plans deterministic
   `(module, domain)` tasks for every matching binding, and runs the canonical flows in process:
   `register` (standard `register-module` developer sync with one pre-minted Deploy+IAM credential
