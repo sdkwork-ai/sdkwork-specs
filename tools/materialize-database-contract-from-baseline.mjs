@@ -146,12 +146,17 @@ function collectTableNames(sql) {
     if (renamedFrom) {
       const index = order.indexOf(renamedFrom);
       present.delete(renamedFrom);
-      if (index >= 0) {
+      if (present.has(renamedTo)) {
+        if (index >= 0) {
+          order.splice(index, 1);
+        }
+      } else if (index >= 0) {
         order[index] = renamedTo;
+        present.add(renamedTo);
       } else {
         order.push(renamedTo);
+        present.add(renamedTo);
       }
-      present.add(renamedTo);
       continue;
     }
     if (dropped) {
@@ -262,7 +267,13 @@ function readExistingJson(filePath) {
 
 function readExistingSchema(schemaPath) {
   if (!fs.existsSync(schemaPath)) {
-    return { contractVersion: '', complianceLevel: '', tableBlocks: new Map(), unmanagedKeys: [] };
+    return {
+      contractVersion: '',
+      complianceLevel: '',
+      tableBlocks: new Map(),
+      unmanagedKeys: [],
+      trailingSections: '',
+    };
   }
 
   const text = fs.readFileSync(schemaPath, 'utf8');
@@ -275,10 +286,24 @@ function readExistingSchema(schemaPath) {
   const tableBlocks = new Map();
   const tablesOffset = text.search(/^tables:\s*$/m);
   if (tablesOffset < 0) {
-    return { contractVersion, complianceLevel, tableBlocks, unmanagedKeys };
+    return { contractVersion, complianceLevel, tableBlocks, unmanagedKeys, trailingSections: '' };
   }
 
-  const tablesText = text.slice(tablesOffset).replace(/^tables:\s*\r?\n/, '');
+  let tablesText = text.slice(tablesOffset).replace(/^tables:\s*\r?\n/, '');
+  // A schema may declare authored top-level sections after the table list
+  // (for example engine_overrides). They are not part of the last table block
+  // and must survive a regenerate in place after the table list.
+  let trailingSections = '';
+  const regionLines = tablesText.split(/\r?\n/);
+  const trailingLine = regionLines.findIndex((line) => /^[a-z_][a-z0-9_]*:/.test(line));
+  if (trailingLine >= 0) {
+    let commentStart = trailingLine;
+    while (commentStart > 0 && /^\s*#/.test(regionLines[commentStart - 1])) {
+      commentStart -= 1;
+    }
+    trailingSections = regionLines.slice(commentStart).join('\n').trimEnd();
+    tablesText = regionLines.slice(0, commentStart).join('\n');
+  }
   const matches = [...tablesText.matchAll(/^  - name:\s*([a-z0-9_]+)\s*$/gm)];
   for (let index = 0; index < matches.length; index += 1) {
     const match = matches[index];
@@ -286,7 +311,7 @@ function readExistingSchema(schemaPath) {
     const end = matches[index + 1]?.index ?? tablesText.length;
     tableBlocks.set(match[1], tablesText.slice(start, end).trimEnd());
   }
-  return { contractVersion, complianceLevel, tableBlocks, unmanagedKeys };
+  return { contractVersion, complianceLevel, tableBlocks, unmanagedKeys, trailingSections };
 }
 
 function resolveContractVersion(manifest, existingSchema) {
@@ -366,13 +391,12 @@ function main() {
     ...[...existingSchema.tableBlocks.keys()].filter((name) => tableNames.includes(name)),
     ...tableNames.filter((name) => !existingSchema.tableBlocks.has(name)),
   ];
+  const existingRegistryNames = (existingTableRegistry?.tables ?? []).map(
+    (entry) => entry.table_name,
+  );
   const registryTableNames = [
-    ...(existingTableRegistry?.tables ?? [])
-      .map((entry) => entry.table_name)
-      .filter((name) => tableNames.includes(name)),
-    ...tableNames.filter(
-      (name) => !(existingTableRegistry?.tables ?? []).some((entry) => entry.table_name === name),
-    ),
+    ...[...new Set(existingRegistryNames)].filter((name) => tableNames.includes(name)),
+    ...tableNames.filter((name) => !existingRegistryNames.includes(name)),
   ];
 
   const tableRegistry = {
@@ -425,6 +449,7 @@ function main() {
       existingSchema.tableBlocks.get(name)
       ?? `  - name: ${name}\n    lifecycle_status: active\n    owner: ${args.owner}`,
     ),
+    ...(existingSchema.trailingSections ? [existingSchema.trailingSections] : []),
     '',
   ].join('\n');
 
