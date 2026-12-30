@@ -101,6 +101,57 @@ test('materialization preserves semantic contract metadata and is idempotent', (
   assert.equal(fs.readFileSync(manifestPath, 'utf8'), firstManifest);
 });
 
+test('materialization resolves schema-qualified and quoted table identifiers', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sdkwork-database-schema-qualified-'));
+  write(
+    root,
+    'database/ddl/baseline/postgres/0001_test_baseline.sql',
+    [
+      'CREATE TABLE sdkwork_ai_prod.commerce_order (id BIGINT PRIMARY KEY);',
+      'CREATE TABLE IF NOT EXISTS "public"."beta_record" (id BIGINT PRIMARY KEY);',
+      '',
+    ].join('\n'),
+  );
+  write(
+    root,
+    'database/database.manifest.json',
+    `${JSON.stringify({
+      schemaVersion: 2,
+      databaseRole: 'authoritative-server',
+      contractVersion: '1.0.0',
+      engines: ['postgres'],
+      defaultEngine: 'postgres',
+      lifecycle: { autoMigrate: false },
+    }, null, 2)}\n`,
+  );
+  write(
+    root,
+    'database/contract/schema.yaml',
+    [
+      'schema_version: 1',
+      'kind: sdkwork.database.schema',
+      'database_role: authoritative-server',
+      'module_id: test',
+      'contract_version: 1.0.0',
+      'owner_team: test-platform',
+      'compliance_level: L2',
+      'engines:',
+      '  - postgres',
+      'table_prefix: commerce_',
+      'tables:',
+      '',
+    ].join('\n'),
+  );
+  runTool(root);
+  const registry = JSON.parse(
+    fs.readFileSync(path.join(root, 'database/contract/table-registry.json'), 'utf8'),
+  );
+  assert.deepEqual(
+    registry.tables.map((entry) => entry.table_name),
+    ['commerce_order', 'beta_record'],
+  );
+});
+
 test('materialization rejects mismatched contract versions', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sdkwork-database-version-mismatch-'));
   write(

@@ -114,10 +114,28 @@ function collectTableNames(sql) {
   const ddlOnly = sql
     .replace(/\/\*[\s\S]*?\*\//gu, ' ')
     .replace(/--[^\n]*/gu, ' ');
-  const statement =
-    /CREATE TABLE(?: IF NOT EXISTS)?\s+([a-z0-9_]+)|ALTER TABLE(?: IF EXISTS)?\s+([a-z0-9_]+)\s+RENAME TO\s+([a-z0-9_]+)|DROP TABLE(?: IF EXISTS)?\s+([a-z0-9_]+)/gi;
+  // Table identifiers may be schema-qualified (`sdkwork_ai_prod.commerce_order`)
+  // and/or quoted, as produced by pg_dump. Only the final name component is the
+  // table identity; capturing the schema qualifier as the table name would
+  // collapse every table in the dump into one bogus entry.
+  const identifier =
+    '(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_]*)(?:\\s*\\.\\s*(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_]*))*';
+  const normalizeIdentifier = (raw) =>
+    raw
+      .split('.')
+      .pop()
+      .trim()
+      .replace(/^"(.*)"$/u, '$1')
+      .toLowerCase();
+  const statement = new RegExp(
+    `CREATE TABLE(?: IF NOT EXISTS)?\\s+(${identifier})|ALTER TABLE(?: IF EXISTS)?\\s+(?:ONLY\\s+)?(${identifier})\\s+RENAME TO\\s+(${identifier})|DROP TABLE(?: IF EXISTS)?\\s+(${identifier})`,
+    'gi',
+  );
   for (const match of ddlOnly.matchAll(statement)) {
-    const [, created, renamedFrom, renamedTo, dropped] = match;
+    const created = match[1] ? normalizeIdentifier(match[1]) : '';
+    const renamedFrom = match[2] ? normalizeIdentifier(match[2]) : '';
+    const renamedTo = match[3] ? normalizeIdentifier(match[3]) : '';
+    const dropped = match[4] ? normalizeIdentifier(match[4]) : '';
     if (created) {
       if (!present.has(created)) {
         present.add(created);
