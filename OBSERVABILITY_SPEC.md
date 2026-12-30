@@ -66,9 +66,8 @@ Metric naming:
 - Size metrics `MUST` express the unit in the name, such as `_bytes`.
 - Boolean states should be represented as labels on counters or gauges, not as
   separate `*_true` and `*_false` metrics.
-- Database projection metric names, such as `ops_metric_snapshot.metric_name`,
-  must map to the same canonical runtime metric name or to a documented
-  dashboard alias.
+- Database projection metric names must map to the same canonical runtime metric
+  name or to a documented dashboard alias.
 
 TLS inventory metrics (`CERTIFICATE_SPEC.md` section 9) use the `sdkwork_tls_`
 prefix with the low-cardinality `coverage_key` label. The edge `MUST` export the
@@ -242,8 +241,10 @@ Core database and runtime metrics:
 
 Projection and dashboard metrics:
 
-- Tables such as `ops_metric_snapshot` are dashboard projections. They are not
-  the primary telemetry source.
+- Snapshot projection tables are dashboard read models. They are not the primary
+  telemetry source; when an implementation has no producer for one, reads must
+  come from authoritative telemetry or durable business facts instead of keeping
+  an empty projection table.
 - Snapshot rows must include metric scope, canonical name, period, time range,
   safe dimension key/value, value, and unit.
 - Metric snapshots must be rebuildable from telemetry streams or durable
