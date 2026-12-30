@@ -14,7 +14,7 @@ checks apply, and which credentials may never enter organization billing.
 | Concern | Authority |
 | --- | --- |
 | Credential identity, customer key family, key scope | IAM/gateway API key record and verified login context; `API_KEY_SPEC.md` |
-| Personal membership, active organization member projection | `iam_gateway_membership` projection owned by IAM |
+| Personal membership, active organization member authority | IAM `iam_organization_membership`; Cloud Router reads active memberships directly and projects raw organization ids with `organization_scope_id` (legacy `iam_gateway_membership` projection retired) |
 | Commercial team subscription and seat assignment | `sdkwork-membership`; read-only admission projection in Cloud Router |
 | Funding policy (`acct_billing_policy`) | `sdkwork-account` domain |
 | Wallet balances, lots, holds, ledger entries | `sdkwork-account` (`acct_account`, `acct_token_bank_lot`, `acct_hold`, `acct_ledger_entry`) |
@@ -62,7 +62,7 @@ Rules:
 For organization billing traffic the order is mandatory:
 
 1. Resolve the verified credential and scope (`API_KEY_SPEC.md`).
-2. Resolve the billing subject and active membership projection.
+2. Resolve the billing subject and authoritative IAM active organization membership.
 3. Run the membership team-seat LOGIN trigger (if configured).
 4. Run commercial membership team-seat admission.
 5. Run the route billing classification (`BillingMode`).
