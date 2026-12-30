@@ -18,6 +18,8 @@
     "test:app-registration": "node --test tools/app-registration/tests/*.test.mjs",
     "check:auth-session-retention": "node tools/check-auth-session-retention.mjs --workspace ..",
     "test:postgres-tools": "node tools/postgres/postgres-tools.contract.test.mjs",
+    "check:database-baseline-completeness": "node tools/check-database-baseline-completeness.mjs --workspace ..",
+    "test:database-baseline-completeness": "node --test tools/check-database-baseline-completeness.test.mjs tools/check-database-framework-standard.test.mjs",
     "test:app-runtime-env": "node --test tools/app-base-url.test.mjs tools/browser-runtime-env.test.mjs tools/browser-runtime-env-vite.test.mjs tools/browser-cloud-api-base.test.mjs tools/check-app-runtime-env-workspace.test.mjs",
     "test:app-performance": "node --test tools/audit-web-app-bundle-budget.test.mjs tools/check-app-performance-standard.test.mjs",
     "check:app-performance": "node tools/check-app-performance-standard.mjs --root ..",

@@ -573,7 +573,12 @@ try {
   const cliPath = path.join(cliDir, 'check-database-framework-standard.mjs');
   const cliAppRoot = path.join(cliTempRoot, 'application root with spaces');
   fs.mkdirSync(cliDir, { recursive: true });
+  fs.mkdirSync(path.join(cliDir, 'lib'), { recursive: true });
   fs.copyFileSync(path.join(toolsDir, 'check-database-framework-standard.mjs'), cliPath);
+  fs.copyFileSync(
+    path.join(toolsDir, 'lib/database-baseline-completeness.mjs'),
+    path.join(cliDir, 'lib/database-baseline-completeness.mjs'),
+  );
   scaffoldValidDatabaseRoot(cliAppRoot);
 
   const validCli = spawnSync(process.execPath, [cliPath, '--root', cliAppRoot], { encoding: 'utf8' });

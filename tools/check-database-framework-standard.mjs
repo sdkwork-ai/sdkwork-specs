@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { validateBaselineCompleteness } from './lib/database-baseline-completeness.mjs';
 
 const REQUIRED_LOCALES = ['zh-CN', 'en-US', 'ja-JP', 'de-DE', 'fr-FR', 'ru-RU', 'ko-KR'];
 const REQUIRED_DB_SCRIPTS = [
@@ -871,6 +872,10 @@ export function validateDatabaseModuleContract(moduleRootDir) {
     }
     validateBaselineSourceEngines(moduleRootDir, expectedEngine, baselineFiles, fail);
     validateOrganizationIdContract(moduleRootDir, expectedEngine, baselineFiles, fail);
+    if (expectedEngine === 'postgres') {
+      const completeness = validateBaselineCompleteness(moduleRootDir, manifest);
+      for (const failure of completeness.failures) fail(failure);
+    }
   }
 
   if (databaseRole === AUTHORITATIVE_ROLE) {
