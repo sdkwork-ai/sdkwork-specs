@@ -123,8 +123,17 @@ rules in addition to the organization isolation rules of `API_SPEC.md` §10.4:
   organization-owned account group/account (positive `organization_id`) is
   reserved for `ok-` organization API keys; `sk-`/`sp-` keys and seat-based
   auth-token organization logins use the tenant-level (`organization_id = 0`)
-  routing pool. `ok-` keys remain bound to their organization and supplier as
-  defined in section 4 and never widen to the tenant-global pool.
+  routing pool. A non-`ok-` key record claiming a positive organization scope
+  fails scope validation closed. `ok-` keys remain bound to their organization
+  and supplier as defined in section 4 and never widen to the tenant-global pool.
+- An account routed by an `ok-` key is an organization-owned external account
+  (`organization_id > 0`, effective `billing_enabled = false`). Its calls must not
+  create a Token Bank hold or debit, customer charge, or charge line, but the
+  usage fact and request trace MUST still be recorded completely under the
+  organization: verified organization ids/name snapshot, membership
+  subscription/seat assignment/seat number/status, organization member id,
+  API key id/name snapshot, organization account group and upstream account
+  snapshot, with `debit_points = 0` and `customer_charge_amount = 0`.
 - `organization_id` on the resolved key context is the sole organization scope.
   Every account-group lookup, account candidate filter, resource/entitlement
   check, quota/policy rate-limit key, idempotency key, cache key, usage/audit

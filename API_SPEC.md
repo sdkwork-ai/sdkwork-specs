@@ -1496,8 +1496,16 @@ Rules:
 - The organization's login scope, `authorization_organization_id`, and
   `billing_organization_id` remain the verified organization id. Usage and request-log rows
   record the routed tenant-unified account group id/code as the route snapshot, the verified
-  organization as the authorization and billing organization, the membership subscription
-  and seat assignment/no (and organization member id when present) as seat evidence.
+  organization as the authorization and billing organization (with organization name
+  snapshot when resolved), the membership subscription and seat assignment/no/status (and
+  organization member id when present) as seat evidence.
+- The `ok-` organization API-key channel is distinct: it is the only credential that routes
+  through organization-owned account groups/accounts. Those upstream accounts are
+  organization-scoped external accounts with effective `billing_enabled = false`; their calls
+  create no Token Bank hold/debit, no customer charge, and no charge line, while still
+  recording complete organization usage and request-trace facts (including seat id/member id
+  and the organization account snapshot) with zero debit points and zero customer charge.
+  Seat admission is still required for `ok-` organization traffic.
 - A billable tenant-unified route whose upstream account participates in Token Bank billing
   (`organization_id = 0` and `billing_enabled = true`) debits the verified organization's
   own Token Bank wallet and seat-credit lots, never the personal wallet and never the

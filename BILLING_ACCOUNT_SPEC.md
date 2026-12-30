@@ -262,9 +262,14 @@ No charge and no Token Bank debit occur in any of these cases:
 - Billing uses the organization subject: active membership + active team seat
   + organization Token Bank Credits/BYOK rules from §3. The personal wallet is
   never used. An `ok-` key routes through organization-owned configured accounts;
-  a seat-based auth-token organization login routes through the verified tenant's
-  unified `organization_id = 0` pool while still debiting the organization's
-  Token Bank wallet and seat-credit lots.
+  those accounts are organization-scoped external accounts with effective
+  `billing_enabled = false`, so `ok-` calls are zero-charge: no Token Bank
+  precharge/hold, no debit, no customer charge, and no charge line, while usage
+  and request-trace facts remain complete for organization statistics (seat id,
+  member id, API key, route/account snapshot, `debit_points = 0`). A seat-based
+  auth-token organization login (BirdCoder model provider) routes through the
+  verified tenant's unified `organization_id = 0` pool and debits the
+  organization's Token Bank wallet and seat-credit lots.
 - Removing a member from the organization, revoking/suspending the seat, or
   depleting organization Credits/BYOK availability makes new usage fail closed;
   existing keys are not reusable as personal credentials.
