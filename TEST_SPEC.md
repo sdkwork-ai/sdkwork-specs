@@ -784,7 +784,7 @@ Rules:
 - Application workflow tests `MUST` verify `agent.workflow.json` exists when the application is packaged, released, or deployed through GitHub Actions.
 - Application workflow tests `MUST` verify `.github/workflows/package.yml` is a thin reusable workflow call to `sdkwork-ai/sdkwork-github-workflow/.github/workflows/sdkwork-package.yml@<pinned-ref>`.
 - Application workflow tests `MUST` fail when large framework workflow bodies, dependency checkout scripts, matrix planning, release upload logic, or attestation logic are copied into application repositories.
-- Application workflow tests `MUST` prove that a package job inlining pinned sibling SDK or runtime code runs a dependency-contract gate against the materialized pinned checkout before build. A fixture where the local sibling is newer than the declared pin `MUST` fail when the pinned checkout lacks the required current operation or still carries a retired binding.
+- Application workflow tests `MUST` prove that a package job inlining pinned sibling SDK or runtime code runs a dependency-contract gate against the materialized pinned checkout in the same build/package job before packaging or artifact upload. A fixture where the local sibling is newer than the declared pin `MUST` fail when the pinned checkout lacks the required current operation or still carries a retired binding.
 - Package-workflow tests `MUST` fail when release evidence omits the dependency ref actually used or the dependency contract-gate result.
 - Application repositories may call the canonical entrypoint validator with:
 

@@ -471,11 +471,12 @@ Rules:
   package step (DEPENDENCY_MANAGEMENT_SPEC.md §5.2).
 - Packaging workflows that inline SDK, generated-client, or shared-runtime code
   from a pinned sibling dependency `MUST` run the consuming repository's
-  dependency contract gate against the materialized pinned checkout before build
-  or packaging. The gate `MUST` fail closed when the pinned revision lacks a
-  required current operation/export or still carries a retired one; a
-  maintainer-local sibling checkout or a locally resolved workspace path
-  `MUST NOT` substitute for the materialized workflow checkout.
+  dependency contract gate against the materialized pinned checkout in the same
+  build/package job, before any artifact is packaged or uploaded. The gate
+  `MUST` fail closed when the pinned revision lacks a required current
+  operation/export or still carries a retired one; a maintainer-local sibling
+  checkout or a locally resolved workspace path `MUST NOT` substitute for the
+  materialized workflow checkout.
 - When a dependency contract changes, the consuming repository `MUST` advance the
   declared workflow dependency ref before re-running release packaging. Rebuilding
   the same stale ref is not a release repair.
@@ -702,9 +703,9 @@ deployment-binding, origin, token, and surface-config authorities remain
   `MUST FAIL` a missing, placeholder, stale, or foreign token env file rather than falling back
   to the default brand.
 - When the packaged application inlines pinned dependency SDK, generated-client,
-  or shared-runtime code, the preflight `MUST` run the dependency contract gate
-  required by §6 against the materialized pinned checkout before any build,
-  package, or upload step.
+  or shared-runtime code, the preflight or package build gate `MUST` run the
+  dependency contract gate required by §6 against the materialized pinned
+  checkout before any artifact is packaged or uploaded.
 - A preflight failure `MUST` stop the run before any artifact is built or uploaded. Retrying a
   lane with a different domain is a new run; an artifact from another domain is not reused.
 
@@ -901,7 +902,7 @@ Framework verification `MUST` check:
 - [ ] Package targets cover the required deployment profiles, runtime targets, package profiles, platforms, architectures, formats, runners, and output globs.
 - [ ] Lifecycle steps use safe paths, supported shells, string env values, and `run` commands only.
 - [ ] Dependency refs and checkout paths are safe.
-- [ ] Packaged pinned-dependency contract gates run against materialized workflow checkouts before build, and their results are included in release evidence.
+- [ ] Packaged pinned-dependency contract gates run against materialized workflow checkouts in the same build/package job before packaging or upload, and their results are included in release evidence.
 - [ ] Signing, SBOM, attestation, artifact upload, Release upload, and deployment policies are declared and enforced.
 - [ ] Release gate evidence follows `QUALITY_GATE_SPEC.md` and `RELEASE_SPEC.md`.
 - [ ] Supply-chain evidence follows `SUPPLY_CHAIN_SECURITY_SPEC.md`.
