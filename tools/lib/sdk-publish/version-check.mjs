@@ -20,9 +20,16 @@
  * @param {string} version
  * @returns {Promise<VersionProbeResult>}
  */
+const PROBE_TIMEOUT_MS = 15000;
+
+/** fetch with an abort timeout so a stalled registry probe never hangs a publish run. */
+function fetchProbe(url, options = {}) {
+  return fetch(url, { ...options, signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
+}
+
 async function checkNpm(name, version) {
   try {
-    const res = await fetch(`https://registry.npmjs.org/${encodeURIComponent(name)}`);
+    const res = await fetchProbe(`https://registry.npmjs.org/${encodeURIComponent(name)}`);
     if (res.status === 404) return { exists: false };
     if (!res.ok) return { exists: null, detail: `npm HTTP ${res.status}` };
     const body = await res.json();
@@ -40,7 +47,7 @@ async function checkNpm(name, version) {
  */
 async function checkCratesIo(name, version) {
   try {
-    const res = await fetch(`https://crates.io/api/v1/crates/${encodeURIComponent(name)}`);
+    const res = await fetchProbe(`https://crates.io/api/v1/crates/${encodeURIComponent(name)}`);
     if (res.status === 404) return { exists: false };
     if (!res.ok) return { exists: null, detail: `crates.io HTTP ${res.status}` };
     const body = await res.json();
@@ -61,7 +68,7 @@ async function checkMavenCentral(name, version) {
     const [groupId, artifactId] = name.split(':');
     if (!groupId || !artifactId) return { exists: null, detail: 'invalid maven coordinate' };
     const url = `https://search.maven.org/solrsearch/select?q=g:${encodeURIComponent(groupId)}+AND+a:${encodeURIComponent(artifactId)}+AND+v:${encodeURIComponent(version)}&rows=1&wt=json`;
-    const res = await fetch(url);
+    const res = await fetchProbe(url);
     if (!res.ok) return { exists: null, detail: `maven HTTP ${res.status}` };
     const body = await res.json();
     const count = body?.response?.numFound ?? 0;
@@ -79,7 +86,7 @@ async function checkMavenCentral(name, version) {
 async function checkPubDev(name, _version) {
   // pub.dev exposes no stable version-list JSON; we probe the version page.
   try {
-    const res = await fetch(`https://pub.dev/packages/${encodeURIComponent(name)}`, {
+    const res = await fetchProbe(`https://pub.dev/packages/${encodeURIComponent(name)}`, {
       method: 'HEAD',
       redirect: 'manual',
     });
@@ -98,7 +105,7 @@ async function checkPubDev(name, _version) {
  */
 async function checkPyPi(name, version) {
   try {
-    const res = await fetch(`https://pypi.org/pypi/${encodeURIComponent(name)}/${encodeURIComponent(version)}/json`);
+    const res = await fetchProbe(`https://pypi.org/pypi/${encodeURIComponent(name)}/${encodeURIComponent(version)}/json`);
     if (res.status === 404) return { exists: false };
     if (!res.ok) return { exists: null, detail: `pypi HTTP ${res.status}` };
     return { exists: true };

@@ -130,7 +130,7 @@ The tool enforces the published-side rows twice: `publish-plan.mjs` rejects priv
 
 For each planned package, in order:
 
-1. **Preflight checks** — version pre-release gate (`--allow-pre-release`), credentials, remote-version probe (already-published versions are skipped).
+1. **Preflight checks** — version pre-release gate (`--allow-pre-release`), credentials, remote-version probe (already-published versions are skipped). Registry probes abort after 15 s so a stalled network/registry never hangs the run; an inconclusive probe warns and continues, and tarball validation still re-checks registry availability before upload. `--dry-run` performs only discovery, dependency ordering, and these probes (it never runs the standard gate, build, pack, or publish).
 2. **Build** — `pnpm run build` when the package declares one (`--skip-build` bypasses).
 3. **Pack** — `pnpm pack --pack-destination <temp>`; never pack inside the repository.
 4. **Tarball validation** — read the packed tarball and reject on any error:

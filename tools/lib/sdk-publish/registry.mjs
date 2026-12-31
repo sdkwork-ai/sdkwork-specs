@@ -8,6 +8,9 @@ import { satisfies } from './semver.mjs';
 
 export const NPM_REGISTRY_URL = 'https://registry.npmjs.org/';
 
+/** Abort a registry request after this long so probes never hang a publish run. */
+const REGISTRY_TIMEOUT_MS = 15000;
+
 /** @type {Map<string, Promise<object|null>>} */
 const packumentCache = new Map();
 
@@ -22,7 +25,7 @@ export function fetchPackument(name, { fresh = false } = {}) {
   if (!fresh && packumentCache.has(name)) return packumentCache.get(name);
   const url = `${NPM_REGISTRY_URL}${encodeURIComponent(name)}${fresh ? `?t=${Date.now()}` : ''}`;
   const promise = (async () => {
-    const res = await fetch(url, { headers: { Accept: 'application/vnd.npm.install-v1+json' } });
+    const res = await fetch(url, { signal: AbortSignal.timeout(REGISTRY_TIMEOUT_MS), headers: { Accept: 'application/vnd.npm.install-v1+json' } });
     if (res.status === 404) return null;
     if (!res.ok) throw new Error(`registry HTTP ${res.status} for ${name}`);
     return await res.json();
@@ -83,7 +86,7 @@ export async function isVersionPublished(name, version, options = {}) {
 export async function isVersionManifestVisible(name, version) {
   try {
     const url = `${NPM_REGISTRY_URL}${encodeURIComponent(name)}/${encodeURIComponent(version)}?t=${Date.now()}`;
-    const res = await fetch(url, { headers: { Accept: 'application/json', 'cache-control': 'no-cache' } });
+    const res = await fetch(url, { signal: AbortSignal.timeout(REGISTRY_TIMEOUT_MS), headers: { Accept: 'application/json', 'cache-control': 'no-cache' } });
     return res.status === 200;
   } catch {
     return false;

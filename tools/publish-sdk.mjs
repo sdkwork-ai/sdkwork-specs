@@ -393,7 +393,7 @@ export async function main(argv = process.argv.slice(2)) {
     process.exit(0);
   }
 
-  if (!opts.skipStandardCheck) {
+  if (!opts.skipStandardCheck && !opts.dryRun) {
     if (!runStandardCheck(workspace)) {
       console.error('Aborting publish: check-sdk-standard failed.');
       process.exit(1);
