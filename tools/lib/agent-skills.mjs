@@ -25,7 +25,9 @@ const MAX_SKILL_BYTES = 32 * 1024;
 const MAX_HOST_POINTER_LINES = 12;
 const REQUIRED_FRONTMATTER_KEYS = ['name', 'description'];
 const OPTIONAL_FRONTMATTER_KEYS = ['license', 'allowed-tools', 'owner', 'module', 'standards'];
-const MODULE_MARKERS = ['package.json', 'Cargo.toml', 'pubspec.yaml', 'specs/component.spec.json'];
+// SDK family roots carry `sdk-manifest.json` as their module manifest
+// (SDK_MANIFEST_SPEC.md) and are authored modules that may own skills/.
+const MODULE_MARKERS = ['package.json', 'Cargo.toml', 'pubspec.yaml', 'specs/component.spec.json', 'sdk-manifest.json'];
 const SECRET_PATTERNS = [
   /-----BEGIN [A-Z ]*PRIVATE KEY-----/u,
   /\bAKIA[0-9A-Z]{16}\b/u,

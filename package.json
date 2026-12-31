@@ -6,6 +6,9 @@
   "packageManager": "pnpm@12.29.0",
   "scripts": {
     "stop": "node ../sdkwork-specs/tools/stop-sdkwork-workspace-processes.mjs --workspace .",
+    "sync:sdk-docs": "node tools/sync-sdk-docs.mjs --workspace .. --apply",
+    "check:sdk-docs": "node tools/check-sdk-docs-standard.mjs --workspace ..",
+    "test:sdk-docs": "node --test tools/sdk-docs.test.mjs",
     "check:app-iam-integration": "node tools/audit-app-iam-integration.mjs --workspace .. --strict",
     "expert-catalog:generate": "node tools/expert-catalog/generate.mjs",
     "expert-catalog:check": "node tools/expert-catalog/check.mjs",

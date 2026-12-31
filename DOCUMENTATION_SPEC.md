@@ -2,7 +2,7 @@
 
 - Version: 2.1
 - Scope: repository documentation layout, module README, product PRD, technical architecture, requirements, architecture decisions, API examples, runbooks, changelogs, release notes, migration plans, quality evidence, supply-chain evidence, spec references
-- Related: all specs, including `SOUL.md`, `AGENTS_SPEC.md`, `SDKWORK_WORKSPACE_SPEC.md`, `REQUIREMENTS_SPEC.md`, `ARCHITECTURE_DECISION_SPEC.md`, `ENGINEERING_WORKFLOW_SPEC.md`, `CODE_REVIEW_SPEC.md`, `QUALITY_GATE_SPEC.md`, `RELEASE_SPEC.md`, `MIGRATION_SPEC.md`, `DEPENDENCY_MANAGEMENT_SPEC.md`, `SUPPLY_CHAIN_SECURITY_SPEC.md`, `CODE_STYLE_SPEC.md`, `NAMING_SPEC.md`, `RPC_SDK_WORKSPACE_SPEC.md`, and `SDK_SPEC.md`
+- Related: all specs, including `SOUL.md`, `AGENTS_SPEC.md`, `SDKWORK_WORKSPACE_SPEC.md`, `REQUIREMENTS_SPEC.md`, `ARCHITECTURE_DECISION_SPEC.md`, `ENGINEERING_WORKFLOW_SPEC.md`, `CODE_REVIEW_SPEC.md`, `QUALITY_GATE_SPEC.md`, `RELEASE_SPEC.md`, `MIGRATION_SPEC.md`, `DEPENDENCY_MANAGEMENT_SPEC.md`, `SUPPLY_CHAIN_SECURITY_SPEC.md`, `CODE_STYLE_SPEC.md`, `NAMING_SPEC.md`, `RPC_SDK_WORKSPACE_SPEC.md`, `SDK_SPEC.md`, and `SDK_DOCUMENTATION_SPEC.md`
 
 This standard defines the documentation required for reusable SDKWork capabilities. Documentation must make a module installable and operable by another application without reading its internals.
 
@@ -455,6 +455,16 @@ Rules:
 - RPC SDK READMEs MUST identify proto packages, service catalog, generated languages, endpoint configuration, TLS/mTLS configuration, metadata auth, deadline and cancellation behavior, idempotent write example, error/status mapping, and verification commands.
 - RPC SDK examples for protected methods MUST use metadata provider setup instead of hard-coded tokens or manually assembled business-module metadata.
 - RPC SDK docs MUST state that `sdkgen` orchestrates SDKWork package layout and Buf/protoc-compatible generation configuration; it does not replace Protocol Buffers, Buf, protoc, or language-specific gRPC plugins.
+
+## 4.2 SDK Family Documentation
+
+SDK family documentation (per-family `README.md` managed capability block, `AGENTS.md`, `sdk-capabilities.json`, language-workspace READMEs, integration skills, `sdks/README.md` index, deterministic freshness, and the open-source repository baseline) follows `SDK_DOCUMENTATION_SPEC.md`.
+
+Rules:
+
+- Use `node ../sdkwork-specs/tools/sync-sdk-docs.mjs --repo . --apply` to refresh the SDK documentation set and `node ../sdkwork-specs/tools/check-sdk-docs-standard.mjs --repo .` to verify it.
+- SDK family docs are projections of `sdk-manifest.json`, `specs/component.spec.json`, and OpenAPI/proto contracts; they must not duplicate or contradict those authorities.
+- Generated SDK documentation and managed blocks must not be hand-edited; edit the contract or template and rerun the sync tool.
 
 ## 5. Requirements Documentation
 
