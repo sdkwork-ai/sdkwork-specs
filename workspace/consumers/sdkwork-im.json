@@ -150,7 +150,6 @@
       "../sdkwork-agents/apps/sdkwork-agents-pc/packages/sdkwork-agents-pc-core",
       "../sdkwork-memory/sdks/sdkwork-memory-app-sdk/sdkwork-memory-app-sdk-typescript",
       "../sdkwork-prompts/sdks/sdkwork-prompts-app-sdk/sdkwork-prompts-app-sdk-typescript",
-      "../sdkwork-prompts/sdks/sdkwork-prompts-app-sdk/sdkwork-prompts-app-sdk-typescript/src/index.ts",
       "../sdkwork-agents/apps/sdkwork-agents-h5/packages/sdkwork-agents-h5-agents",
       "../sdkwork-company/apps/sdkwork-company-common/packages/sdkwork-company-mobile-react-enterprise",
       "../sdkwork-company/apps/sdkwork-company-common/packages/sdkwork-company-runtime",
@@ -164,7 +163,12 @@
       "../sdkwork-order/apps/sdkwork-order-h5/packages/sdkwork-order-h5-subscription",
       "../sdkwork-order/apps/sdkwork-order-h5/packages/sdkwork-order-h5-withdraw",
       "../sdkwork-rtc/apps/sdkwork-rtc-h5/packages/sdkwork-rtc-h5-call",
-      "../sdkwork-voice/apps/sdkwork-voice-common/packages/sdkwork-voice-mobile-my-voices"
+      "../sdkwork-voice/apps/sdkwork-voice-common/packages/sdkwork-voice-mobile-my-voices",
+      "../sdkwork-mcp/sdks/sdkwork-mcp-app-sdk/sdkwork-mcp-app-sdk-typescript",
+      "../sdkwork-drive/apps/sdkwork-drive-pc/packages/sdkwork-drive-pc-file-preview",
+      "../sdkwork-comments/sdks/sdkwork-comments-app-sdk/sdkwork-comments-app-sdk-typescript",
+      "../sdkwork-agents/apps/sdkwork-agents-pc/packages/sdkwork-agents-pc-agent-authoring",
+      "../sdkwork-agents/sdks/sdkwork-agents-backend-sdk/sdkwork-agents-backend-sdk-typescript"
     ]
   },
   "catalog": {
