@@ -22,6 +22,7 @@ import {
 } from './lib/sdk-publish/publish-plan.mjs';
 import { satisfies } from './lib/sdk-publish/semver.mjs';
 import { readPackageTarball } from './lib/sdk-publish/tar.mjs';
+import { normalizeDtsSpecifiersInTarball } from './lib/sdk-publish/dts-normalize.mjs';
 import { validateArtifact } from './lib/sdk-publish/publishers/typescript.mjs';
 
 function makeTempWorkspace() {
@@ -369,6 +370,77 @@ test('validateArtifact rejects tarballs whose entry points resolve to TypeScript
   const result = await validateArtifact({ tarballPath: tgz, packageName: '@sdkwork/source-first', version: '1.0.0' });
   assert.equal(result.ok, false);
   assert.match(result.errors.join('\n'), /TypeScript sources as entry points/);
+});
+
+test('validateArtifact rejects .d.ts files with extensionless relative specifiers', async () => {
+  const dir = makeTempWorkspace();
+  const tgz = path.join(dir, 'dts-extensionless-1.0.0.tgz');
+  fs.writeFileSync(tgz, buildTarGz([
+    {
+      name: 'package/package.json',
+      content: JSON.stringify({
+        name: '@sdkwork/dts-bad',
+        version: '1.0.0',
+        main: './dist/index.js',
+        types: './dist/index.d.ts',
+        exports: { '.': { types: './dist/index.d.ts', import: './dist/index.js' } },
+      }),
+    },
+    { name: 'package/dist/index.js', content: '' },
+    { name: 'package/dist/index.d.ts', content: "export * from './env/index';\n" },
+    { name: 'package/dist/env/index.js', content: '' },
+    { name: 'package/dist/env/index.d.ts', content: "import type { X } from '../internal/contracts';\nexport declare const env: X;\n" },
+    { name: 'package/dist/internal/contracts.d.ts', content: 'export interface X { a: string }\n' },
+  ]));
+
+  const result = await validateArtifact({ tarballPath: tgz, packageName: '@sdkwork/dts-bad', version: '1.0.0' });
+  assert.equal(result.ok, false);
+  assert.match(result.errors.join('\n'), /extensionless relative specifier\(s\)/);
+  assert.match(result.errors.join('\n'), /dist\/index\.d\.ts -> \.\/env\/index/);
+});
+
+test('normalizeDtsSpecifiersInTarball rewrites .d.ts specifiers to explicit .js and unblocks validation', async () => {
+  const dir = makeTempWorkspace();
+  const tgz = path.join(dir, 'dts-fixable-1.0.0.tgz');
+  fs.writeFileSync(tgz, buildTarGz([
+    {
+      name: 'package/package.json',
+      content: JSON.stringify({
+        name: '@sdkwork/dts-fixable',
+        version: '1.0.0',
+        main: './dist/index.js',
+        types: './dist/index.d.ts',
+        exports: {
+          '.': { types: './dist/index.d.ts', import: './dist/index.js' },
+          './hooks': { types: './dist/hooks/index.d.ts', import: './dist/hooks/index.js' },
+        },
+      }),
+    },
+    { name: 'package/dist/index.js', content: '' },
+    { name: 'package/dist/index.d.ts', content: "export * from './env/index';\nexport * from './internal/contracts';\n" },
+    { name: 'package/dist/env/index.js', content: '' },
+    { name: 'package/dist/env/index.d.ts', content: "import type { X } from '../internal/contracts';\nexport declare const env: X;\n" },
+    { name: 'package/dist/hooks/index.js', content: '' },
+    { name: 'package/dist/hooks/index.d.ts', content: "export declare function h(): import('..').X;\n" },
+    { name: 'package/dist/internal/contracts.d.ts', content: 'export interface X { a: string }\n' },
+  ]));
+
+  const before = await validateArtifact({ tarballPath: tgz, packageName: '@sdkwork/dts-fixable', version: '1.0.0' });
+  assert.equal(before.ok, false);
+
+  const normalized = normalizeDtsSpecifiersInTarball(tgz);
+  assert.equal(normalized.unresolved.length, 0);
+  assert.equal(normalized.changed, 4);
+
+  const { entries } = readPackageTarball(tgz);
+  const text = (name) => entries.find((entry) => entry.name === name).content.toString('utf8');
+  assert.match(text('dist/index.d.ts'), /export \* from '\.\/env\/index\.js';/);
+  assert.match(text('dist/index.d.ts'), /export \* from '\.\/internal\/contracts\.js';/);
+  assert.match(text('dist/env/index.d.ts'), /from '\.\.\/internal\/contracts\.js'/);
+  assert.match(text('dist/hooks/index.d.ts'), /import\('\.\.\/index\.js'\)/);
+
+  const after = await validateArtifact({ tarballPath: tgz, packageName: '@sdkwork/dts-fixable', version: '1.0.0' });
+  assert.equal(after.ok, true, after.errors.join('\n'));
 });
 
 test('expandDependencyClosure tolerates concrete registry dependencies and missing local resolution', () => {

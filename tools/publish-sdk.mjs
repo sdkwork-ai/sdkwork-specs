@@ -44,6 +44,7 @@ import { buildPublishPlan, resolveItemPackage } from './lib/sdk-publish/publish-
 import { getPublisher } from './lib/sdk-publish/publisher-registry.mjs';
 import { checkRemoteVersion } from './lib/sdk-publish/version-check.mjs';
 import { ReportBuilder } from './lib/sdk-publish/report.mjs';
+import { normalizeDtsSpecifiersInTarball } from './lib/sdk-publish/dts-normalize.mjs';
 import { isPreRelease, toDisplayPath } from './lib/sdk-publish/util.mjs';
 
 const SPECS_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -518,6 +519,13 @@ async function processOne(item, opts, report, plannedVersions) {
       return;
     }
     try {
+      // PACKAGE_PUBLISH_SPEC.md §3.1: tsc writes extensionless relative
+      // specifiers into .d.ts; rewrite them to explicit .js before validation
+      // so nodenext/node16 consumers can resolve every declaration file.
+      const dtsNormalized = normalizeDtsSpecifiersInTarball(packed.tarballPath);
+      if (dtsNormalized.changed > 0) {
+        console.log(`  dts:     normalized ${dtsNormalized.changed} relative specifier(s) to explicit .js`);
+      }
       const validation = await publisher.validateArtifact({
         tarballPath: packed.tarballPath,
         packageName,

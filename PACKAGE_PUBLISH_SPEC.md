@@ -135,17 +135,20 @@ For each planned package, in order:
 1. **Preflight checks** — version pre-release gate (`--allow-pre-release`), credentials, remote-version probe (already-published versions are skipped). Registry probes abort after 15 s so a stalled network/registry never hangs the run; an inconclusive probe warns and continues, and tarball validation still re-checks registry availability before upload. `--dry-run` performs only discovery, dependency ordering, and these probes (it never runs the standard gate, build, pack, or publish).
 2. **Build** — `pnpm run build` when the package declares one (`--skip-build` bypasses).
 3. **Pack** — `pnpm pack --pack-destination <temp>`; never pack inside the repository.
-4. **Tarball validation** — read the packed tarball and reject on any error:
+4. **Declaration normalization** — before validation, every `.d.ts` inside the packed tarball has its extensionless relative specifiers rewritten to the emitted runtime file (`./env/index` → `./env/index.js`, `../internal/contracts` → `../internal/contracts.js`, `import('..')` → `import('../index.js')`). Specifiers that resolve to no `.d.ts`/`.ts` file in the tarball are left untouched and rejected by the next step. Packages may also normalize their own build output (preferred, so local `dist/` matches what is published).
+5. **Tarball validation** — read the packed tarball and reject on any error:
    - tarball name/version matches the detected package;
    - no forbidden protocol or non-registry source in any dependency section (see §4.2);
    - `react` / `react-dom` are not in `dependencies`;
    - every `main` / `module` / `types` / `exports` target resolves to a file inside the tarball (wildcards must match at least one file);
-   - every runtime `@sdkwork/*` dependency is available on npm at a satisfying version or planned earlier in this run.
-5. **Publish** — `npm publish <tarball> --access <access> --tag <tag> --registry https://registry.npmjs.org/`.
-6. **Registry verification** — poll the registry until the published version is visible (fresh probe with a cache-busting query, never a cached 404). The npm registry is eventually consistent: visibility may lag several minutes after `npm publish` exits 0, so verification waits up to ~6 minutes before reporting failure.
-7. **Install verification** (optional `--verify-install`) — `npm install <name>@<version>` in an empty temporary directory with a clean npmrc and `--prefer-online`; the installed version must match. Because different registry replicas can disagree, transient `E404` / `is not in this registry` results are retried (up to ~5 minutes) before failing; any other install error fails immediately and is never masked.
+   - every runtime `@sdkwork/*` dependency is available on npm at a satisfying version or planned earlier in this run;
+   - entry targets resolve to built JavaScript, not TypeScript sources (§3.1);
+   - no shipped `.d.ts` file contains an extensionless relative specifier (§3.1).
+6. **Publish** — `npm publish <tarball> --access <access> --tag <tag> --registry https://registry.npmjs.org/`.
+7. **Registry verification** — poll the registry until the published version is visible (fresh probe with a cache-busting query, never a cached 404). The npm registry is eventually consistent: visibility may lag several minutes after `npm publish` exits 0, so verification waits up to ~6 minutes before reporting failure.
+8. **Install verification** (optional `--verify-install`) — `npm install <name>@<version>` in an empty temporary directory with a clean npmrc and `--prefer-online`; the installed version must match. Because different registry replicas can disagree, propagation-shaped `E404` / `is not in this registry` / `ETARGET` ("No matching version found") results are retried (up to ~5 minutes) before failing; any other install error fails immediately and is never masked.
 
-**Registry propagation rule:** A `failed` entry whose reason is `published but registry verification failed` or `published but install verification failed` where the failure is a registry `404`/propagation timeout does **not** mean the upload failed. Re-probe the registry after propagation settles; if the version is present and a fresh `npm install` succeeds, record it as verified (the release evidence must cite the registry version and install result).
+**Registry propagation rule:** A `failed` entry whose reason is `published but registry verification failed` or `published but install verification failed` where the failure is a registry `404` / `ETARGET` / propagation timeout does **not** mean the upload failed. Re-probe the registry after propagation settles; if the version is present and a fresh `npm install` succeeds, record it as verified (the release evidence must cite the registry version and install result).
 
 Failures are isolated per package; the process exits non-zero when any package fails. No publish step may overwrite an immutable version.
 

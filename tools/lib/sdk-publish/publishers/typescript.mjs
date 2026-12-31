@@ -25,6 +25,7 @@ import {
   NPM_REGISTRY_URL,
 } from '../registry.mjs';
 import { readPackageTarball } from '../tar.mjs';
+import { findExtensionlessDtsSpecifiers } from '../dts-normalize.mjs';
 
 export const language = 'typescript';
 export const registry = 'npm';
@@ -157,7 +158,9 @@ function collectExportTargets(value, out = []) {
  *   - `workspace:` / `catalog:` / `file:` / `link:` protocol leaked into the tarball;
  *   - a runtime `@sdkwork/*` dependency is private, unpublished or unsatisfiable;
  *   - `react` / `react-dom` are listed as regular dependencies (duplicate React);
- *   - `exports` / `main` / `types` point at files missing from the tarball.
+ *   - `exports` / `main` / `types` point at files missing from the tarball;
+ *   - shipped `.d.ts` files carry extensionless relative specifiers that
+ *     `moduleResolution: nodenext` / `node16` consumers cannot resolve.
  *
  * @param {{ tarballPath: string, packageName: string, version: string, plannedVersions?: Map<string, string> }} params
  * @returns {Promise<{ ok: boolean, errors: string[], warnings: string[], packageJson: object, files: string[] }>}
@@ -170,10 +173,12 @@ export async function validateArtifact({ tarballPath, packageName, version, plan
 
   let packageJson;
   let files;
+  let entries;
   try {
     const parsed = readPackageTarball(tarballPath);
     packageJson = parsed.packageJson;
     files = parsed.files;
+    entries = parsed.entries ?? [];
   } catch (err) {
     return {
       ok: false,
@@ -250,6 +255,22 @@ export async function validateArtifact({ tarballPath, packageName, version, plan
     errors.push(
       `ships TypeScript sources as entry points (${tsTargets.join(', ')}); ` +
       'main/module/exports must resolve to built JavaScript in dist/ so consumers can import without transpiling node_modules',
+    );
+  }
+
+  // PACKAGE_PUBLISH_SPEC.md §3.1: relative specifiers in shipped .d.ts files
+  // must carry explicit extensions; tsc emits them extensionless, which
+  // nodenext/node16 consumers cannot resolve (export * collapses to nothing).
+  const dtsOffenders = findExtensionlessDtsSpecifiers(entries);
+  if (dtsOffenders.length > 0) {
+    const filesHit = new Set(dtsOffenders.map((item) => item.file));
+    const sample = dtsOffenders
+      .slice(0, 3)
+      .map((item) => `${item.file} -> ${item.specifier}`)
+      .join(', ');
+    errors.push(
+      `ships .d.ts with ${dtsOffenders.length} extensionless relative specifier(s) across ${filesHit.size} file(s) ` +
+      `(e.g. ${sample}); nodenext/node16 consumers cannot resolve them — emit explicit .js extensions in dist/*.d.ts`,
     );
   }
 
@@ -376,8 +397,9 @@ export async function verifyInstall(packageName, version, { attempts = 30, delay
     const result = await verifyInstallOnce(packageName, version);
     if (result.ok) return { ok: true, detail: attempt === 1 ? result.detail : `${result.detail} (after ${attempt} attempts)` };
     // npm registry replicas are eventually consistent: the packument poll above can
-    // succeed on one edge while `npm install` still hits a stale replica returning 404.
-    // Retry only propagation-shaped failures; real install errors fail immediately.
+    // succeed on one edge while `npm install` still hits a stale replica returning 404
+    // or ETARGET ("No matching version found"). Retry only propagation-shaped failures;
+    // real install errors fail immediately.
     if (!result.transient || attempt === attempts) {
       return {
         ok: false,
@@ -410,7 +432,7 @@ async function verifyInstallOnce(packageName, version) {
     if (r.error || r.status !== 0) {
       const output = `${r.stdout ?? ''}\n${r.stderr ?? ''}`;
       const tail = output.trim().split(/\r?\n/).slice(-6).join(' | ');
-      const transient = /\bE404\b|404 Not Found|is not in this registry/i.test(output);
+      const transient = /\bE404\b|404 Not Found|is not in this registry|\bETARGET\b|No matching version found/i.test(output);
       return { ok: false, transient, detail: `npm install failed (exit ${r.status ?? 'null'}): ${tail}` };
     }
     const installed = readJson(path.join(dir, 'node_modules', ...packageName.split('/'), 'package.json'));
