@@ -121,6 +121,61 @@ test('discoverPublishableComponents finds public libraries, skips private and ap
   assert.deepEqual(items.map((item) => item.sdkFamily), ['@sdkwork/ui-pc-react']);
 });
 
+test('discoverPublishableComponents scans nested workspace package trees and skips private feature packages', () => {
+  const ws = makeTempWorkspace();
+  // Monorepo container package (private) with nested public feature packages.
+  writeJson(path.join(ws, 'sdkwork-app', 'AGENTS.md'), '');
+  writeJson(path.join(ws, 'sdkwork-app', 'sdkwork-app-pc-react', 'package.json'), {
+    name: '@sdkwork/app-pc-react',
+    version: '0.1.0',
+    private: true,
+    main: './src/index.ts',
+    peerDependencies: { react: '>=18' },
+  });
+  writeJson(path.join(ws, 'sdkwork-app', 'sdkwork-app-pc-react', 'packages', 'sdkwork-app-core', 'package.json'), {
+    name: '@sdkwork/app-core',
+    version: '1.0.0',
+    private: true,
+    main: './src/index.ts',
+  });
+  writeJson(path.join(ws, 'sdkwork-app', 'sdkwork-app-pc-react', 'packages', 'sdkwork-app-news', 'package.json'), {
+    name: '@sdkwork/app-news',
+    version: '1.0.0',
+    main: './src/index.ts',
+    peerDependencies: { react: '>=18' },
+    dependencies: { '@sdkwork/app-core': 'workspace:*' },
+  });
+  writeJson(path.join(ws, 'sdkwork-app', 'sdkwork-app-pc-react', 'packages', 'sdkwork-app-internal', 'package.json'), {
+    name: '@sdkwork/app-internal',
+    version: '1.0.0',
+    private: true,
+    main: './src/index.ts',
+    peerDependencies: { react: '>=18' },
+  });
+  // Grouped packages tree: <repo>/packages/<group>/<group>/<pkg>.
+  writeJson(path.join(ws, 'sdkwork-lib', 'AGENTS.md'), '');
+  writeJson(path.join(ws, 'sdkwork-lib', 'packages', 'common', 'ui', 'sdkwork-widget-react', 'package.json'), {
+    name: '@sdkwork/widget-react',
+    version: '0.2.0',
+    main: './dist/index.js',
+    peerDependencies: { react: '>=18' },
+  });
+
+  const items = discoverPublishableComponents(ws);
+  assert.deepEqual(items.map((item) => item.sdkFamily).sort(), ['@sdkwork/app-news', '@sdkwork/widget-react']);
+
+  // A nested public component whose runtime dependency is private must hard-fail the plan.
+  const plan = buildPublishPlan({ workspaceRoot: ws, items });
+  assert.equal(plan.errors.length, 1);
+  assert.match(plan.errors[0], /@sdkwork\/app-news/);
+  assert.match(plan.errors[0], /@sdkwork\/app-core/);
+  assert.match(plan.errors[0], /private package/);
+
+  // Deleted nested package disappears automatically.
+  fs.rmSync(path.join(ws, 'sdkwork-app', 'sdkwork-app-pc-react', 'packages', 'sdkwork-app-news'), { recursive: true, force: true });
+  assert.deepEqual(discoverPublishableComponents(ws).map((item) => item.sdkFamily), ['@sdkwork/widget-react']);
+});
+
 test('dependency closure adds publishable workspace runtime deps and orders them first', () => {
   const ws = makeTempWorkspace();
   writeJson(path.join(ws, 'sdkwork-core', 'AGENTS.md'), '');

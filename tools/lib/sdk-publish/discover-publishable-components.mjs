@@ -2,13 +2,15 @@
  * Dynamic discovery of publishable React component libraries.
  *
  * A package is a publishable React component library when ALL of these hold:
- *   - it lives at a repository top level (`<repo>/<pkg>`) or in `<repo>/packages/<pkg>`
- *     (never under `apps/`, `sdks/`, `plugins/`, `services/`, `examples/`, ...);
  *   - `package.json#name` is scoped `@sdkwork/*`;
  *   - it is not `private: true`;
- *   - it declares `react` or `react-dom` in `peerDependencies`, or its name
- *     carries a `react` token;
- *   - it exposes an entry (`exports` or `main`).
+ *   - it declares `react` or `react-dom` in `peerDependencies` (or carries a
+ *     `react` token in its name together with a React runtime dependency);
+ *   - it exposes an entry (`exports`, `main`, or `module`);
+ *   - it is a workspace library package, i.e. at `<repo>/<pkg>`,
+ *     `<repo>/packages/**\/<pkg>`, or `<repo>/<container>/packages/**\/<pkg>`.
+ *     Application-internal directories (`apps/`, `sdks/`, `plugins/`,
+ *     `services/`, `examples/`, `tests/`, ...) are never scanned.
  *
  * Discovery is purely filesystem-driven: adding a new repository/package makes it
  * appear on the next run; deleting the package or repository removes it.
@@ -21,8 +23,8 @@ import path from 'node:path';
 import { listWorkspaceRepos } from '../app-sdk-consumer-import-patterns.mjs';
 import { readJson, toDisplayPath } from './util.mjs';
 
-/** Directories under a repository root that never hold publishable libraries. */
-const NON_LIBRARY_DIRS = new Set([
+/** Directories that never hold publishable component libraries and are not traversed. */
+const PRUNE_DIRS = new Set([
   'apps',
   'sdks',
   'plugins',
@@ -33,6 +35,8 @@ const NON_LIBRARY_DIRS = new Set([
   'example',
   'tests',
   'test',
+  '__tests__',
+  '__mocks__',
   'scripts',
   'bin',
   'docs',
@@ -41,12 +45,20 @@ const NON_LIBRARY_DIRS = new Set([
   'node_modules',
   'dist',
   'build',
-  'target',
+  'out',
   'coverage',
+  'target',
   'vendor',
   'third_party',
-  'packages',
+  'src',
+  'lib',
+  'public',
+  'static',
+  'assets',
 ]);
+
+/** Hard cap on nested `packages/` traversal depth inside one repository. */
+const MAX_PACKAGE_TREE_DEPTH = 5;
 
 /**
  * @typedef {Object} PublishableComponent
@@ -61,7 +73,9 @@ const NON_LIBRARY_DIRS = new Set([
  * @property {string} manifestPath     - package.json path
  * @property {object} manifest         - parsed package.json
  * @property {boolean} manifestDriven
- *
+ */
+
+/**
  * @param {string} workspaceRoot
  * @returns {PublishableComponent[]}
  */
@@ -71,36 +85,77 @@ export function discoverPublishableComponents(workspaceRoot) {
 
   for (const repoRoot of listWorkspaceRepos(workspaceRoot)) {
     const repoName = path.basename(repoRoot);
-    for (const baseDir of [repoRoot, path.join(repoRoot, 'packages')]) {
+
+    /**
+     * @param {string} pkgRoot
+     * @param {object} pkg
+     */
+    const register = (pkgRoot, pkg) => {
+      if (!isPublishableReactLibrary(pkg)) return;
+      if (byName.has(pkg.name)) return;
+      byName.set(pkg.name, {
+        kind: 'component',
+        repoRoot,
+        repoName,
+        familyRoot: pkgRoot,
+        sdkFamily: pkg.name,
+        familyStem: path.basename(pkgRoot),
+        language: 'typescript',
+        languageRoot: pkgRoot,
+        manifestPath: path.join(pkgRoot, 'package.json'),
+        manifest: pkg,
+        manifestDriven: true,
+      });
+    };
+
+    /**
+     * Traverse a `packages/` tree, which may contain group directories
+     * (`packages/common/rpc/<pkg>`), direct packages (`packages/<pkg>`), or
+     * nested workspace containers (`<pkg>/packages/<subpkg>`).
+     *
+     * @param {string} dir
+     * @param {number} depth
+     */
+    const scanPackagesTree = (dir, depth) => {
+      if (depth > MAX_PACKAGE_TREE_DEPTH) return;
       let entries;
       try {
-        entries = fs.readdirSync(baseDir, { withFileTypes: true });
+        entries = fs.readdirSync(dir, { withFileTypes: true });
       } catch {
-        continue;
+        return;
       }
       for (const entry of entries) {
-        if (!entry.isDirectory()) continue;
-        if (entry.name.startsWith('.') || NON_LIBRARY_DIRS.has(entry.name)) continue;
-        const pkgRoot = path.join(baseDir, entry.name);
-        const pkgJsonPath = path.join(pkgRoot, 'package.json');
-        const pkg = readJson(pkgJsonPath);
-        if (!isPublishableReactLibrary(pkg)) continue;
-        if (!byName.has(pkg.name)) {
-          byName.set(pkg.name, {
-            kind: 'component',
-            repoRoot,
-            repoName,
-            familyRoot: pkgRoot,
-            sdkFamily: pkg.name,
-            familyStem: entry.name,
-            language: 'typescript',
-            languageRoot: pkgRoot,
-            manifestPath: pkgJsonPath,
-            manifest: pkg,
-            manifestDriven: true,
-          });
+        if (!entry.isDirectory() || entry.name.startsWith('.') || PRUNE_DIRS.has(entry.name)) continue;
+        const child = path.join(dir, entry.name);
+        const pkg = readJson(path.join(child, 'package.json'));
+        if (pkg) {
+          register(child, pkg);
+          const nestedPackages = path.join(child, 'packages');
+          if (isDirectory(nestedPackages)) scanPackagesTree(nestedPackages, depth + 1);
+          continue;
         }
+        scanPackagesTree(child, depth + 1);
       }
+    };
+
+    let topEntries;
+    try {
+      topEntries = fs.readdirSync(repoRoot, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of topEntries) {
+      if (!entry.isDirectory() || entry.name.startsWith('.') || PRUNE_DIRS.has(entry.name)) continue;
+      const child = path.join(repoRoot, entry.name);
+      if (entry.name === 'packages') {
+        scanPackagesTree(child, 0);
+        continue;
+      }
+      const pkg = readJson(path.join(child, 'package.json'));
+      if (pkg) register(child, pkg);
+      // A workspace package or container directory may own a nested `packages/` tree.
+      const nestedPackages = path.join(child, 'packages');
+      if (isDirectory(nestedPackages)) scanPackagesTree(nestedPackages, 0);
     }
   }
 
@@ -109,6 +164,15 @@ export function discoverPublishableComponents(workspaceRoot) {
     if (r !== 0) return r;
     return a.sdkFamily.localeCompare(b.sdkFamily);
   });
+}
+
+/** @param {string} dir */
+function isDirectory(dir) {
+  try {
+    return fs.statSync(dir).isDirectory();
+  } catch {
+    return false;
+  }
 }
 
 /**

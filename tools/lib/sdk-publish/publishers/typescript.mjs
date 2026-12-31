@@ -242,9 +242,20 @@ export async function validateArtifact({ tarballPath, packageName, version, plan
     }
   }
 
-  const entry = packageJson.main ?? packageJson.module ?? '';
-  if (!packageJson.exports && /\.tsx?$/.test(String(entry))) {
-    warnings.push(`ships TypeScript sources directly (${entry}); consumers must transpile node_modules`);
+  // Source-transparent libraries are allowed by PACKAGE_PUBLISH_SPEC.md §3.1 only
+  // when intentionally consumed through a bundler; surface them in publish logs.
+  const tsTargets = [...entryTargets].filter((target) => /\.tsx?$/.test(target) && !/\.d\.ts$/.test(target));
+  if (tsTargets.length > 0) {
+    const sample = tsTargets[0];
+    warnings.push(
+      `ships TypeScript sources directly (${sample}); consumers must transpile node_modules ` +
+      '(allowed only for source-transparent libraries consumed through a bundler)',
+    );
+  } else {
+    const entry = packageJson.main ?? packageJson.module ?? '';
+    if (!packageJson.exports && /\.tsx?$/.test(String(entry))) {
+      warnings.push(`ships TypeScript sources directly (${entry}); consumers must transpile node_modules`);
+    }
   }
 
   return { ok: errors.length === 0, errors, warnings, packageJson, files };

@@ -67,11 +67,15 @@ A package is a publishable React component library when **all** hold:
 2. It is not `private: true`.
 3. It exposes an entry (`exports`, `main`, or `module`).
 4. It declares `react` and/or `react-dom` in `peerDependencies`, or carries a `react` token in its package name together with a React runtime dependency.
-5. Its directory is a top-level repository directory or a direct child of `<repo>/packages/`.
+5. Its directory is a workspace library package at a canonical library location:
+   - `<repo>/<pkg>`,
+   - `<repo>/packages/**/<pkg>` (grouped package trees), or
+   - `<repo>/<workspace-container>/packages/**/<pkg>` (nested monorepo containers such as an app shell package owning feature component packages).
 6. It is not under `apps/`, `sdks/`, `plugins/`, `services/`, `deployments/`, `examples/`, `tests/`, `scripts/`, `bin/`, `docs/`, `etc/`, `config/`. Application-internal component packages stay private and are never auto-published.
 
 Rules:
 
+- Nested feature packages inside a workspace container (for example `<repo>/<app>-pc-react/packages/<feature>`) are discovered like top-level component libraries. If a nested package is **not** independently consumable (it depends on `private: true` runtime packages, has no build output, or ships unbuildable sources), it `MUST` set `private: true`. This is the only supported opt-out: a non-private nested package with a private runtime dependency fails the publish plan before any build or upload.
 - `react` and `react-dom` `MUST` be `peerDependencies`, never `dependencies` (duplicate React copies break hooks at consumer runtime).
 - Component libraries `SHOULD` build to `dist/` and point `main`/`module`/`types`/`exports` at files shipped in the tarball (`files`). Source-only TypeScript packages are allowed only when the package is intentionally consumed through a bundler and `types`/`import` point at shipped `src/`.
 - A component library that is still local-only `MUST` stay `private: true`; removing `private` is the explicit opt-in to npm publication.
@@ -87,6 +91,7 @@ Every package must be correct in both contexts.
 - SDKWork sibling packages are declared `workspace:*` (or `workspace:^`) in `dependencies`/`devDependencies`/`peerDependencies`; third-party versions come from `catalog:` or explicit ranges (`PNPM_WORKSPACE_DEPENDENCY_SPEC.md` §2).
 - Every `workspace:` and `catalog:` specifier `MUST` resolve from a real workspace member; manual symlinks under `node_modules` are not an acceptable substitute for workspace membership.
 - Build-script approval (`allowBuilds`) is recorded in the repository-root `pnpm-workspace.yaml`, not passed ad hoc.
+- Source imports `MUST` use package specifiers (`@sdkwork/...`) for cross-package references, never relative paths that escape the package root. A relative import that leaves the package directory cannot resolve from a published tarball and therefore must be rewritten to a package specifier before publishing.
 
 ### 4.2 Published package
 
@@ -100,7 +105,21 @@ Every package must be correct in both contexts.
 - `peerDependencies` on host singletons (`react`, `react-dom`, `react-hook-form`, `i18next`, `react-i18next`, `react-router`) are not installed by the library; consumers provide them.
 - Local-only or absolute-path links are forbidden, so a published package installs identically from any working directory or machine.
 
-### 4.3 Dependency closure and ordering
+### 4.3 Dependency form matrix (local vs remote)
+
+| Declaration in `package.json` | Local workspace behaviour | `pnpm pack` output | Published npm behaviour | Verdict |
+| --- | --- | --- | --- | --- |
+| `workspace:*` / `workspace:^` to a publishable sibling | Linked to the sibling workspace package | Rewritten to exact / `^` sibling version | Installed from registry; closure publishes sibling first | Allowed (default for SDKWork siblings) |
+| `workspace:*` to a `private: true` sibling in `dependencies` | Works locally | Version leaked but sibling not on npm | Install fails for every consumer | Forbidden — move to `devDependencies` or make the sibling publishable |
+| `catalog:` (third-party) | Resolved from repository-root `pnpm-workspace.yaml#catalog` | Resolved to the catalog range | Installed from npm by range | Allowed |
+| `file:../...`, `link:...`, `portal:...` | Relative/filesystem link | Not rewritten | Broken on any other machine/directory | Forbidden in runtime/peer/optional dependency sections |
+| Concrete semver `@sdkwork/foo: ^1.2.3` | Resolved from registry (or workspace link) | Unchanged | Installed from registry | Allowed only when preflight confirms a satisfying version exists on npm |
+| `peerDependencies` on React/host singletons | Provided by host app | Unchanged | Provided by consumer (npm auto-installs where applicable) | Required for `react` / `react-dom`; never in `dependencies` |
+| Relative source import crossing package/repo boundary | Resolves on that one machine only | File path/import points outside tarball | Build or runtime failure | Forbidden — use `@sdkwork/<pkg>` package specifier |
+
+The tool enforces the published-side rows twice: `publish-plan.mjs` rejects private/missing workspace runtime dependencies before any build, and `validateArtifact` re-checks the packed tarball for leaked `workspace:` / `catalog:` / `file:` / relative / non-registry specifiers, duplicate React runtime dependencies, missing entry files, and unpublished runtime dependencies.
+
+### 4.4 Dependency closure and ordering
 
 - Selected `sdk`/`component` items are expanded with the transitive runtime `@sdkwork/*` workspace dependencies (`dependencies` + `optionalDependencies`). Concrete version dependencies are left to registry resolution.
 - Closure packages are published as `kind: dependency` and `MUST` be publishable themselves.
