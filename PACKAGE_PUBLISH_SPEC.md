@@ -1,0 +1,199 @@
+# Package Publish Standard
+
+- Version: 1.0
+- Scope: dynamic discovery and publishing of SDK consumer packages and React component libraries to npm, workspace dependency closure, tarball validation, auth isolation, and post-publish verification
+- Related: `RELEASE_SPEC.md` §2/§4, `SDK_PACKAGE_NAMING_SPEC.md`, `SDK_MANIFEST_SPEC.md`, `PNPM_WORKSPACE_DEPENDENCY_SPEC.md`, `DEPENDENCY_MANAGEMENT_SPEC.md`, `SUPPLY_CHAIN_SECURITY_SPEC.md`, `UI_ARCHITECTURE_SPEC.md`, `COMPONENT_SPEC.md`, `APP_PC_REACT_UI_SPEC.md`, `APP_MOBILE_REACT_UI_SPEC.md`
+
+This standard defines how SDKWork SDK packages and React component libraries are discovered, validated, ordered, and published to npm so that **local workspace development and remote installs on any machine/directory behave identically**.
+
+## 1. Authority And Tools
+
+| Concern | Authority |
+| --- | --- |
+| SDK consumer vs transport naming | `SDK_PACKAGE_NAMING_SPEC.md` §1 |
+| SDK family metadata | `SDK_MANIFEST_SPEC.md` |
+| Local workspace protocol and sibling layout | `PNPM_WORKSPACE_DEPENDENCY_SPEC.md` |
+| Release evidence and immutable versions | `RELEASE_SPEC.md` §3/§4 |
+| Publish discovery, dependency closure, tarball validation, npm auth | This standard |
+
+Canonical entrypoints:
+
+```bash
+node bin/publish-all-packages.mjs [options]     # SDKs + React components + closure
+node bin/publish-all-sdks.mjs [options]         # alias (default --scope all)
+node sdkwork-specs/tools/publish-sdk.mjs [options]
+pnpm release:package:publish -- [options]       # from sdkwork-specs/
+```
+
+Tools live in `sdkwork-specs/tools/lib/sdk-publish/`:
+
+| Module | Responsibility |
+| --- | --- |
+| `discover-publishable-sdks.mjs` | SDK families under `sdks/` and `apps/*/sdks/` |
+| `discover-publishable-components.mjs` | React component libraries |
+| `publish-plan.mjs` | Workspace package index, dependency closure, ordering |
+| `publishers/typescript.mjs` | pack → validate → publish → verify |
+| `registry.mjs` / `semver.mjs` | Registry probes and range checks |
+| `tar.mjs` | Tarball inspection |
+
+## 2. Dynamic Discovery (New And Deleted Modules)
+
+Discovery is **filesystem-driven and stateless**. No hand-maintained package list, workspace registry, or consumer file may gate publishing.
+
+Rules:
+
+- The workspace root is scanned for every repository directory (`listWorkspaceRepos`). A newly added repository/package is picked up on the next run with no code or config change.
+- A deleted repository/package disappears from discovery automatically; publish reports must never reference paths that no longer exist.
+- Hidden directories (`.*`), `node_modules`, `dist`, `build`, `out`, `coverage`, `target`, `vendor`, `third_party` are never scanned.
+- Repository selection (`--repo`, `--filter`), family selection (`--family`) and language selection (`--language`) only narrow the discovered set; they never define it.
+- The same npm package name discovered more than once is published once, preferring the copy owned by `sdk-manifest.json#sdkOwner`, then the public (non-private) copy.
+- Generated transport packages (`*-generated-typescript`, `generated/server-openapi/**`) are never publishable (`SDK_PACKAGE_NAMING_SPEC.md` §1.1).
+
+## 3. Publishable Package Classes
+
+Three classes exist. Each discovered item carries a `kind` used in logs and reports.
+
+| Kind | Definition | Location rule |
+| --- | --- | --- |
+| `sdk` | SDK consumer package declared by an SDK family manifest | `<repo>/sdks/<family>/<lang>` or `<repo>/apps/<app>/sdks/<family>/<lang>` |
+| `component` | React component library | `<repo>/<pkg>` or `<repo>/packages/<pkg>` |
+| `dependency` | Publishable workspace library needed at runtime by a selected `sdk`/`component` | Discovered by package name, anywhere in the workspace |
+
+### 3.1 React component library rules
+
+A package is a publishable React component library when **all** hold:
+
+1. `package.json#name` is scoped `@sdkwork/*`.
+2. It is not `private: true`.
+3. It exposes an entry (`exports`, `main`, or `module`).
+4. It declares `react` and/or `react-dom` in `peerDependencies`, or carries a `react` token in its package name together with a React runtime dependency.
+5. Its directory is a top-level repository directory or a direct child of `<repo>/packages/`.
+6. It is not under `apps/`, `sdks/`, `plugins/`, `services/`, `deployments/`, `examples/`, `tests/`, `scripts/`, `bin/`, `docs/`, `etc/`, `config/`. Application-internal component packages stay private and are never auto-published.
+
+Rules:
+
+- `react` and `react-dom` `MUST` be `peerDependencies`, never `dependencies` (duplicate React copies break hooks at consumer runtime).
+- Component libraries `SHOULD` build to `dist/` and point `main`/`module`/`types`/`exports` at files shipped in the tarball (`files`). Source-only TypeScript packages are allowed only when the package is intentionally consumed through a bundler and `types`/`import` point at shipped `src/`.
+- A component library that is still local-only `MUST` stay `private: true`; removing `private` is the explicit opt-in to npm publication.
+- Libraries referenced only by their own repository (for example a Vite build plugin) `MUST` list that dependency under `devDependencies`, not `dependencies`, when it must not be installed by consumers.
+
+## 4. Dependency Contract: Local Workspace vs Published npm
+
+Every package must be correct in both contexts.
+
+### 4.1 Local development
+
+- Repository-root `pnpm-workspace.yaml` is the single owner of workspace membership and `catalog:` entries; a repository with TypeScript/React packages `MUST` own exactly one (no nested `pnpm-workspace.yaml`; the lockfile also lives at the repository root).
+- SDKWork sibling packages are declared `workspace:*` (or `workspace:^`) in `dependencies`/`devDependencies`/`peerDependencies`; third-party versions come from `catalog:` or explicit ranges (`PNPM_WORKSPACE_DEPENDENCY_SPEC.md` §2).
+- Every `workspace:` and `catalog:` specifier `MUST` resolve from a real workspace member; manual symlinks under `node_modules` are not an acceptable substitute for workspace membership.
+- Build-script approval (`allowBuilds`) is recorded in the repository-root `pnpm-workspace.yaml`, not passed ad hoc.
+
+### 4.2 Published package
+
+`pnpm pack` rewrites `workspace:*` / `workspace:^` to the referenced local version and resolves `catalog:` ranges. The published tarball therefore `MUST` satisfy:
+
+- No `workspace:`, `catalog:`, `file:`, `link:`, `portal:`, `patch:`, `git+`, `github:` specifier remains in `dependencies`, `peerDependencies`, or `optionalDependencies`.
+- Every runtime `@sdkwork/*` dependency is either:
+  - published on npm at a version satisfying the declared range, or
+  - included in the same publish plan and published **before** its dependents.
+- A runtime dependency on a `private: true` or non-existent workspace package is a hard failure. Such a dependency `MUST` be moved to `devDependencies` (build/test-only) or the dependency itself made publishable.
+- `peerDependencies` on host singletons (`react`, `react-dom`, `react-hook-form`, `i18next`, `react-i18next`, `react-router`) are not installed by the library; consumers provide them.
+- Local-only or absolute-path links are forbidden, so a published package installs identically from any working directory or machine.
+
+### 4.3 Dependency closure and ordering
+
+- Selected `sdk`/`component` items are expanded with the transitive runtime `@sdkwork/*` workspace dependencies (`dependencies` + `optionalDependencies`). Concrete version dependencies are left to registry resolution.
+- Closure packages are published as `kind: dependency` and `MUST` be publishable themselves.
+- The plan is topologically ordered so dependencies precede dependents. A dependency cycle aborts the run before any build or publish.
+- Closure packages whose current version already exists on npm are skipped like any other package.
+
+## 5. Publish Pipeline
+
+For each planned package, in order:
+
+1. **Preflight checks** — version pre-release gate (`--allow-pre-release`), credentials, remote-version probe (already-published versions are skipped).
+2. **Build** — `pnpm run build` when the package declares one (`--skip-build` bypasses).
+3. **Pack** — `pnpm pack --pack-destination <temp>`; never pack inside the repository.
+4. **Tarball validation** — read the packed tarball and reject on any error:
+   - tarball name/version matches the detected package;
+   - no forbidden protocol or non-registry source in any dependency section (see §4.2);
+   - `react` / `react-dom` are not in `dependencies`;
+   - every `main` / `module` / `types` / `exports` target resolves to a file inside the tarball (wildcards must match at least one file);
+   - every runtime `@sdkwork/*` dependency is available on npm at a satisfying version or planned earlier in this run.
+5. **Publish** — `npm publish <tarball> --access <access> --tag <tag> --registry https://registry.npmjs.org/`.
+6. **Registry verification** — poll the registry until the published version is visible (fresh probe with a cache-busting query, never a cached 404). The npm registry is eventually consistent: visibility may lag several minutes after `npm publish` exits 0, so verification waits up to ~6 minutes before reporting failure.
+7. **Install verification** (optional `--verify-install`) — `npm install <name>@<version>` in an empty temporary directory with a clean npmrc and `--prefer-online`; the installed version must match. Because different registry replicas can disagree, transient `E404` / `is not in this registry` results are retried (up to ~5 minutes) before failing; any other install error fails immediately and is never masked.
+
+**Registry propagation rule:** A `failed` entry whose reason is `published but registry verification failed` or `published but install verification failed` where the failure is a registry `404`/propagation timeout does **not** mean the upload failed. Re-probe the registry after propagation settles; if the version is present and a fresh `npm install` succeeds, record it as verified (the release evidence must cite the registry version and install result).
+
+Failures are isolated per package; the process exits non-zero when any package fails. No publish step may overwrite an immutable version.
+
+## 6. Credentials And Registry Isolation
+
+- Credentials come from the environment: `NPM_TOKEN` (preferred) or `NODE_AUTH_TOKEN`. Tokens `MUST NEVER` be written to manifests, repository files, or logs.
+- When `NPM_TOKEN` is present, the publisher creates a temporary npmrc **outside the repository** and passes it via `--userconfig` and `npm_config_userconfig`, with an explicit `--registry https://registry.npmjs.org/`. A stale `//registry.npmjs.org/:_authToken` in `~/.npmrc` or a mirror default registry `MUST NOT` override the supplied token.
+- Publish always targets `https://registry.npmjs.org/`; package-level `publishConfig.registry` is irrelevant to this tool.
+- npm rejects tokens that require 2FA without a bypass. The token `MUST` be a granular access token with publish permission for `@sdkwork` (or the whole account) and **Bypass 2FA** enabled, or a classic automation token.
+- An E403 response mentioning 2FA `MUST` be reported as a credential configuration defect, not retried.
+
+## 7. Versioning, Idempotency, And Content Drift
+
+- Publishing is idempotent: a version already present on npm is skipped and reported as `skipped`.
+- npm versions are immutable. When local content changed but the version was already published, the package `MUST` be bumped (`--bump patch|minor|major` or manual edit) before it can be published again.
+- Version bumps happen before the pack/validate/publish steps of that package only; the publish report records the bumped version.
+
+## 8. CLI Surface And Reports
+
+`node bin/publish-all-packages.mjs` options:
+
+| Option | Meaning |
+| --- | --- |
+| `--scope all\|sdk\|component` | Package classes to consider (default `all`) |
+| `--repo <name[,name]>`, `--filter <prefix>` | Repository selection |
+| `--family <stem\|pkg>` | One SDK stem or component package/directory name |
+| `--language <lang\|all>` | Language filter (`component` items are `typescript`) |
+| `--list` | Print the discovered plan (classes, versions, paths) |
+| `--dry-run` | Discovery + dependency ordering + version probe only |
+| `--allow-pre-release` | Permit `0.x` and `-rc`/`-beta` versions |
+| `--skip-build`, `--skip-standard-check` | Skip build / SDK standard gate |
+| `--verify-install` | Fresh `npm install` smoke test after publish |
+| `--bump <patch\|minor\|major>` | Bump each published package before publishing |
+| `--tag`, `--access`, `--report <path>` | Dist-tag, scoped access, JSON release evidence |
+
+Reports (`--report`) record run id, mode, summary, and per-package `kind`, package name, version, status, registry, duration, and reason. They are release evidence (`RELEASE_SPEC.md` §4).
+
+Re-verification: `node sdkwork-specs/tools/reverify-publish-report.mjs <report.json>` (or `pnpm release:package:reverify <report.json>` from `sdkwork-specs/`) re-checks every `failed` entry whose reason starts with `published but`, confirms registry visibility and a fresh `npm install`, and updates the report in place (`status: success`, `reason: verified after registry propagation`, `originalReason`, `reverifiedAt`). Use `--registry-only` to skip the install smoke test. Exit code is non-zero if any entry still fails.
+
+## 9. Verification And Tests
+
+```bash
+# Plan for the whole workspace (no network side effects)
+node bin/publish-all-packages.mjs --list
+
+# Validate the plan for SDKs / React components only
+node bin/publish-all-packages.mjs --scope component --dry-run
+
+# Publish with fresh-install proof
+NPM_TOKEN=... node bin/publish-all-packages.mjs --scope all --allow-pre-release --verify-install \
+  --report sdkwork-specs/publish-report.json
+
+# Unit tests for discovery, closure, semver, tarball validation
+node --test sdkwork-specs/tools/publish-package-flow.test.mjs sdkwork-specs/tools/publish-sdk.test.mjs
+```
+
+Rules:
+
+- A publish run `MUST` fail before any build when the plan has closure or cycle errors.
+- A package whose tarball validation fails `MUST NOT` be published.
+- Real publication requires the report file and `--verify-install` evidence for any package that another repository consumes.
+
+## 10. Package Author Checklist
+
+- [ ] Repository-root `pnpm-workspace.yaml` declares workspace members, catalog entries, and `allowBuilds`; lockfile at repository root.
+- [ ] `dependencies` contain only runtime installs; build/test-only workspace links live in `devDependencies`.
+- [ ] Runtime `@sdkwork/*` dependencies are either published or publishable (non-private) and resolvable after `pnpm pack`.
+- [ ] React libraries declare `react` / `react-dom` in `peerDependencies` only.
+- [ ] `exports` / `main` / `types` point at files present in the packed tarball (build before publish).
+- [ ] `private: true` on every package that must not be published.
+- [ ] `publishConfig.access = public` for scoped public packages.
+- [ ] Publish run reports `success` with registry verification (and install verification where required).

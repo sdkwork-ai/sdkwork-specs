@@ -18,7 +18,12 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { bumpVersion, readJson, runCommand, toDisplayPath } from '../util.mjs';
-import { checkDependencyAvailable, isVersionPublished, NPM_REGISTRY_URL } from '../registry.mjs';
+import {
+  checkDependencyAvailable,
+  isVersionManifestVisible,
+  isVersionPublished,
+  NPM_REGISTRY_URL,
+} from '../registry.mjs';
 import { readPackageTarball } from '../tar.mjs';
 
 export const language = 'typescript';
@@ -291,6 +296,13 @@ export function publish(pkgPath, { tag = 'latest', access = 'public', env = {}, 
     const r = runCommand('npm', args, { cwd: tmpDir ?? os.tmpdir(), env: childEnv, stdio: 'pipe' });
     if (r.error || r.status !== 0) {
       const output = `${r.stdout ?? ''}\n${r.stderr ?? ''}`;
+      // npm rejects re-publishing an existing version with E403. Another
+      // publisher (parallel run / previous attempt that timed out during
+      // verification) may have already shipped the exact same version; that
+      // is not a failure for the release goal.
+      if (/cannot publish over|EPUBLISHCONFLICT|previously published versions/i.test(output)) {
+        return { ok: true, detail: `version ${version} already present on npm (concurrent publish)`, output };
+      }
       let detail = `npm publish exit ${r.status ?? 'null'}`;
       if (/Two-factor authentication|bypass 2fa/i.test(output)) {
         detail = 'npm rejected publish: token requires 2FA (generate a granular access token with "Bypass 2FA" enabled)';
@@ -322,8 +334,18 @@ export function publish(pkgPath, { tag = 'latest', access = 'public', env = {}, 
  * @param {{ attempts?: number, delayMs?: number }} [options]
  * @returns {Promise<{ ok: boolean, detail: string }>}
  */
-export async function verifyPublishedVersion(packageName, version, { attempts = 20, delayMs = 5000 } = {}) {
+export async function verifyPublishedVersion(packageName, version, { attempts = 36, delayMs = 10000 } = {}) {
+  // npm registry replication can lag several minutes after a successful upload
+  // (especially right after first publish of a package). Poll long enough to
+  // avoid false negatives, always bypassing cache with a fresh query.
+  // Probe the per-version manifest first: it reflects the committed write
+  // immediately, while the abbreviated packument is CDN-cached and trails it.
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      if (await isVersionManifestVisible(packageName, version)) {
+        return { ok: true, detail: 'visible on registry' };
+      }
+    } catch { /* retry */ }
     try {
       if (await isVersionPublished(packageName, version, { fresh: true })) {
         return { ok: true, detail: 'visible on registry' };
@@ -343,7 +365,27 @@ export async function verifyPublishedVersion(packageName, version, { attempts = 
  * @param {string} version
  * @returns {Promise<{ ok: boolean, detail: string }>}
  */
-export async function verifyInstall(packageName, version) {
+export async function verifyInstall(packageName, version, { attempts = 30, delayMs = 10000 } = {}) {
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    const result = await verifyInstallOnce(packageName, version);
+    if (result.ok) return { ok: true, detail: attempt === 1 ? result.detail : `${result.detail} (after ${attempt} attempts)` };
+    // npm registry replicas are eventually consistent: the packument poll above can
+    // succeed on one edge while `npm install` still hits a stale replica returning 404.
+    // Retry only propagation-shaped failures; real install errors fail immediately.
+    if (!result.transient || attempt === attempts) {
+      return {
+        ok: false,
+        detail: result.transient
+          ? `registry did not expose ${packageName}@${version} to npm install after ${attempts} attempts: ${result.detail}`
+          : result.detail,
+      };
+    }
+    await new Promise((resolve) => setTimeout(resolve, delayMs));
+  }
+  return { ok: false, detail: `npm install verification exhausted for ${packageName}@${version}` };
+}
+
+async function verifyInstallOnce(packageName, version) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sdkwork-install-verify-'));
   const npmrc = path.join(dir, 'npmrc');
   fs.writeFileSync(npmrc, `registry=${NPM_REGISTRY_URL}\n`, 'utf8');
@@ -352,7 +394,7 @@ export async function verifyInstall(packageName, version) {
   try {
     const r = runCommand(
       'npm',
-      ['install', `${packageName}@${version}`, '--no-audit', '--no-fund', '--ignore-scripts', '--registry', NPM_REGISTRY_URL, '--userconfig', npmrc],
+      ['install', `${packageName}@${version}`, '--no-audit', '--no-fund', '--ignore-scripts', '--prefer-online', '--registry', NPM_REGISTRY_URL, '--userconfig', npmrc],
       {
         cwd: dir,
         stdio: 'pipe',
@@ -360,14 +402,16 @@ export async function verifyInstall(packageName, version) {
       },
     );
     if (r.error || r.status !== 0) {
-      const tail = `${r.stdout ?? ''}\n${r.stderr ?? ''}`.trim().split(/\r?\n/).slice(-6).join(' | ');
-      return { ok: false, detail: `npm install failed (exit ${r.status ?? 'null'}): ${tail}` };
+      const output = `${r.stdout ?? ''}\n${r.stderr ?? ''}`;
+      const tail = output.trim().split(/\r?\n/).slice(-6).join(' | ');
+      const transient = /\bE404\b|404 Not Found|is not in this registry/i.test(output);
+      return { ok: false, transient, detail: `npm install failed (exit ${r.status ?? 'null'}): ${tail}` };
     }
     const installed = readJson(path.join(dir, 'node_modules', ...packageName.split('/'), 'package.json'));
     if (!installed || installed.version !== version) {
-      return { ok: false, detail: `installed package version mismatch: expected ${version}, got ${installed?.version ?? 'missing'}` };
+      return { ok: false, transient: false, detail: `installed package version mismatch: expected ${version}, got ${installed?.version ?? 'missing'}` };
     }
-    return { ok: true, detail: 'fresh npm install succeeded' };
+    return { ok: true, transient: false, detail: 'fresh npm install succeeded' };
   } finally {
     try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ }
   }

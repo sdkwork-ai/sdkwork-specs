@@ -68,6 +68,29 @@ export async function isVersionPublished(name, version, options = {}) {
 }
 
 /**
+ * Direct version-manifest probe: `GET /<name>/<version>`.
+ *
+ * The abbreviated packument served to `fetchPackument` is CDN-cached and can
+ * lag tens of seconds behind a successful `npm publish`, which made publish
+ * verification report freshly published packages as missing. The per-version
+ * document becomes available as soon as the write is committed, so it is the
+ * primary visibility signal; the packument probe remains as a fallback.
+ *
+ * @param {string} name
+ * @param {string} version
+ * @returns {Promise<boolean>}
+ */
+export async function isVersionManifestVisible(name, version) {
+  try {
+    const url = `${NPM_REGISTRY_URL}${encodeURIComponent(name)}/${encodeURIComponent(version)}?t=${Date.now()}`;
+    const res = await fetch(url, { headers: { Accept: 'application/json', 'cache-control': 'no-cache' } });
+    return res.status === 200;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Check that a dependency range is satisfiable by either the current publish
  * plan or the registry.
  *
