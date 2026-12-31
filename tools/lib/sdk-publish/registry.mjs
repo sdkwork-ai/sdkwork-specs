@@ -11,6 +11,54 @@ export const NPM_REGISTRY_URL = 'https://registry.npmjs.org/';
 /** Abort a registry request after this long so probes never hang a publish run. */
 const REGISTRY_TIMEOUT_MS = 15000;
 
+/** Attempts per registry request; transient TLS/socket resets are retried. */
+const REGISTRY_FETCH_ATTEMPTS = 3;
+const REGISTRY_RETRY_DELAY_MS = 700;
+
+/**
+ * Network-level failures worth retrying. npm registry drops TLS handshakes
+ * sporadically on this network (ECONNRESET before the socket is established),
+ * which would otherwise fail a valid package during preflight.
+ *
+ * @param {unknown} err
+ */
+function isTransientFetchError(err) {
+  const code = String(err?.cause?.code ?? err?.code ?? '');
+  if (['ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EAI_AGAIN', 'EPIPE', 'ERR_SOCKET_CLOSED', 'UND_ERR_SOCKET', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT'].includes(code)) {
+    return true;
+  }
+  return err?.name === 'TimeoutError' || err?.name === 'AbortError';
+}
+
+/**
+ * `fetch` with a per-request timeout and retry for transient network errors and
+ * 5xx responses. Non-retryable errors (404, 4xx, parse errors) propagate at once.
+ *
+ * @param {string} url
+ * @param {RequestInit} init
+ * @returns {Promise<Response>}
+ */
+async function fetchRegistry(url, init) {
+  let lastError;
+  for (let attempt = 1; attempt <= REGISTRY_FETCH_ATTEMPTS; attempt += 1) {
+    let response;
+    try {
+      response = await fetch(url, { ...init, signal: AbortSignal.timeout(REGISTRY_TIMEOUT_MS) });
+    } catch (err) {
+      lastError = err;
+      if (attempt === REGISTRY_FETCH_ATTEMPTS || !isTransientFetchError(err)) throw err;
+      await new Promise((resolve) => setTimeout(resolve, REGISTRY_RETRY_DELAY_MS * attempt));
+      continue;
+    }
+    if (response.status >= 500 && attempt < REGISTRY_FETCH_ATTEMPTS) {
+      await new Promise((resolve) => setTimeout(resolve, REGISTRY_RETRY_DELAY_MS * attempt));
+      continue;
+    }
+    return response;
+  }
+  throw lastError ?? new Error(`registry request failed: ${url}`);
+}
+
 /** @type {Map<string, Promise<object|null>>} */
 const packumentCache = new Map();
 
@@ -25,16 +73,21 @@ export function fetchPackument(name, { fresh = false } = {}) {
   if (!fresh && packumentCache.has(name)) return packumentCache.get(name);
   const url = `${NPM_REGISTRY_URL}${encodeURIComponent(name)}${fresh ? `?t=${Date.now()}` : ''}`;
   const promise = (async () => {
-    const res = await fetch(url, { signal: AbortSignal.timeout(REGISTRY_TIMEOUT_MS), headers: { Accept: 'application/vnd.npm.install-v1+json' } });
+    const res = await fetchRegistry(url, { headers: { Accept: 'application/vnd.npm.install-v1+json' } });
     if (res.status === 404) return null;
     if (!res.ok) throw new Error(`registry HTTP ${res.status} for ${name}`);
     return await res.json();
   })();
   if (!fresh) {
     packumentCache.set(name, promise);
+    // Every derived promise needs a rejection handler: an unhandled rejection
+    // here crashes the whole publish run (Node exits on unhandled rejections).
     promise.catch(() => packumentCache.delete(name));
     // Never cache a 404: publish verification polls the same name until it appears.
-    promise.then((value) => { if (value === null) packumentCache.delete(name); });
+    promise.then(
+      (value) => { if (value === null) packumentCache.delete(name); },
+      () => {},
+    );
   }
   return promise;
 }
@@ -86,7 +139,7 @@ export async function isVersionPublished(name, version, options = {}) {
 export async function isVersionManifestVisible(name, version) {
   try {
     const url = `${NPM_REGISTRY_URL}${encodeURIComponent(name)}/${encodeURIComponent(version)}?t=${Date.now()}`;
-    const res = await fetch(url, { signal: AbortSignal.timeout(REGISTRY_TIMEOUT_MS), headers: { Accept: 'application/json', 'cache-control': 'no-cache' } });
+    const res = await fetchRegistry(url, { headers: { Accept: 'application/json', 'cache-control': 'no-cache' } });
     return res.status === 200;
   } catch {
     return false;

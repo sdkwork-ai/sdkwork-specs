@@ -403,7 +403,15 @@ export async function main(argv = process.argv.slice(2)) {
   for (const item of targets) {
     console.log('');
     console.log(`• ${describeItem(item)}`);
-    await processOne(item, opts, report, plannedVersions);
+    try {
+      await processOne(item, opts, report, plannedVersions);
+    } catch (err) {
+      // One package's unexpected failure (e.g. transient network error during
+      // preflight) must not abort the remaining publish run.
+      const detail = `unexpected error while publishing: ${err?.message || err}`;
+      report.add(makeItem(item, '', '', 'failed', detail, 0));
+      console.log(`  failed: ${detail}`);
+    }
   }
 
   report.printConsole();
