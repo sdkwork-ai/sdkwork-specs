@@ -1,6 +1,6 @@
 # SDKWork Dependency Management Standard
 
-- Version: 1.3
+- Version: 1.4
 - Scope: native build-tool dependency management, cross-repository source paths, read-only upstream source dependencies, release dependency refs, supply-chain evidence, and dependency-owned SDK/API boundaries
 - Related: `CONFIG_SPEC.md`, `ENVIRONMENT_SPEC.md`, `APP_COMPOSITION_SPEC.md`, `API_ASSEMBLY_SPEC.md`, `APPLICATION_GATEWAY_SPEC.md`, `GITHUB_WORKFLOW_SPEC.md`, `SUPPLY_CHAIN_SECURITY_SPEC.md`, `INTEGRATION_SPEC.md`, `SDKWORK_WORKSPACE_SPEC.md`, `SDK_SPEC.md`, `SDK_WORKSPACE_GENERATION_SPEC.md`, `WEB_FRAMEWORK_SPEC.md`, `APP_SDK_INTEGRATION_SPEC.md`, `TEST_SPEC.md`, `DOCUMENTATION_SPEC.md`, `PNPM_WORKSPACE_DEPENDENCY_SPEC.md`
 
@@ -322,6 +322,10 @@ Rules:
 - `repository` `MUST` use the `owner/repo` form.
 - `tokenSecret` for v1 SDKWork release checkout `MUST` be `SDKWORK_RELEASE_TOKEN`.
 - Dependency refs `MUST` be pinned commit SHAs or validated safe Git refs before checkout.
+- When a packaged artifact inlines a dependency SDK, generated client, shared runtime, or host adapter from a pinned sibling repository, the pinned ref `MUST` be the version actually verified and packaged. A newer local sibling checkout `MUST NOT` be accepted as evidence that the release ref is current.
+- An upstream API, generated-SDK, or inlined-runtime contract change that affects a packaged consumer `MUST` advance the consuming repository's release and source dependency pins to a pushed commit containing the regenerated dependency outputs in the same change. Rebuilding locally against a newer sibling checkout does not repair a stale release pin.
+- A packaged application `MUST` run an operation-level dependency contract gate against the materialized pinned checkout or staged bundle before packaging. The gate `MUST` fail closed when a required current operation or export is absent or a retired operation or binding remains. Successful compilation through local declaration facades is not contract evidence.
+- Release evidence `MUST` record the dependency refs actually used for package artifacts and the dependency contract-gate result that validated those refs.
 - Application workflow YAML `MUST NOT` hide release dependency checkout logic outside `agent.workflow.json` and the reusable SDKWork GitHub workflow framework.
 - A dependency not consumed by the current application build `MUST NOT` remain in `agent.workflow.json` as stale release configuration.
 - `dependencies[].path`, when used, is a release/CI checkout path for that workflow. It `MUST` be a safe relative path, must not escape the workflow workspace, and must not overlap application source, generated SDK output, framework checkout, or another dependency checkout.
@@ -613,6 +617,8 @@ Rules:
 - [ ] Release dependencies needed for packaged artifacts are declared in `agent.workflow.json`.
 - [ ] Stale release dependencies have been removed.
 - [ ] Release dependency refs are pinned or safely validated and included in release evidence.
+- [ ] Packaged sibling dependency pins point to pushed commits carrying the required current API, generated SDK, and inlined-runtime contracts; a newer local sibling checkout is not treated as release evidence.
+- [ ] A pre-package dependency contract gate validates the materialized pinned checkout or staged bundle and fails when a current operation/export is missing or a retired binding remains.
 - [ ] Dependency-owned APIs are not regenerated into consuming application SDKs.
 - [ ] Rust HTTP-capable repositories declare `sdkwork-web-framework` instead of vendoring or forking the HTTP interceptor/context framework locally.
 - [ ] Dependency API exports are explicit through `dependencyApiExports` and default to no export.

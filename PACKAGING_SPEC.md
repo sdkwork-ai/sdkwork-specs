@@ -1,6 +1,6 @@
 # Packaging Content Standard
 
-- Version: 1.1
+- Version: 1.2
 - Scope: package artifact content minimization and installer target layout across container images, server archives, Linux (Ubuntu/Debian/RPM/AppImage), Windows (MSI/EXE/NSIS), macOS, mobile, and web distributions; build context isolation; forbidden and required content; package content evidence
 - Related: `RELEASE_SPEC.md`, `GITHUB_WORKFLOW_SPEC.md`, `DEPLOYMENT_SPEC.md`, `SUPPLY_CHAIN_SECURITY_SPEC.md`, `APP_MANIFEST_SPEC.md`, `CONFIG_SPEC.md`, `ENVIRONMENT_SPEC.md`, `RUNTIME_DIRECTORY_SPEC.md`, `PNPM_SCRIPT_SPEC.md`, `QUALITY_GATE_SPEC.md`, `SECURITY_SPEC.md`, `PRIVACY_SPEC.md`, `TEST_SPEC.md`
 
@@ -366,6 +366,17 @@ Rules:
   in CI/release gates: it verifies forbidden paths are absent, required
   entries are present, the manifest matches the artifact, and binaries are
   stripped per format policy.
+- When a package inlines an SDK, generated client, shared runtime, or host
+  adapter from a pinned sibling repository, packaging `MUST` verify the
+  runtime-facing contract in the pinned input or staged artifact before the
+  archive is produced. The check `MUST` fail when a required current
+  operation/export is missing or a retired operation/binding is still present in
+  staged or packaged code.
+- A successful compile or package command `MUST NOT` be treated as proof that a
+  pinned dependency is current. If local development and CI/release can resolve
+  different sibling revisions, the contract gate `MUST` run against the revision
+  materialized for that package job, and its result `MUST` be recorded in release
+  evidence.
 - Validation failures block the release (`QUALITY_GATE_SPEC.md`).
 
 ## 7. Acceptance Checklist
@@ -381,5 +392,10 @@ Rules:
       template, install manifest, format metadata.
 - [ ] Content manifest generated and validated; layer sizes recorded for
       container images.
+- [ ] Pinned dependency SDK/runtime contracts were verified from the materialized
+      package inputs or staged artifact; no stale generated client or retired
+      binding remains in the package.
+- [ ] Packaging evidence records the pinned dependency refs and dependency
+      contract-gate result used for the artifact.
 - [ ] Packaging validator passed in CI/release gate; evidence attached to
       the release record.

@@ -1,6 +1,6 @@
 # GitHub Workflow Standard
 
-- Version: 1.2
+- Version: 1.3
 - Scope: SDKWork application GitHub Actions packaging, verification, release workflow integration, artifact publication, deployment workflow integration, supply-chain policy execution, OEM packaging selection and evidence, and the reusable `sdkwork-github-workflow` framework
 - Related: `SOUL.md`, `AGENTS_SPEC.md`, `SDKWORK_WORKSPACE_SPEC.md`, `CODE_STYLE_SPEC.md`, `TYPESCRIPT_CODE_SPEC.md`, `APP_MANIFEST_SPEC.md`, `CONFIG_SPEC.md`, `ENVIRONMENT_SPEC.md`, `DEPENDENCY_MANAGEMENT_SPEC.md`, `COMPOSABLE_ARCHITECTURE_SPEC.md`, `APP_COMPOSITION_SPEC.md`, `APP_PERMISSION_COMPOSITION_SPEC.md`, `DEPLOYMENT_SPEC.md`, `RELEASE_SPEC.md`, `SUPPLY_CHAIN_SECURITY_SPEC.md`, `QUALITY_GATE_SPEC.md`, `SECURITY_SPEC.md`, `DOCUMENTATION_SPEC.md`, `TEST_SPEC.md`, `OEM_DEPLOYMENT_SPEC.md`, `OEM_SURFACE_CONFIG_SPEC.md`, `OEM_BRANDING_SPEC.md`, `APP_ACCESS_TOKEN_SPEC.md`
 
@@ -469,6 +469,16 @@ Rules:
   repository-local script) in the CI layout — clone this repository and every
   pinned sibling into a throwaway tree, frozen-lockfile install, run the
   package step (DEPENDENCY_MANAGEMENT_SPEC.md §5.2).
+- Packaging workflows that inline SDK, generated-client, or shared-runtime code
+  from a pinned sibling dependency `MUST` run the consuming repository's
+  dependency contract gate against the materialized pinned checkout before build
+  or packaging. The gate `MUST` fail closed when the pinned revision lacks a
+  required current operation/export or still carries a retired one; a
+  maintainer-local sibling checkout or a locally resolved workspace path
+  `MUST NOT` substitute for the materialized workflow checkout.
+- When a dependency contract changes, the consuming repository `MUST` advance the
+  declared workflow dependency ref before re-running release packaging. Rebuilding
+  the same stale ref is not a release repair.
 - CI-only or boundary-test-only repositories `MAY` use
   `verificationDependencies[]` when the repository must be checked out for
   verification but is not a runtime, package, source, SDK/API ownership, or
@@ -691,6 +701,10 @@ deployment-binding, origin, token, and surface-config authorities remain
   `MUST NOT` generate, refresh, sign, or invent a public or signed runtime token in CI, and
   `MUST FAIL` a missing, placeholder, stale, or foreign token env file rather than falling back
   to the default brand.
+- When the packaged application inlines pinned dependency SDK, generated-client,
+  or shared-runtime code, the preflight `MUST` run the dependency contract gate
+  required by §6 against the materialized pinned checkout before any build,
+  package, or upload step.
 - A preflight failure `MUST` stop the run before any artifact is built or uploaded. Retrying a
   lane with a different domain is a new run; an artifact from another domain is not reused.
 
@@ -887,6 +901,7 @@ Framework verification `MUST` check:
 - [ ] Package targets cover the required deployment profiles, runtime targets, package profiles, platforms, architectures, formats, runners, and output globs.
 - [ ] Lifecycle steps use safe paths, supported shells, string env values, and `run` commands only.
 - [ ] Dependency refs and checkout paths are safe.
+- [ ] Packaged pinned-dependency contract gates run against materialized workflow checkouts before build, and their results are included in release evidence.
 - [ ] Signing, SBOM, attestation, artifact upload, Release upload, and deployment policies are declared and enforced.
 - [ ] Release gate evidence follows `QUALITY_GATE_SPEC.md` and `RELEASE_SPEC.md`.
 - [ ] Supply-chain evidence follows `SUPPLY_CHAIN_SECURITY_SPEC.md`.
