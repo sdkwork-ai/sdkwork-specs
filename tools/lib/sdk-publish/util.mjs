@@ -40,7 +40,7 @@ export function runCommand(command, args, options = {}) {
 export function readJson(filePath) {
   try {
     const text = fs.readFileSync(filePath, 'utf8');
-    return JSON.parse(text);
+    return JSON.parse(text.replace(/^\uFEFF/u, ''));
   } catch {
     return null;
   }

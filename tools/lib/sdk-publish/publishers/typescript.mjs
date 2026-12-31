@@ -1,23 +1,58 @@
 /**
- * TypeScript publisher.
+ * TypeScript / npm publisher.
  *
- * Publishes the composed consumer package (`@sdkwork/*`) to npmjs.com.
- * The transport package (`*-generated-typescript` under `generated/server-openapi/`)
- * is NEVER published — see SDK_PACKAGE_NAMING_SPEC.md §1.1.
+ * Publishes the composed consumer SDK package or a React component library
+ * (`@sdkwork/*`) to npmjs.com. Generated transport packages
+ * (`*-generated-typescript` under `generated/server-openapi/`) are NEVER
+ * published — see SDK_PACKAGE_NAMING_SPEC.md §1.1.
  *
- * Credentials: `NPM_TOKEN` (preferred). Falls back to a logged-in `.npmrc`.
+ * Publish pipeline (PACKAGE_PUBLISH_SPEC.md §5):
+ *   build -> pnpm pack -> validate packed tarball -> npm publish <tarball>
+ *   -> registry verification -> optional fresh-machine install verification.
+ *
+ * Credentials: `NPM_TOKEN` (preferred) / `NODE_AUTH_TOKEN`. Falls back to a
+ * logged-in `~/.npmrc` only when no env token is provided.
  */
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
 import { bumpVersion, readJson, runCommand, toDisplayPath } from '../util.mjs';
+import { checkDependencyAvailable, isVersionPublished, NPM_REGISTRY_URL } from '../registry.mjs';
+import { readPackageTarball } from '../tar.mjs';
 
 export const language = 'typescript';
 export const registry = 'npm';
 
 /**
- * Detect a publishable TypeScript consumer package.
+ * Detect a publishable package at an explicit package root (used for React
+ * component libraries and shared dependency packages).
+ *
+ * @param {string} pkgPath
+ * @returns {{ packageName: string, version: string, packagePath: string, packageJsonPath: string } | null}
+ */
+export function detectPackage(pkgPath) {
+  const pkgJsonPath = path.join(pkgPath, 'package.json');
+  const pkg = readJson(pkgJsonPath);
+  if (!pkg || !pkg.name) return null;
+
+  // Hard rule: never publish generated transport packages.
+  if (String(pkg.name).endsWith('-generated-typescript')) return null;
+  // Only SDKWork consumer packages are in scope.
+  if (!String(pkg.name).startsWith('@sdkwork/')) return null;
+  // Skip packages explicitly marked private.
+  if (pkg.private === true) return null;
+
+  return {
+    packageName: pkg.name,
+    version: pkg.version,
+    packagePath: pkgPath,
+    packageJsonPath: pkgJsonPath,
+  };
+}
+
+/**
+ * Detect a publishable TypeScript consumer package inside an SDK family root.
  * Returns `{ packageName, version, packagePath }` or `null`.
  */
 export function detect(familyRoot, manifest) {
@@ -31,23 +66,8 @@ export function detect(familyRoot, manifest) {
 
   for (const candidate of candidates) {
     if (!candidate) continue;
-    const pkgPath = path.join(candidate, 'package.json');
-    const pkg = readJson(pkgPath);
-    if (!pkg || !pkg.name) continue;
-
-    // Hard rule: never publish generated transport packages.
-    if (pkg.name.endsWith('-generated-typescript')) continue;
-    // Only SDKWork consumer packages are in scope.
-    if (!pkg.name.startsWith('@sdkwork/')) continue;
-    // Skip packages explicitly marked private.
-    if (pkg.private === true) continue;
-
-    return {
-      packageName: pkg.name,
-      version: pkg.version,
-      packagePath: candidate,
-      packageJsonPath: pkgPath,
-    };
+    const detected = detectPackage(candidate);
+    if (detected) return detected;
   }
   return null;
 }
@@ -58,18 +78,17 @@ export function build(pkgPath, { skipBuild }) {
   const hasBuildScript = pkg.scripts && typeof pkg.scripts.build === 'string';
   if (!hasBuildScript) return { ok: true, detail: 'no build script' };
 
-  const r = runCommand('pnpm', ['-C', pkgPath, 'run', 'build'], { cwd: pkgPath });
+  const r = runCommand('pnpm', ['-C', pkgPath, 'run', 'build'], { cwd: pkgPath, stdio: 'pipe' });
   if (r.error || r.status !== 0) {
-    return { ok: false, detail: `build failed (status ${r.status ?? 'null'})` };
+    const tail = `${r.stdout ?? ''}\n${r.stderr ?? ''}`.trim().split(/\r?\n/).slice(-8).join('\n');
+    return { ok: false, detail: `build failed (status ${r.status ?? 'null'})${tail ? `: ${tail}` : ''}` };
   }
   return { ok: true, detail: 'built' };
 }
 
 /**
  * Bump the version in the package.json (in place) and return the new version.
- * Used when re-publishing a previously broken release: npm forbids overwriting
- * an already-published version, so callers pass `--bump patch` to republish
- * at 0.1.1 instead of failing on the existing 0.1.0.
+ * npm forbids overwriting an already-published version.
  *
  * @param {string} pkgPath
  * @param {'patch'|'minor'|'major'} level
@@ -81,60 +100,281 @@ export function bumpPackageVersion(pkgPath, level) {
   if (!pkg || !pkg.version) {
     return { ok: false, detail: 'package.json missing version field' };
   }
-  // bumpVersion imported at top of file from ../util.mjs
   const next = bumpVersion(pkg.version, level);
   pkg.version = next;
   fs.writeFileSync(pkgJsonPath, JSON.stringify(pkg, null, 2) + '\n', 'utf8');
   return { ok: true, version: next };
 }
 
-export function publish(pkgPath, { tag = 'latest', access = 'public', env = {} }) {
-  // IMPORTANT: use `pnpm publish`, not `npm publish`.
-  // pnpm publish resolves `workspace:*` protocol specifiers to the actual
-  // version of the referenced workspace package before publishing, so the
-  // published package.json contains concrete versions (e.g. `^1.0.5`) instead
-  // of `workspace:*` (which external consumers cannot resolve). See
-  // SDK_PACKAGE_NAMING_SPEC.md §1.1 and pnpm docs on workspace protocol.
-  const args = [
-    'publish',
-    '--access', access,
-    '--tag', tag,
-    '--no-git-checks',
-  ];
+/**
+ * Pack the package with pnpm so that `workspace:*` / `catalog:` specifiers are
+ * rewritten to concrete versions, then return the produced tarball.
+ *
+ * @param {string} pkgPath
+ * @returns {{ ok: true, tarballPath: string, packDir: string } | { ok: false, detail: string }}
+ */
+export function pack(pkgPath) {
+  const packDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sdkwork-pack-'));
+  const r = runCommand('pnpm', ['pack', '--pack-destination', packDir], { cwd: pkgPath, stdio: 'pipe' });
+  if (r.error || r.status !== 0) {
+    const tail = `${r.stdout ?? ''}\n${r.stderr ?? ''}`.trim().split(/\r?\n/).slice(-8).join('\n');
+    return { ok: false, detail: `pnpm pack failed (status ${r.status ?? 'null'})${tail ? `: ${tail}` : ''}` };
+  }
+  const tarballs = fs.readdirSync(packDir).filter((name) => name.endsWith('.tgz'));
+  if (tarballs.length === 0) {
+    return { ok: false, detail: 'pnpm pack produced no tarball' };
+  }
+  return { ok: true, tarballPath: path.join(packDir, tarballs[0]), packDir };
+}
 
-  // Write a temporary .npmrc in the package directory so the package manager
-  // picks up the correct token. This is necessary because ~/.npmrc may contain
-  // a stale token, and the package manager may stop searching for .npmrc at
-  // submodule boundaries.
-  // The token comes from NPM_TOKEN env var or the workspace-level .npmrc.
-  const token = env.NPM_TOKEN || process.env.NPM_TOKEN;
-  const tempNpmrc = path.join(pkgPath, '.npmrc');
-  let wroteTempNpmrc = false;
-  if (token) {
-    fs.writeFileSync(
-      tempNpmrc,
-      `//registry.npmjs.org/:_authToken=${token}\nalways-auth=true\n`,
-      'utf8',
-    );
-    wroteTempNpmrc = true;
+/** @param {string} packDir */
+export function cleanupPackDir(packDir) {
+  if (!packDir) return;
+  try { fs.rmSync(packDir, { recursive: true, force: true }); } catch { /* ignore */ }
+}
+
+/** Collect every path-like conditional export target. @param {unknown} value @param {string[]} out */
+function collectExportTargets(value, out = []) {
+  if (typeof value === 'string') {
+    out.push(value);
+  } else if (Array.isArray(value)) {
+    for (const item of value) collectExportTargets(item, out);
+  } else if (value && typeof value === 'object') {
+    for (const item of Object.values(value)) collectExportTargets(item, out);
+  }
+  return out;
+}
+
+/**
+ * Validate a packed npm tarball before it is published.
+ *
+ * Fails when the package could not be installed from another machine/directory:
+ *   - `workspace:` / `catalog:` / `file:` / `link:` protocol leaked into the tarball;
+ *   - a runtime `@sdkwork/*` dependency is private, unpublished or unsatisfiable;
+ *   - `react` / `react-dom` are listed as regular dependencies (duplicate React);
+ *   - `exports` / `main` / `types` point at files missing from the tarball.
+ *
+ * @param {{ tarballPath: string, packageName: string, version: string, plannedVersions?: Map<string, string> }} params
+ * @returns {Promise<{ ok: boolean, errors: string[], warnings: string[], packageJson: object, files: string[] }>}
+ */
+export async function validateArtifact({ tarballPath, packageName, version, plannedVersions = new Map() }) {
+  /** @type {string[]} */
+  const errors = [];
+  /** @type {string[]} */
+  const warnings = [];
+
+  let packageJson;
+  let files;
+  try {
+    const parsed = readPackageTarball(tarballPath);
+    packageJson = parsed.packageJson;
+    files = parsed.files;
+  } catch (err) {
+    return {
+      ok: false,
+      errors: [`cannot read tarball: ${err.message || err}`],
+      warnings,
+      packageJson: {},
+      files: [],
+    };
   }
 
-  try {
-    const r = runCommand('pnpm', args, { cwd: pkgPath, env });
-    if (r.error || r.status !== 0) {
-      return { ok: false, detail: `pnpm publish exit ${r.status ?? 'null'} at ${toDisplayPath(pkgPath)}` };
+  if (packageJson.name !== packageName) {
+    errors.push(`tarball name ${packageJson.name} does not match expected ${packageName}`);
+  }
+  if (packageJson.version !== version) {
+    errors.push(`tarball version ${packageJson.version} does not match expected ${version}`);
+  }
+
+  const sections = ['dependencies', 'peerDependencies', 'optionalDependencies'];
+  for (const section of sections) {
+    for (const [depName, spec] of Object.entries(packageJson[section] ?? {})) {
+      const text = String(spec);
+      if (/^(workspace|catalog|file|link|portal|patch):/.test(text)) {
+        errors.push(`${section}.${depName} = "${text}" was not rewritten to a concrete version`);
+      } else if (/^(git\+|git:|ssh:|github:|gitlab:|bitbucket:|https?:)/.test(text)) {
+        errors.push(`${section}.${depName} = "${text}" uses a non-registry source`);
+      }
     }
-    return { ok: true, detail: `published to npm (${tag})` };
+  }
+
+  for (const singleton of ['react', 'react-dom']) {
+    if (packageJson.dependencies?.[singleton]) {
+      errors.push(`"${singleton}" must be a peerDependency, not a runtime dependency (duplicate React breaks consumer hooks)`);
+    }
+  }
+
+  const filesSet = new Set(files);
+  const entryTargets = new Set();
+  for (const field of ['main', 'module', 'types', 'typings']) {
+    if (typeof packageJson[field] === 'string') entryTargets.add(packageJson[field]);
+  }
+  if (packageJson.exports !== undefined) collectExportTargets(packageJson.exports).forEach((t) => entryTargets.add(t));
+
+  for (const target of entryTargets) {
+    if (!target.startsWith('./')) continue;
+    const clean = target.replace(/^\.\//, '');
+    if (clean.includes('*')) {
+      const prefix = clean.split('*')[0];
+      if (!files.some((file) => file.startsWith(prefix))) {
+        errors.push(`export target "./${clean}" matches no file in the tarball`);
+      }
+    } else if (!filesSet.has(clean)) {
+      errors.push(`entry "./${clean}" is declared but missing from the tarball`);
+    }
+  }
+
+  const runtimeDeps = {
+    ...(packageJson.dependencies ?? {}),
+    ...(packageJson.optionalDependencies ?? {}),
+  };
+  for (const [depName, spec] of Object.entries(runtimeDeps)) {
+    if (!depName.startsWith('@sdkwork/')) continue;
+    if (/^(workspace|catalog|file|link|portal|patch):/.test(String(spec))) continue; // already reported
+    const check = await checkDependencyAvailable(depName, String(spec), plannedVersions);
+    if (!check.ok) {
+      errors.push(`runtime dependency ${depName}@${spec} cannot be installed: ${check.detail}`);
+    }
+  }
+
+  const entry = packageJson.main ?? packageJson.module ?? '';
+  if (!packageJson.exports && /\.tsx?$/.test(String(entry))) {
+    warnings.push(`ships TypeScript sources directly (${entry}); consumers must transpile node_modules`);
+  }
+
+  return { ok: errors.length === 0, errors, warnings, packageJson, files };
+}
+
+/**
+ * Publish a prepared tarball (or package directory) with `npm publish`.
+ *
+ * Auth isolation: when `NPM_TOKEN` is present, a temporary user-level npmrc is
+ * created OUTSIDE the repository and passed via `--userconfig` +
+ * `npm_config_userconfig`, together with an explicit `--registry`. This
+ * prevents a stale `//registry.npmjs.org/:_authToken` in `~/.npmrc` (or the
+ * npmmirror default registry) from overriding the requested token.
+ *
+ * @param {string} pkgPath
+ * @param {{ tag?: string, access?: string, version?: string, env?: object, tarballPath?: string }} options
+ */
+export function publish(pkgPath, { tag = 'latest', access = 'public', env = {}, tarballPath } = {}) {
+  const target = tarballPath ?? pkgPath;
+  const token = env.NPM_TOKEN || env.NODE_AUTH_TOKEN || process.env.NPM_TOKEN || process.env.NODE_AUTH_TOKEN;
+
+  let tmpDir = null;
+  let npmrcPath = null;
+  const childEnv = { ...env };
+  if (token) {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sdkwork-npmrc-'));
+    npmrcPath = path.join(tmpDir, 'npmrc');
+    fs.writeFileSync(
+      npmrcPath,
+      [
+        `registry=${NPM_REGISTRY_URL}`,
+        `//registry.npmjs.org/:_authToken=${token}`,
+        'always-auth=true',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+    childEnv.npm_config_userconfig = npmrcPath;
+    childEnv.npm_config_registry = NPM_REGISTRY_URL;
+    childEnv.npm_config_always_auth = 'true';
+    delete childEnv.NPM_TOKEN;
+    delete childEnv.NODE_AUTH_TOKEN;
+  }
+
+  const args = ['publish', target, '--access', access, '--tag', tag, '--registry', NPM_REGISTRY_URL];
+  if (npmrcPath) args.push('--userconfig', npmrcPath);
+
+  try {
+    const r = runCommand('npm', args, { cwd: tmpDir ?? os.tmpdir(), env: childEnv, stdio: 'pipe' });
+    if (r.error || r.status !== 0) {
+      const output = `${r.stdout ?? ''}\n${r.stderr ?? ''}`;
+      let detail = `npm publish exit ${r.status ?? 'null'}`;
+      if (/Two-factor authentication|bypass 2fa/i.test(output)) {
+        detail = 'npm rejected publish: token requires 2FA (generate a granular access token with "Bypass 2FA" enabled)';
+      } else if (/EOTP|one-time pass/i.test(output)) {
+        detail = 'npm rejected publish: one-time password required (pass npm_config_otp or use a bypass-2FA token)';
+      } else if (/E403|403 Forbidden/.test(output)) {
+        detail += ' (403 Forbidden: token lacks publish permission for this package)';
+      } else if (/E404|404 Not Found/.test(output)) {
+        detail += ' (404 Not Found: check registry and package scope)';
+      } else {
+        const tail = output.trim().split(/\r?\n/).slice(-4).join(' | ');
+        if (tail) detail += `: ${tail}`;
+      }
+      return { ok: false, detail, output };
+    }
+    return { ok: true, detail: `published to npm (${tag})`, output: `${r.stdout ?? ''}${r.stderr ?? ''}` };
   } finally {
-    // Always clean up the temporary .npmrc so it never gets committed.
-    if (wroteTempNpmrc) {
-      try { fs.unlinkSync(tempNpmrc); } catch { /* ignore */ }
+    if (tmpDir) {
+      try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch { /* ignore */ }
     }
   }
 }
 
+/**
+ * Poll the registry until the published version is visible.
+ *
+ * @param {string} packageName
+ * @param {string} version
+ * @param {{ attempts?: number, delayMs?: number }} [options]
+ * @returns {Promise<{ ok: boolean, detail: string }>}
+ */
+export async function verifyPublishedVersion(packageName, version, { attempts = 20, delayMs = 5000 } = {}) {
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      if (await isVersionPublished(packageName, version, { fresh: true })) {
+        return { ok: true, detail: 'visible on registry' };
+      }
+    } catch { /* retry */ }
+    if (attempt < attempts) await new Promise((resolve) => setTimeout(resolve, delayMs));
+  }
+  return { ok: false, detail: `registry did not expose ${packageName}@${version} after ${attempts} probes` };
+}
+
+/**
+ * Fresh-directory install smoke test: `npm install <pkg>@<version>` in an empty
+ * temporary project with a clean npmrc (no workspace, no repo node_modules).
+ * This is the proof that another machine can install the published package.
+ *
+ * @param {string} packageName
+ * @param {string} version
+ * @returns {Promise<{ ok: boolean, detail: string }>}
+ */
+export async function verifyInstall(packageName, version) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sdkwork-install-verify-'));
+  const npmrc = path.join(dir, 'npmrc');
+  fs.writeFileSync(npmrc, `registry=${NPM_REGISTRY_URL}\n`, 'utf8');
+  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'sdkwork-install-verify', private: true, version: '0.0.0' }, null, 2), 'utf8');
+
+  try {
+    const r = runCommand(
+      'npm',
+      ['install', `${packageName}@${version}`, '--no-audit', '--no-fund', '--ignore-scripts', '--registry', NPM_REGISTRY_URL, '--userconfig', npmrc],
+      {
+        cwd: dir,
+        stdio: 'pipe',
+        env: { npm_config_registry: NPM_REGISTRY_URL, npm_config_userconfig: npmrc },
+      },
+    );
+    if (r.error || r.status !== 0) {
+      const tail = `${r.stdout ?? ''}\n${r.stderr ?? ''}`.trim().split(/\r?\n/).slice(-6).join(' | ');
+      return { ok: false, detail: `npm install failed (exit ${r.status ?? 'null'}): ${tail}` };
+    }
+    const installed = readJson(path.join(dir, 'node_modules', ...packageName.split('/'), 'package.json'));
+    if (!installed || installed.version !== version) {
+      return { ok: false, detail: `installed package version mismatch: expected ${version}, got ${installed?.version ?? 'missing'}` };
+    }
+    return { ok: true, detail: 'fresh npm install succeeded' };
+  } finally {
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ }
+  }
+}
+
 export function credentialName() {
-  return 'NPM_TOKEN or ~/.npmrc authToken';
+  return 'NPM_TOKEN';
 }
 
 export function hasCredentials(env) {
@@ -152,3 +392,5 @@ export function hasCredentials(env) {
   }
   return false;
 }
+
+export { toDisplayPath };
