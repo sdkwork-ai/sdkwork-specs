@@ -350,6 +350,27 @@ test('validateArtifact accepts resolved workspace deps when present in plannedVe
   assert.equal(ok.ok, true);
 });
 
+test('validateArtifact rejects tarballs whose entry points resolve to TypeScript sources', async () => {
+  const dir = makeTempWorkspace();
+  const tgz = path.join(dir, 'source-first-1.0.0.tgz');
+  fs.writeFileSync(tgz, buildTarGz([
+    {
+      name: 'package/package.json',
+      content: JSON.stringify({
+        name: '@sdkwork/source-first',
+        version: '1.0.0',
+        type: 'module',
+        exports: { '.': { types: './src/index.ts', import: './src/index.ts', default: './src/index.ts' } },
+      }),
+    },
+    { name: 'package/src/index.ts', content: 'export const x = 1;' },
+  ]));
+
+  const result = await validateArtifact({ tarballPath: tgz, packageName: '@sdkwork/source-first', version: '1.0.0' });
+  assert.equal(result.ok, false);
+  assert.match(result.errors.join('\n'), /TypeScript sources as entry points/);
+});
+
 test('expandDependencyClosure tolerates concrete registry dependencies and missing local resolution', () => {
   const ws = makeTempWorkspace();
   writeJson(path.join(ws, 'sdkwork-x', 'AGENTS.md'), '');
