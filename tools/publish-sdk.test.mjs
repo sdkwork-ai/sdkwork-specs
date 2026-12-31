@@ -380,3 +380,38 @@ test('discoverRepoSdks walks apps/*/sdks too', () => {
 test('getPublisher returns null for unknown language', () => {
   assert.equal(getPublisher('cobol'), null);
 });
+
+test('discoverPublishableSdks ignores hidden directories and dedupes mirrored families', () => {
+  const ws = makeTempWorkspace();
+
+  const writeFamily = (repoName, owner) => {
+    const repoRoot = path.join(ws, repoName);
+    writeJson(path.join(repoRoot, 'package.json'), { name: repoName, private: true });
+    const familyRoot = path.join(repoRoot, 'sdks', 'sdkwork-demo-app-sdk');
+    const tsRoot = path.join(familyRoot, 'sdkwork-demo-app-sdk-typescript');
+    fs.mkdirSync(tsRoot, { recursive: true });
+    writeJson(path.join(tsRoot, 'package.json'), {
+      name: '@sdkwork/demo-app-sdk',
+      version: '0.1.0',
+    });
+    writeJson(path.join(familyRoot, 'sdk-manifest.json'), {
+      schemaVersion: 1,
+      sdkFamily: 'sdkwork-demo-app-sdk',
+      packageName: '@sdkwork/demo-app-sdk',
+      sdkOwner: owner,
+      languages: [{ language: 'typescript' }],
+      typescript: { composedRoot: 'sdkwork-demo-app-sdk-typescript' },
+    });
+  };
+
+  // A scratch copy inside a hidden directory must not be discovered.
+  writeFamily('.scratch-copy', 'sdkwork-owner');
+  // The mirror sorts first alphabetically but does not own the family.
+  writeFamily('sdkwork-a-mirror', 'sdkwork-owner');
+  writeFamily('sdkwork-owner', 'sdkwork-owner');
+
+  const items = discoverPublishableSdks(ws);
+  const demo = items.filter((item) => item.sdkFamily === 'sdkwork-demo-app-sdk');
+  assert.equal(demo.length, 1);
+  assert.equal(demo[0].repoName, 'sdkwork-owner');
+});

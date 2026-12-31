@@ -40,10 +40,24 @@ export const SUPPORTED_LANGUAGES = ['typescript', 'rust', 'java', 'flutter', 'py
  * @returns {PublishableSdk[]}
  */
 export function discoverPublishableSdks(workspaceRoot) {
-  const out = [];
+  // A family can be mirrored in another repository (e.g. a vendored copy of
+  // an SDK owned by a different repository). Publish each (language, family)
+  // once, preferring the repository named by sdk-manifest.json#sdkOwner.
+  const byFamily = new Map();
   for (const repoRoot of listWorkspaceRepos(workspaceRoot)) {
-    out.push(...discoverRepoSdks(repoRoot));
+    for (const item of discoverRepoSdks(repoRoot)) {
+      const key = `${item.language}:${item.sdkFamily}`;
+      const existing = byFamily.get(key);
+      if (!existing) {
+        byFamily.set(key, item);
+        continue;
+      }
+      const itemOwnsFamily = item.manifest?.sdkOwner === item.repoName;
+      const existingOwnsFamily = existing.manifest?.sdkOwner === existing.repoName;
+      if (itemOwnsFamily && !existingOwnsFamily) byFamily.set(key, item);
+    }
   }
+  const out = [...byFamily.values()];
   return out.sort((a, b) => {
     const r = a.repoName.localeCompare(b.repoName);
     if (r !== 0) return r;

@@ -500,7 +500,7 @@ export function listWorkspaceRepos(workspaceRoot) {
 
   for (const repoRoot of fs.readdirSync(workspaceRoot, { withFileTypes: true })
 
-    .filter((entry) => entry.isDirectory())
+    .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.'))
 
     .map((entry) => path.join(workspaceRoot, entry.name))
 
