@@ -64,10 +64,26 @@ test('generated files and temporary directories are excluded from scans', () => 
     'src/providers.test.ts': 'const URL = "https://api.openai.com/v1";\n',
     'src/providers.spec.ts': 'const URL = "https://api.sendgrid.com";\n',
     'scripts/release.node-test.mjs': 'fetch("https://api.github.com/repos/o/r");\n',
+    'server/testing/fake-cli.ts': 'const host = "https://accounts.google.com";\n',
     'src/real.ts': 'export const clean = true;\n',
   });
   try {
     assert.deepEqual(collectOpenLibsViolations(root), []);
+  } finally {
+    cleanup(workspace);
+  }
+});
+
+test('built lib directories beside src are excluded but standalone lib sources are scanned', () => {
+  const { workspace, root } = createRepo('sdkwork-example', {
+    'packages/ui/src/index.ts': 'export const clean = true;\n',
+    'packages/ui/lib/index.js': 'const URL = "https://api.github.com";\n',
+    'lib/source.ts': 'const URL = "https://api.stripe.com";\n',
+  });
+  try {
+    const violations = collectOpenLibsViolations(root);
+    assert.equal(violations.length, 1);
+    assert.equal(violations[0].file, 'lib/source.ts');
   } finally {
     cleanup(workspace);
   }

@@ -136,7 +136,7 @@ const TEST_FILE_PATTERN = /\.(?:test|spec|node-test)\.[^/]+$/i;
 const SKIP_DIRS = new Set([
   '.git', '.github', 'node_modules', 'target', 'target-win', 'dist', 'dist-server', 'build',
   '.desktop-build',
-  'coverage', '.next', '.turbo', '.sdkwork', '.tmp', 'tmp', 'tests', 'test', '__tests__',
+  'coverage', '.next', '.turbo', '.sdkwork', '.tmp', 'tmp', 'tests', 'test', 'testing', '__tests__',
   'benches', 'examples', 'docs', 'specs', 'generated', 'sdks', 'migrations', 'deployments',
   '.venv', 'venv', '__pycache__', '.gradle', '.idea', '.vscode', 'website', 'websites',
   'public', 'static', 'assets', 'data', 'locales', 'locale', 'sql', 'www', 'release',
@@ -351,6 +351,7 @@ export function collectOpenLibsViolations(root, options = {}) {
           || entry.name.startsWith('.pnpm-store')
           || entry.name.startsWith('.tmp')
           || entry.name.endsWith('.git')) continue;
+        if (entry.name === 'lib' && existsSync(path.join(directory, 'src'))) continue;
         walk(full);
       } else if (entry.isFile()) {
         if (GENERATED_FILE_PATTERN.test(entry.name)) continue;
