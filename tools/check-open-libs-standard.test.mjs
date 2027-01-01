@@ -89,6 +89,19 @@ test('built lib directories beside src are excluded but standalone lib sources a
   }
 });
 
+test('nested git repositories are scanned from their own root', () => {
+  const { workspace, root } = createRepo('sdkwork-example', {
+    'src/clean.ts': 'export const clean = true;\n',
+    'plugins/vendor/.git': 'gitdir: ../../.git/modules/vendor\n',
+    'plugins/vendor/src/index.ts': 'const URL = "https://api.github.com";\n',
+  });
+  try {
+    assert.deepEqual(collectOpenLibsViolations(root), []);
+  } finally {
+    cleanup(workspace);
+  }
+});
+
 test('rust #[cfg(test)] blocks and exception markers are not production findings', () => {
   const { workspace, root } = createRepo('sdkwork-example', {
     'crates/app/src/oauth.rs': [

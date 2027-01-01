@@ -352,6 +352,7 @@ export function collectOpenLibsViolations(root, options = {}) {
           || entry.name.startsWith('.tmp')
           || entry.name.endsWith('.git')) continue;
         if (entry.name === 'lib' && existsSync(path.join(directory, 'src'))) continue;
+        if (existsSync(path.join(full, '.git'))) continue;
         walk(full);
       } else if (entry.isFile()) {
         if (GENERATED_FILE_PATTERN.test(entry.name)) continue;
