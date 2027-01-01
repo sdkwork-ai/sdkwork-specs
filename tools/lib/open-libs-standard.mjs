@@ -138,7 +138,7 @@ const SKIP_DIRS = new Set([
   '.desktop-build',
   'coverage', '.next', '.turbo', '.sdkwork', '.tmp', 'tmp', 'tests', 'test', 'testing', '__tests__',
   'benches', 'examples', 'docs', 'specs', 'generated', 'sdks', 'migrations', 'deployments',
-  '.venv', 'venv', '__pycache__', '.gradle', '.idea', '.vscode', 'website', 'websites',
+  '.venv', 'venv', 'site-packages', '__pycache__', '.gradle', '.idea', '.vscode', 'website', 'websites',
   'public', 'static', 'assets', 'data', 'locales', 'locale', 'sql', 'www', 'release',
   'cache', 'logs', 'out', 'artifacts', '.cache', '.workbuddy', '.screenshots', 'vendor',
   'third_party', 'third-party', 'external',

@@ -65,6 +65,7 @@ test('generated files and temporary directories are excluded from scans', () => 
     'src/providers.spec.ts': 'const URL = "https://api.sendgrid.com";\n',
     'scripts/release.node-test.mjs': 'fetch("https://api.github.com/repos/o/r");\n',
     'server/testing/fake-cli.ts': 'const host = "https://accounts.google.com";\n',
+    'apps/desktop/venv/environment/Lib/site-packages/pip/vendor.py': 'URL = "https://twitter.com/example"\n',
     'src/real.ts': 'export const clean = true;\n',
   });
   try {
