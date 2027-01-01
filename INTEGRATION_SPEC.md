@@ -1,8 +1,9 @@
 # External Integration Standard
 
-- Version: 1.1
+- Version: 1.2
 - Scope: third-party providers, embedded upstream runtimes, connectors, webhooks, OAuth links, external IDs, retries, integration SDKs
-- Related: `DOMAIN_SPEC.md`, `API_SPEC.md`, `DATABASE_SPEC.md`, `DEPENDENCY_MANAGEMENT_SPEC.md`, `MIGRATION_SPEC.md`, `PRIVACY_SPEC.md`, `EVENT_SPEC.md`, `SECURITY_SPEC.md`, `OBSERVABILITY_SPEC.md`, `TEST_SPEC.md`
+- Related: `OPEN_LIBS_SPEC.md`, `DOMAIN_SPEC.md`, `API_SPEC.md`, `DATABASE_SPEC.md`, `DEPENDENCY_MANAGEMENT_SPEC.md`, `MIGRATION_SPEC.md`, `PRIVACY_SPEC.md`, `EVENT_SPEC.md`, `SECURITY_SPEC.md`, `OBSERVABILITY_SPEC.md`, `TEST_SPEC.md`
+- Changelog v1.2: adds the `sdkwork-open-libs` single-gateway requirement for third-party open platforms (OAuth, payment, cloud, messaging, storage, webhooks).
 
 This standard defines how SDKWork connects to external systems without leaking provider-specific behavior into shared foundation modules.
 
@@ -11,6 +12,7 @@ This standard defines how SDKWork connects to external systems without leaking p
 Rules:
 
 - External systems `MUST` be represented through provider adapters or connector modules.
+- Third-party open platform capabilities (OAuth/OIDC login, mini program, payment, cloud, messaging, storage, open API, webhook) `MUST` be defined and executed through `sdkwork-open-libs` per `OPEN_LIBS_SPEC.md`. Consumer code `MUST NOT` hard-code provider endpoints or implement provider signing, cryptography, token exchange, userinfo parsing, or webhook verification. A missing capability is added to `sdkwork-open-libs` first.
 - Provider-specific DTOs `MUST NOT` leak into shared domain APIs unless the API is explicitly provider-facing.
 - External credentials `MUST` be stored and rotated through secure credential storage.
 - External IDs `MUST` be stored with provider boundary, such as `provider` + `external_id`, not as globally meaningful IDs.
@@ -51,6 +53,7 @@ export interface IntegrationProviderAdapter<TConfig, TCommand, TResult> {
 Rules:
 
 - Adapters `SHOULD` expose stable SDKWork commands rather than provider transport details.
+- Provider protocol adapters for open platforms belong in `sdkwork-open-libs`; consumer-side adapters are orchestration wrappers over the open-libs client and `MUST NOT` duplicate transport, signing, or token code.
 - Provider API versions `MUST` be explicit.
 - Provider capability gaps `MUST` return standard unavailable/unsupported errors, not silently degrade.
 - Provider adapters `SHOULD` be replaceable without changing shared domain contracts.
@@ -125,7 +128,7 @@ Rules:
 
 ## 7. Acceptance Checklist
 
-- [ ] Provider-specific behavior is isolated behind adapter/connector boundary.
+- [ ] Provider-specific behavior is isolated behind adapter/connector boundary, and third-party open platform protocol behavior is defined in and consumed from `sdkwork-open-libs` per `OPEN_LIBS_SPEC.md`.
 - [ ] Embedded upstream runtimes are integrated through their public facade/client/protocol.
 - [ ] Production code does not read provider-owned databases, rollouts, logs, caches, or private schemas as an integration API.
 - [ ] Codex integration uses the app-server client/protocol and does not depend on `~/.codex/state_*.sqlite`.

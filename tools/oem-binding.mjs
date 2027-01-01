@@ -23,6 +23,7 @@ import {
   resolveApplicationAccessTokenEnvName,
   surfaceApplicationTokenEnvName,
 } from './app-access-token.mjs';
+import { deriveNativeAppId } from './oem-native-identity.mjs';
 import { baseDomainFromHost } from './webserver/host-registry.mjs';
 
 export const OEM_CATALOG_RELATIVE_PATH = 'etc/oem/oem.catalog.json';
@@ -709,6 +710,8 @@ export function validateOemBinding(binding, {
   if (!HOST_PATTERN.test(domainSuffix.toLowerCase())) {
     throw new OemBindingError(`${bindingPath}.brand.domainSuffix must be a DNS hostname.`);
   }
+  // Installed identity is derived, never declared (`OEM_NATIVE_IDENTITY_SPEC.md`).
+  const nativeAppId = deriveNativeAppId(primaryDomain);
   const domainPattern = normalizeDomainPattern(brand.domainPattern, domainSuffix);
   const displayNames = normalizeBrandLocaleMap(brand.displayNames, `${bindingPath}.brand.displayNames`);
   const vendorNames = normalizeBrandLocaleMap(brand.vendorNames, `${bindingPath}.brand.vendorNames`);
@@ -999,6 +1002,7 @@ export function validateOemBinding(binding, {
     vendorNames,
     domainClass,
     primaryDomain,
+    nativeAppId,
     domainSuffix,
     domainPattern,
     clusterId,
@@ -1050,6 +1054,7 @@ export function validateOemCatalogSet(rootDir) {
   const origins = new Map();
   const domains = new Map();
   const primaryDomains = new Map();
+  const nativeAppIds = new Map();
   const databaseRefs = new Map();
   const clusterIds = new Map();
   for (const key of Object.keys(catalog.oems)) {
@@ -1064,6 +1069,26 @@ export function validateOemCatalogSet(rootDir) {
       );
     }
     primaryDomains.set(primaryDomain, key);
+    // Two OEMs that derive the same installed identifier would upgrade over
+    // each other on every platform (`OEM_NATIVE_IDENTITY_SPEC.md` §4). A
+    // dot-prefix collision is also refused because a variant of the shorter id
+    // (`.test`, `.run`, ...) could equal the longer binding's base.
+    const nativeAppId = validated.nativeAppId;
+    for (const [existingId, existing] of nativeAppIds) {
+      if (existingId === nativeAppId) {
+        throw new OemBindingError(
+          `OEM native application id ${nativeAppId} is derived by both ${existing.key} `
+          + `(${existing.domain}) and ${key} (${primaryDomain}); each OEM needs its own domain-derived id.`,
+        );
+      }
+      if (existingId.startsWith(`${nativeAppId}.`) || nativeAppId.startsWith(`${existingId}.`)) {
+        throw new OemBindingError(
+          `OEM native application ids ${existingId} (${existing.key}) and ${nativeAppId} (${key}) overlap; `
+          + 'one OEM id must not be a dot-separated prefix of another because a variant suffix could collide.',
+        );
+      }
+    }
+    nativeAppIds.set(nativeAppId, { key, domain: primaryDomain });
     const allAnchors = [...new Set(
       [binding.repository?.deployApplicationId, ...Object.values(binding.surfaces ?? {}).map((s) => s.deployApplicationId)]
         .map((value) => trim(value))
@@ -1181,6 +1206,7 @@ export function oemBindingEnvironmentValues(binding, profileId, {
     SDKWORK_OEM_BRAND_NAME: binding.brand.displayName,
     SDKWORK_OEM_VENDOR_NAME: binding.brand.vendorName,
     SDKWORK_OEM_PRIMARY_DOMAIN: binding.brand.primaryDomain,
+    SDKWORK_OEM_NATIVE_APP_ID: deriveNativeAppId(binding.brand.primaryDomain),
     ...(capabilityModules ? { SDKWORK_OEM_CAPABILITIES_MODULES: capabilityModules.join(';') } : {}),
     ...(capabilityFeatures ? { SDKWORK_OEM_CAPABILITIES_FEATURES: capabilityFeatures.join(';') } : {}),
     SDKWORK_OEM_DOMAIN_CLASS: trim(binding.domainClass)

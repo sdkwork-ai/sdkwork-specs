@@ -109,7 +109,7 @@ Rules:
 - The root name `apps/sdkwork-<application-code>-harmony-mobile` and package segment `harmony-mobile` are canonical for native HarmonyOS phone roots. New HarmonyOS native roots `MUST NOT` use the shorter `apps/<application-code>-harmony-mobile/` form.
 - Package directories use SDKWork kebab-case names such as `sdkwork-<application-code>-harmony-mobile-orders`.
 - ohpm package ids or import aliases may use an approved registry scope, but they must preserve the `sdkwork-<application-code>-harmony-mobile-*` identity in package metadata and component specs.
-- ArkTS namespaces and import aliases must use legal identifiers derived from the package directory identity and must not hide the SDKWork package role.
+- ArkTS namespaces and import aliases must use legal identifiers derived from the package directory identity and must not hide the SDKWork package role. `app.json5` `app.bundleName` is the installed identity and `MUST` equal the HarmonyOS projection of `OEM_NATIVE_IDENTITY_SPEC.md` §2.3/§2.8 (derived domain id plus application/surface segment, with `.app` appended when fewer than three segments); `module.name` stays a module identifier.
 - `config/app/` owns non-secret runtime templates consumed by Harmony bootstrap.
 - `config/host/` owns Harmony bundle id/app id, module metadata, device types, permissions, app links, push profile references, signing reference names, AppGallery/private distribution references, and release metadata. It must not contain signing private keys or secrets.
 - The root `entry/` module is the installable Harmony application entry and composition module. It must not own product business workflows.

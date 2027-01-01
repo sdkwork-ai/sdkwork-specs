@@ -60,13 +60,15 @@ Do not eagerly load them for unrelated work.
    surface anchors and set validation.
 2. \`${specsRel}/OEM_SURFACE_CONFIG_SPEC.md\` §2-§7 — explicit \`--oem-domain\`, domain-named
    surface-config sets, build context and artifact readback.
-3. \`${specsRel}/APP_ACCESS_TOKEN_SPEC.md\` §2.1, §8 — OEM token matrix and runtime API refresh.
-4. \`${specsRel}/IAM_APPLICATION_BOOTSTRAP_SPEC.md\` §5.2 — domain-isolated local developer profile.
-5. \`${specsRel}/PACKAGING_SPEC.md\` §4.0, \`${specsRel}/RELEASE_SPEC.md\` §4, and
+3. \`${specsRel}/OEM_NATIVE_IDENTITY_SPEC.md\` §1, §2, §2.8 — the domain-derived native
+   application id, the application and surface segment, and the module packaging projection.
+4. \`${specsRel}/APP_ACCESS_TOKEN_SPEC.md\` §2.1, §8 — OEM token matrix and runtime API refresh.
+5. \`${specsRel}/IAM_APPLICATION_BOOTSTRAP_SPEC.md\` §5.2 — domain-isolated local developer profile.
+6. \`${specsRel}/PACKAGING_SPEC.md\` §4.0, \`${specsRel}/RELEASE_SPEC.md\` §4, and
    \`${specsRel}/GITHUB_WORKFLOW_SPEC.md\` §4 — access-token env hook, artifact identity, and
    release preflight.
-6. \`${specsRel}/SDKWORK_DEPLOY_SPEC.md\` §16 — OEM deployment and remote access.
-7. \`${specsRel}/OEM_BRANDING_SPEC.md\` — only when installed/desktop brand identity is touched.
+7. \`${specsRel}/SDKWORK_DEPLOY_SPEC.md\` §16 — OEM deployment and remote access.
+8. \`${specsRel}/OEM_BRANDING_SPEC.md\` — only when installed/desktop brand identity is touched.
 
 Rules (the linked specs remain authoritative):
 
@@ -75,6 +77,14 @@ Rules (the linked specs remain authoritative):
   compatibility alias and no selection from a recorded \`SDKWORK_OEM\` value). Release, package,
   and public-token generation MUST pass the domain explicitly; the catalog default is never a
   release input.
+- The installed native application id MUST be derived from the selected domain by
+  \`${specsRel}/tools/oem-native-identity.mjs\` (base plus application/surface segment:
+  \`com.sdkwork.<application>[.<surface>]\` for the family, \`<oem-base>.<application>[.<surface>]\`
+  for an OEM build, bare \`<oem-base>\` for the OEM primary product). Never hand-type an
+  \`applicationId\`, \`bundleName\`, \`CFBundleIdentifier\`, Tauri \`identifier\`, electron-builder
+  \`appId\`, Capacitor \`appId\`, or \`agent.app.config.json\` identifier; null identifiers are
+  required for surfaces with no native identity (mini-program, browser-only, SDK). Check with
+  \`node ${specsRel}/tools/audit-oem-native-identity.mjs --root . --strict\`.
 - For a client architecture build, materialize/verify the selected domain's build context:
   \`node ${specsRel}/tools/oem-build-context.mjs --root . --oem-domain <domain>\`
   (add \`--check\` in a read-only gate). This writes the canonical carriers and the

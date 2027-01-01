@@ -100,6 +100,26 @@ function binding(key, overrides = {}) {
   };
 }
 
+function rewriteDomain(root, key, domain) {
+  const bindingPath = path.join(root, 'etc', 'oem', key, 'oem.json');
+  const value = JSON.parse(readFileSync(bindingPath, 'utf8'));
+  const apiSuffix = {
+    development: 'api-dev',
+    test: 'api-test',
+    staging: 'api-staging',
+    demo: 'api-demo',
+    production: 'api',
+  };
+  value.brand.primaryDomain = domain;
+  value.brand.domainSuffix = domain;
+  for (const [environment, entry] of Object.entries(value.environments)) {
+    entry.apiBaseUrl = `https://${apiSuffix[environment]}.${domain}`;
+    entry.deployBaseUrl = `https://deploy.${domain}`;
+    entry.iamBaseUrl = `https://iam.${domain}`;
+  }
+  writeFileSync(bindingPath, JSON.stringify(value, null, 2));
+}
+
 function createRoot({ withOem = true } = {}) {
   const root = mkdtempSync(path.join(os.tmpdir(), 'sdkwork-oem-binding-'));
   write(root, 'etc/sdkwork.deployment.config.json', JSON.stringify({
@@ -286,6 +306,41 @@ test('the catalog set rejects duplicate anchors, API origins, and database profi
     assert.throws(() => validateOemCatalogSet(root3), /database profile/u);
   } finally {
     rmSync(root3, { force: true, recursive: true });
+  }
+});
+
+test('a binding derives its native application id and emits it into profile values', () => {
+  const root = createRoot();
+  try {
+    const raw = loadOemBinding(root, 'alpha');
+    const validated = validateOemBinding(raw, { key: 'alpha', rootDir: root });
+    assert.equal(validated.nativeAppId, 'com.example.alpha');
+    const values = oemBindingEnvironmentValues(raw, 'standalone.production');
+    assert.equal(values.SDKWORK_OEM_NATIVE_APP_ID, 'com.example.alpha');
+  } finally {
+    rmSync(root, { force: true, recursive: true });
+  }
+});
+
+test('the catalog set refuses OEMs whose domains derive the same or overlapping native ids', () => {
+  const root = createRoot();
+  try {
+    rewriteDomain(root, 'alpha', 'my-brand.com');
+    rewriteDomain(root, 'beta', 'mybrand.com');
+    assert.throws(
+      () => validateOemCatalogSet(root),
+      /native application id com\.mybrand is derived by both alpha/u,
+    );
+  } finally {
+    rmSync(root, { force: true, recursive: true });
+  }
+  const root2 = createRoot();
+  try {
+    rewriteDomain(root2, 'alpha', 'birdcoder.com');
+    rewriteDomain(root2, 'beta', 'test.birdcoder.com');
+    assert.throws(() => validateOemCatalogSet(root2), /overlap/u);
+  } finally {
+    rmSync(root2, { force: true, recursive: true });
   }
 });
 

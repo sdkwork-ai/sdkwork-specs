@@ -87,6 +87,7 @@ The following are task gates, not a startup bundle. Read the relevant sections o
 | Contract or platform change | `README.md`, `REQUIREMENTS_SPEC.md`, `ARCHITECTURE_DECISION_SPEC.md`, `ENGINEERING_WORKFLOW_SPEC.md`, `CODE_REVIEW_SPEC.md`, `QUALITY_GATE_SPEC.md`, the affected domain spec, `GOVERNANCE_SPEC.md`, and `TEST_SPEC.md` | Read the applicable sections in lifecycle order rather than loading every full file at startup |
 | Diagnostic logging, error-log, error-code-in-log, stack-trace, log-serializer, or human/LLM diagnostic context pack change | `LOG_SPEC.md` | `OBSERVABILITY_SPEC.md` §2, `OPERATIONS_SPEC.md` §2, `API_SPEC.md` §15, `SECURITY_SPEC.md` §6, `PRIVACY_SPEC.md`, `RUST_CODE_SPEC.md` §15, `TYPESCRIPT_CODE_SPEC.md` §5, `DART_CODE_SPEC.md` §5, `TEST_SPEC.md` |
 | Foundation/common library repository, cross-language contract, or conformance change | `FOUNDATION_LIBRARY_SPEC.md` | `NAMING_SPEC.md`, `SDKWORK_WORKSPACE_SPEC.md`, `REPOSITORY_BASELINE_SPEC.md`, `TEST_SPEC.md`, `QUALITY_GATE_SPEC.md`, the owning capability spec, and the touched language code specs |
+| Third-party open platform integration, OAuth/payment/cloud provider adoption, or `sdkwork-open-libs` change | `OPEN_LIBS_SPEC.md` | `INTEGRATION_SPEC.md`, `IAM_OAUTH_SPEC.md` for user login, `PAYMENT_SCOPE_SPEC.md` for payments, `SECURITY_SPEC.md`, `RUST_CODE_SPEC.md`, `TEST_SPEC.md`, `MIGRATION_SPEC.md` when replacing a direct integration; verify with `tools/check-open-libs-standard.mjs --workspace <workspace-root>` and `tools/sync-agent-open-libs-standard.mjs --workspace <workspace-root> --recursive --check` |
 | Release, migration, or supply-chain standard change | `RELEASE_SPEC.md`, `MIGRATION_SPEC.md`, `SUPPLY_CHAIN_SECURITY_SPEC.md`, `QUALITY_GATE_SPEC.md`, `GITHUB_WORKFLOW_SPEC.md`, `GOVERNANCE_SPEC.md`, and `TEST_SPEC.md` | Read the applicable sections in release, migration, and supply-chain sequence rather than loading every full file at startup |
 | Upload, file storage, download, or app-upload capability | `DRIVE_SPEC.md` | `APP_SDK_INTEGRATION_SPEC.md`, `FRONTEND_SPEC.md`, `API_SPEC.md`, `MEDIA_RESOURCE_SPEC.md` when a media representation is touched, `ASSET_SPEC.md` when the uploaded file becomes a catalog asset or library reference, `APP_MANIFEST_SPEC.md` for application identity, `TEST_SPEC.md`; author the application upload declaration per `DRIVE_SPEC.md` §18 |
 | Unified asset, asset library (speakers, characters, props, scenes), asset profile, slot or three-view sheet, or voice-clone integration | `ASSET_SPEC.md` | `DRIVE_SPEC.md` for bytes and nodes, `MEDIA_RESOURCE_SPEC.md` for file references, `API_SPEC.md` and `PAGINATION_SPEC.md` for the catalog contract, `FRONTEND_SPEC.md` for the library UI, `PRIVACY_SPEC.md` and `SECURITY_SPEC.md` for speaker consent, `TEST_SPEC.md`; verify with `tools/check-asset-standard.mjs` |
@@ -640,13 +641,15 @@ Do not eagerly load them for unrelated work.
    surface anchors and set validation.
 2. `./OEM_SURFACE_CONFIG_SPEC.md` §2-§7 — explicit `--oem-domain`, domain-named
    surface-config sets, build context and artifact readback.
-3. `./APP_ACCESS_TOKEN_SPEC.md` §2.1, §8 — OEM token matrix and runtime API refresh.
-4. `./IAM_APPLICATION_BOOTSTRAP_SPEC.md` §5.2 — domain-isolated local developer profile.
-5. `./PACKAGING_SPEC.md` §4.0, `./RELEASE_SPEC.md` §4, and
+3. `./OEM_NATIVE_IDENTITY_SPEC.md` §1, §2, §2.8 — the domain-derived native
+   application id, the application and surface segment, and the module packaging projection.
+4. `./APP_ACCESS_TOKEN_SPEC.md` §2.1, §8 — OEM token matrix and runtime API refresh.
+5. `./IAM_APPLICATION_BOOTSTRAP_SPEC.md` §5.2 — domain-isolated local developer profile.
+6. `./PACKAGING_SPEC.md` §4.0, `./RELEASE_SPEC.md` §4, and
    `./GITHUB_WORKFLOW_SPEC.md` §4 — access-token env hook, artifact identity, and
    release preflight.
-6. `./SDKWORK_DEPLOY_SPEC.md` §16 — OEM deployment and remote access.
-7. `./OEM_BRANDING_SPEC.md` — only when installed/desktop brand identity is touched.
+7. `./SDKWORK_DEPLOY_SPEC.md` §16 — OEM deployment and remote access.
+8. `./OEM_BRANDING_SPEC.md` — only when installed/desktop brand identity is touched.
 
 Rules (the linked specs remain authoritative):
 
@@ -655,6 +658,14 @@ Rules (the linked specs remain authoritative):
   compatibility alias and no selection from a recorded `SDKWORK_OEM` value). Release, package,
   and public-token generation MUST pass the domain explicitly; the catalog default is never a
   release input.
+- The installed native application id MUST be derived from the selected domain by
+  `./tools/oem-native-identity.mjs` (base plus application/surface segment:
+  `com.sdkwork.<application>[.<surface>]` for the family, `<oem-base>.<application>[.<surface>]`
+  for an OEM build, bare `<oem-base>` for the OEM primary product). Never hand-type an
+  `applicationId`, `bundleName`, `CFBundleIdentifier`, Tauri `identifier`, electron-builder
+  `appId`, Capacitor `appId`, or `agent.app.config.json` identifier; null identifiers are
+  required for surfaces with no native identity (mini-program, browser-only, SDK). Check with
+  `node ./tools/audit-oem-native-identity.mjs --root . --strict`.
 - For a client architecture build, materialize/verify the selected domain's build context:
   `node ./tools/oem-build-context.mjs --root . --oem-domain <domain>`
   (add `--check` in a read-only gate). This writes the canonical carriers and the
@@ -794,3 +805,15 @@ Also add repository/service/UI regression tests proving the query or request cou
 
 Authority: `./LIST_QUERY_SPEC.md`, `./PAGINATION_SPEC.md`, `./API_SPEC.md` §14.1/§16, `./DATABASE_SPEC.md` §20.5, `./WEB_BACKEND_SPEC.md` §12, `./SDK_SPEC.md` §4.2/§6, `./FRONTEND_SPEC.md`, `./APP_SDK_INTEGRATION_SPEC.md` §9, `./PERFORMANCE_SPEC.md`.
 <!-- /SDKWORK-LIST-QUERY-STANDARD: v1 -->
+
+<!-- SDKWORK-OPEN-LIBS-STANDARD: v1 -->
+## Open Platform Integration
+
+Third-party open platform work: OAuth/OIDC and social login, mini programs, official accounts/open-platform authorization, payments, cloud, messaging, storage, open APIs, webhooks, and media — MUST follow `./OPEN_LIBS_SPEC.md`.
+
+- Provider protocol definitions, endpoints/metadata, signing, cryptography, token exchange, userinfo parsing, and webhook verification live in `sdkwork-open-libs`; this repository MUST NOT reimplement them or call provider endpoints directly.
+- Load `OPEN_LIBS_SPEC.md` only when the task reaches a third-party integration boundary, then load only the consumed capability crate/facade rules. Do not add provider endpoints to this block or AGENTS.md.
+- Before completing such work, run `node ./tools/check-open-libs-standard.mjs --root .`. A migration gap requires an entry in `specs/open-libs-exceptions.json` with owner and expiry.
+
+Authority: `./OPEN_LIBS_SPEC.md`.
+<!-- /SDKWORK-OPEN-LIBS-STANDARD: v1 -->

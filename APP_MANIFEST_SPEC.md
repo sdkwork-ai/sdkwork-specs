@@ -117,10 +117,12 @@ Identifiers:
 
 | Field | Purpose |
 | --- | --- |
-| `packageName` | Android application id, for example `com.sdkwork.drive` |
-| `bundleId` | iOS/macOS bundle identifier |
-| `desktopAppId` | Desktop runtime identifier |
+| `packageName` | Android application id: the family identity derived per `OEM_NATIVE_IDENTITY_SPEC.md` §2.8, `com.sdkwork.<application>[.<surface>]` (for example `com.sdkwork.drive` or `com.sdkwork.drive.pc`); null when the surface has no native identity |
+| `bundleId` | iOS/macOS bundle identifier: the same derived family identity as `packageName` |
+| `desktopAppId` | Desktop runtime identifier: the same derived family identity for the desktop surface (`com.sdkwork.<application>.pc` / `.desktop`) |
 | `containerImage` | Server image repository name without mutable secret data |
+
+An identifier `MUST` be produced by the derivation in `OEM_NATIVE_IDENTITY_SPEC.md` (never a hand-typed slug, npm package name, or placeholder); per-OEM builds derive the binding identity from the selected domain instead of the manifest. `tools/audit-oem-native-identity.mjs` verifies every manifest identifier.
 
 ### 4.1 Publishing Console Link (`metadata.publishing`)
 

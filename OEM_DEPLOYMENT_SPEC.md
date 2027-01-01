@@ -1,12 +1,13 @@
 # OEM Deployment Binding Standard
 
-- Version: 1.5
+- Version: 1.6
 - Scope: OEM and white-label deployment bindings for one source tree — binding declaration,
   selection, environment composition, per-OEM deploy applications and public application access
   tokens, per-OEM registration/token servers and databases, domain formulas, staged onboarding,
   release isolation, gates, and the new customer runbook
 - Related: `ENVIRONMENT_SPEC.md` §5.1, `SOURCE_CONFIG_SPEC.md` §5, `APP_ACCESS_TOKEN_SPEC.md` §2-§6,
   `OEM_SURFACE_CONFIG_SPEC.md`,
+  `OEM_NATIVE_IDENTITY_SPEC.md`,
   and §8.9, `APPLICATION_FACTORY_DEPLOYMENT_SPEC.md` §14.3, `APPLICATION_IDENTITY_SPEC.md` §4.1,
   `APP_RUNTIME_TOPOLOGY_SPEC.md`, `OEM_BRANDING_SPEC.md`, `BROWSER_RUNTIME_ENV_SPEC.md`,
   `SECURITY_SPEC.md`, `DEPLOYMENT_SPEC.md`
@@ -25,7 +26,8 @@ release-brand half (installed identity, update feed, artifact prefix, installer 
 | Where is an OEM declared? | `etc/oem/<key>/oem.json`, listed in `etc/oem/oem.catalog.json` |
 | How many OEMs ship in one build? | One. The selected binding is recorded in the resolved profile and the release artifact |
 | What selects an OEM? | Only `--oem-domain <domain>` or `SDKWORK_OEM_DOMAIN`; a binding key is provenance, never a CLI or environment selector |
-| What differs per OEM? | Brand copy, public domains, API/Deploy/IAM origins, tenant/organization, cluster/database profile, capability set (modules/features), per-OEM seed data, per-surface deploy-application anchors, and the public token |
+| What differs per OEM? | Brand copy, public domains, API/Deploy/IAM origins, tenant/organization, cluster/database profile, capability set (modules/features), per-OEM seed data, per-surface deploy-application anchors, the public token, and the derived native application id |
+| What is an OEM's installed native application id? | Derived from `brand.primaryDomain` by `OEM_NATIVE_IDENTITY_SPEC.md` (`birdcoder.com` → `com.birdcoder`, with per-platform projections); the binding `MUST NOT` declare it, the resolved profile emits `SDKWORK_OEM_NATIVE_APP_ID`, and the catalog set refuses two bindings deriving the same or dot-overlapping id |
 | What is shared? | The source tree, profile ids, runtime carrier file names, surface ids, runtime targets, and the token claim shape |
 | How is the selected OEM proved? | The resolved topology profile records the selected domain, the provenance key in `SDKWORK_OEM`, and the binding digest; the materializers and gates refuse a foreign binding |
 | What is the OEM host formula? | Role label + `{envSuffix}` over the registrable base domain: `api[-dev|-test|-staging|-demo].<base>`, `admin{envSuffix}.<base>`, `h5{envSuffix}.<base>`, `mp{envSuffix}.<base>`, `app{envSuffix}.<base>` |
@@ -201,6 +203,7 @@ derived surface follows it. Duplicating an OEM value in a shared layer is a defe
 | Console/app entry hosts | `surfaces.<id>.primaryDomain`, `brand.domainPattern` | topology `cloudPublicHosts`, nginx `server_name`, certificates |
 | Public host family | `environments.<environment>.publicHosts`, `brand.primaryDomain` | gateway `allowedHosts`, CORS origin family (`CORS_SPEC.md` §5.2), certificates (`CERTIFICATE_SPEC.md` §3.4) |
 | Brand copy and identity | `brand.*`, digest | release branding (`OEM_BRANDING_SPEC.md`), resolved profile provenance (`SDKWORK_OEM*` values; never selection inputs) |
+| Native application id (Android `applicationId`, iOS/macOS bundle id, HarmonyOS `bundleName`, Windows/Linux desktop ids) | `brand.primaryDomain` via `OEM_NATIVE_IDENTITY_SPEC.md` | installed packaging lanes, Flutter build record `nativeAppId`, resolved profile `SDKWORK_OEM_NATIVE_APP_ID` |
 | Public credential | surface anchors + tenant/org | deploy applications and the token matrix (`APP_ACCESS_TOKEN_SPEC.md`) |
 | Cluster and database profile | `cluster.*` | developer runbook, deployment bundle; never a URL or secret |
 
@@ -424,7 +427,9 @@ Rules:
 - `brand.displayName`, `brand.vendorName`, and `brand.primaryDomain` are non-empty. The binding
   `MUST NOT` carry images, icon paths, executable names, installer copy, an artifact prefix, a home
   directory, a release repository, or an installed application id; those belong to
-  `OEM_BRANDING_SPEC.md` §1/§7.
+  `OEM_BRANDING_SPEC.md` §1/§7. The installed native application id is derived from
+  `brand.primaryDomain` by `OEM_NATIVE_IDENTITY_SPEC.md`; it is a projection, not a binding field,
+  and a binding that adds one fails schema validation.
 - `brand.displayNames` and `brand.vendorNames` are optional per-locale maps (`<locale>` →
   non-empty localized name) that let one brand present a localized name per console locale. A locale
   key is `ll` or `ll-CC` (for example `en-US`, `zh-CN`); an empty value or malformed locale key is
@@ -878,10 +883,17 @@ table above keep their canonical OEM-free names.
   distribution lane `MUST` re-run `check-flutter-oem-artifact.mjs` with the same explicit domain
   before any store or private-distribution upload.
 - The release artifact metadata `MUST` record the OEM key, domain, binding digest, surface,
-  runtime target, profile id, surface-config file, and surface-config SHA-256. An artifact that
+  runtime target, profile id, surface-config file, and surface-config SHA-256, and an installed
+  artifact `MUST` record and verify the domain-derived native application id
+  (`OEM_NATIVE_IDENTITY_SPEC.md` §5). An artifact that
   does not name its OEM is not releasable, because two OEMs can otherwise produce identical file
   names. The package lane must reopen the artifact and verify this record
   (`OEM_SURFACE_CONFIG_SPEC.md` §5).
+- Installed artifacts of every platform derive their native application id from the selected
+  binding's domain (`OEM_NATIVE_IDENTITY_SPEC.md`): Android `applicationId`, iOS/macOS bundle
+  identifier, HarmonyOS `bundleName`, Windows app id/MSIX identity, and Linux desktop id. The
+  release lane `MUST NOT` take that id from a build script literal or packaging input, and the
+  post-package readback `MUST` compare the platform manifest with the derived value before upload.
 - Brand assets and installed identity follow `OEM_BRANDING_SPEC.md`; the OEM binding carries only
   the display brand and deployment origins, never images or installed identity.
 - Documentation for an OEM `MUST` name that OEM's domains, assets, and developer runbook. It `MUST
@@ -902,10 +914,14 @@ table above keep their canonical OEM-free names.
   - a secret-shaped key or value in a binding, or a database value that is not a reference;
   - two OEMs sharing an anchor, a surface domain, an API origin for one lifecycle, or a
     `databaseProfileRef` without `cluster.shared: true`;
+  - two OEMs deriving the same native application id or ids that overlap by dot segments, or a
+    domain whose derivation is malformed or exceeds the 50-character bound
+    (`OEM_NATIVE_IDENTITY_SPEC.md` §4);
   - a staged binding that carries a synthesized surface anchor, or an enabled binding that omits a
     required surface or repository anchor;
 - a token whose `app_id` is not the selected OEM's anchor, or a resolved profile whose recorded
-  domain, provenance `SDKWORK_OEM`, or digest does not match the domain-selected binding.
+  domain, provenance `SDKWORK_OEM`, derived `SDKWORK_OEM_NATIVE_APP_ID`, or digest does not match
+  the domain-selected binding.
 - a domain-named surface-config set that is missing, stale, misnamed, has another binding digest,
   or whose content differs from the canonical runtime carrier (`OEM_SURFACE_CONFIG_SPEC.md` §3).
 - When `etc/brand-domains.json` is declared (§2.1), the OEM gate additionally fails a default
@@ -1083,6 +1099,10 @@ another customer's binding in place:
 - [ ] The catalog declares a default that exists, and every binding is valid as a set.
 - [ ] Each OEM has its own brand, registrable base domain, public domains, API/Deploy/IAM origins,
       cluster/database profile, tenant, and per-surface anchors.
+- [ ] Each OEM's native application id is derived from its `primaryDomain`
+      (`OEM_NATIVE_IDENTITY_SPEC.md`), never declared in the binding; no two bindings derive the
+      same or dot-overlapping id; the resolved profile records `SDKWORK_OEM_NATIVE_APP_ID`; and
+      installed artifacts read that id back from the platform manifest.
 - [ ] Every non-development API origin is `api[-dev|-test|-staging|-demo].<base>` with the lifecycle
       suffix of its environment.
 - [ ] Public entry hosts follow the `{role}{envSuffix}.{suffix}` formula and are emitted as

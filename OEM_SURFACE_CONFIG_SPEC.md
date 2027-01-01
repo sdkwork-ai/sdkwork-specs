@@ -1,11 +1,12 @@
 # OEM Surface Configuration Standard
 
-- Version: 1.1
+- Version: 1.2
 - Scope: OEM-domain-selected configuration for every client application architecture — the
   binding/surface/config/build-context layers, domain-named configuration sets, canonical runtime
   carriers, multi-architecture surface boundaries, release selection, build-time validation, and
   artifact readback
-- Related: `OEM_DEPLOYMENT_SPEC.md`, `OEM_BRANDING_SPEC.md`, `APP_ACCESS_TOKEN_SPEC.md`,
+- Related: `OEM_DEPLOYMENT_SPEC.md`, `OEM_BRANDING_SPEC.md`, `OEM_NATIVE_IDENTITY_SPEC.md`,
+  `APP_ACCESS_TOKEN_SPEC.md`,
   `ENVIRONMENT_SPEC.md`, `APP_RUNTIME_TOPOLOGY_SPEC.md`, `BROWSER_RUNTIME_ENV_SPEC.md`,
   `PACKAGING_SPEC.md`, `RELEASE_SPEC.md`, `GITHUB_WORKFLOW_SPEC.md`, `MODULE_BIN_SPEC.md`,
   `DOCKER_SPEC.md`, `TEST_SPEC.md`
@@ -29,7 +30,8 @@ paths independent of the selected OEM.
 | Who writes it? | Only the standard materializer (`oem-surface-config.mjs`) / build context (`oem-build-context.mjs`); never by hand |
 | What proves the right file was loaded? | Manifest key/domain/binding digest + file hash + byte comparison to the canonical runtime carrier before compile, and artifact readback after package |
 | What about multiple architectures? | Each target with a different `runtimeTarget` or token anchor is its own declared surface; new formats add a standard adapter, never a per-app OEM branch |
-| What must an artifact record? | OEM key, domain, binding digest, surface, runtime target, profile-id, config file path, config SHA-256 |
+| What must an artifact record? | OEM key, domain, binding digest, surface, runtime target, profile-id, config file path, config SHA-256, and the domain-derived native application id (`nativeAppId`) |
+| What native application id must an installed artifact carry? | The id derived from the selected binding's `brand.primaryDomain` by `OEM_NATIVE_IDENTITY_SPEC.md` (Android `applicationId`, iOS bundle id, HarmonyOS `bundleName`, desktop ids); the build record carries `nativeAppId`, and the platform manifest is read back and compared with it |
 
 ## 1. Layers And Ownership
 
@@ -193,6 +195,15 @@ etc/oem/<key>/config/<domain>/
   prefix, executable, protocol, home directory) remains owned by `OEM_BRANDING_SPEC.md` and MUST
   agree with the selected binding's key and domain. The deployment binding MUST NOT copy those
   installed-identity values into `oem.json`.
+- An installed surface's native application identity (Android `applicationId`, iOS/macOS bundle
+  identifier, HarmonyOS `bundleName`, Windows/Linux desktop id) is derived from the selected
+  binding's `brand.primaryDomain` by `OEM_NATIVE_IDENTITY_SPEC.md` and projected per platform
+  (HarmonyOS appends `.app` to a two-segment base; Flatpak appends the PascalCase binding key).
+  Every installed surface of one binding shares the same derived base; the code namespace
+  (Android `namespace`, iOS module, HarmonyOS `module.name`, desktop binary) stays independent.
+  A surface's variant build appends its declared suffix to the same derived base; the build lane
+  `MUST NOT` take the identifier from a hand-edited platform config, and the selected binding's
+  resolved profile emits it as `SDKWORK_OEM_NATIVE_APP_ID`.
 
 ## 5. Build Context And Verification (Normative)
 
@@ -278,9 +289,13 @@ Build and package rules:
 
   ```text
   oem.key, oem.domain, oem.bindingSha256,
-  surfaceId, runtimeTarget, profileId,
+  surfaceId, runtimeTarget, profileId, nativeAppId,
   surfaceConfigFile, surfaceConfigSha256
   ```
+
+  `nativeAppId` is the native application id derived from `oem.domain` by
+  `OEM_NATIVE_IDENTITY_SPEC.md`; the package lane `MUST` verify it against the platform manifest
+  readback as well as the record.
 
   The post-package gate MUST reopen the artifact (not only the staging directory) and compare the
   packaged runtime carrier and metadata with this record. A release artifact without it is not
@@ -292,8 +307,11 @@ Build and package rules:
   `check-flutter-oem-artifact.mjs --root <repo> --artifact <apk|aab|ipa|dir> --oem-domain <domain>
   [--surface <id>] [--profile <profileId>]` reopens the artifact, resolves the record, and verifies
   `oem.key`, `oem.domain`, `oem.bindingSha256`, `surfaceId`, `runtimeTarget`, `profileId`,
-  `surfaceConfigFile`, `surfaceConfigSha256`, and `carrierSha256` against the selected binding,
-  surface declaration, and domain-named surface config, plus byte equality of the bundled carrier.
+  `nativeAppId`, `surfaceConfigFile`, `surfaceConfigSha256`, and `carrierSha256` against the
+  selected binding, surface declaration, and domain-named surface config, plus byte equality of
+  the bundled carrier. `nativeAppId` `MUST` equal the id derived from the selected domain
+  (`OEM_NATIVE_IDENTITY_SPEC.md`); the Android/iOS build reads that value from the record instead
+  of a literal in its platform config.
   Flutter build/package lanes MUST run it after packaging and distribution lanes MUST run it before
   upload; a missing record/carrier, foreign digest/domain, wrong surface/profile/runtime target, or
   tampered carrier fails closed (`FLUTTER_APP_MOBILE_ARCHITECTURE_SPEC.md` §9.2).
@@ -337,7 +355,8 @@ The standard tool family is:
 
 | Tool | Job |
 | --- | --- |
-| `oem-binding.mjs` | catalog/binding validation, set validation, domain-only resolution, and release selection |
+| `oem-binding.mjs` | catalog/binding validation, set validation, domain-only resolution, and release selection; exposes each binding's derived `nativeAppId`, refuses colliding derived ids, and emits `SDKWORK_OEM_NATIVE_APP_ID` |
+| `oem-native-identity.mjs` | the single derivation authority for installed native application ids (Android/iOS/HarmonyOS/Windows/macOS/Linux projections, variant suffixes) |
 | `oem-build-context.mjs` | one-shot materialize/check of topology + client carriers + domain surface set |
 | `oem-release-env.mjs` | render binding-owned server/container runtime env without touching a tracked topology carrier |
 | `oem-surface-config.mjs` | generate/verify the domain-named surface-config set; assert one build's file matches its carrier |
@@ -390,6 +409,9 @@ error, never a skip.
 - [ ] Server/container packaging uses `oem-release-env.mjs` and `--release-context`; it never edits a tracked topology carrier merely to switch OEMs.
 - [ ] OEM install bundles live under a domain-isolated path, are selected by exact domain/version, and reuse an OEM-neutral immutable image only after identity verification.
 - [ ] Desktop installed identity and branding agree with the binding through `OEM_BRANDING_SPEC.md`.
+- [ ] An installed artifact's native application id equals the value derived from the selected
+      binding's domain (`OEM_NATIVE_IDENTITY_SPEC.md`), is recorded as `nativeAppId`, and matches
+      the platform manifest readback; no platform config hardcodes it.
 
 ## 9. Related Standards And Amendments
 
@@ -405,3 +427,5 @@ error, never a skip.
   publish only after the post-package readback passes.
 - `FLUTTER_APP_MOBILE_ARCHITECTURE_SPEC.md` §9.2 owns the Flutter build record, bundled carrier,
   package isolation, and mobile distribution verification.
+- `OEM_NATIVE_IDENTITY_SPEC.md` owns the domain-derived native application id (`nativeAppId`) that
+  installed surfaces carry and every platform manifest is verified against.

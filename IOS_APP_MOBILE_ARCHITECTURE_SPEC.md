@@ -102,7 +102,7 @@ Rules:
 - Package directories use SDKWork kebab-case names such as `sdkwork-<application-code>-ios-mobile-orders`.
 - Swift target/module names cannot contain hyphens. They should use approved PascalCase target names such as `Sdkwork<Product>IosMobileOrders`, derived from the package directory identity.
 - `config/app/` owns non-secret runtime templates consumed by iOS bootstrap.
-- `config/host/` owns bundle id, minimum iOS version, entitlements references, associated domains, universal links, push profile references, signing reference names, Apple team/profile references, store profile references, and release metadata. It must not contain signing private keys or secrets.
+- `config/host/` owns bundle id, minimum iOS version, entitlements references, associated domains, universal links, push profile references, signing reference names, Apple team/profile references, store profile references, and release metadata. It must not contain signing private keys or secrets. The bundle id `MUST` equal the iOS projection of `OEM_NATIVE_IDENTITY_SPEC.md` §2.2/§2.8 — the domain-derived id plus application/surface segment (`com.sdkwork.<application>.mobile` for the family, the binding's derived id for an OEM build) — and `agent.app.config.json` `bundleId` carries the same family value.
 - The root `App/` target is the installable iOS application and composition target. It must not own product business workflows.
 - `packages/` owns Swift packages for runtime, shell, surface, capability, and host packages.
 - `sdks/` follows `SDK_WORKSPACE_GENERATION_SPEC.md` and must not contain hand-edited generated output.

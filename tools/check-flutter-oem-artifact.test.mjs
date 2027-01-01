@@ -240,6 +240,7 @@ function prepare(root) {
     surfaceId,
     runtimeTarget: 'flutter-android',
     profileId,
+    nativeAppId: 'com.example.acme',
     surfaceConfigFile: configName,
     surfaceConfigSha256: configSha256,
     carrierFile: FLUTTER_OEM_CARRIER_ASSET,
@@ -323,6 +324,32 @@ test('a tampered carrier, foreign binding digest, or missing record fails the ar
       /binding digest/u,
     );
 
+    const wrongIdentity = {
+      ...prepared.record,
+      nativeAppId: 'com.example.other',
+    };
+    write(directoryArtifact, FLUTTER_OEM_RECORD_ASSET, JSON.stringify(wrongIdentity));
+    assert.throws(
+      () => checkFlutterOemArtifact({
+        rootDir: root,
+        artifact: directoryArtifact,
+        oemDomain: 'acme.example.com',
+      }),
+      /nativeAppId/u,
+    );
+    const missingIdentity = { ...prepared.record };
+    delete missingIdentity.nativeAppId;
+    write(directoryArtifact, FLUTTER_OEM_RECORD_ASSET, JSON.stringify(missingIdentity));
+    assert.throws(
+      () => checkFlutterOemArtifact({
+        rootDir: root,
+        artifact: directoryArtifact,
+        oemDomain: 'acme.example.com',
+      }),
+      /nativeAppId <missing>/u,
+    );
+    write(directoryArtifact, FLUTTER_OEM_RECORD_ASSET, JSON.stringify(prepared.record));
+
     rmSync(path.join(directoryArtifact, FLUTTER_OEM_RECORD_ASSET));
     assert.throws(
       () => checkFlutterOemArtifact({
@@ -381,6 +408,7 @@ test('prepareFlutterOemBuild writes source assets and cleanup removes only gener
     });
     assert.equal(result.oem.key, 'acme');
     assert.equal(result.surfaceId, 'app-flutter');
+    assert.equal(result.nativeAppId, 'com.example.acme');
     const recordPath = path.join(root, 'app', FLUTTER_OEM_RECORD_ASSET);
     const carrierPath = path.join(root, 'app', FLUTTER_OEM_CARRIER_ASSET);
     assert.equal(readFileSync(carrierPath, 'utf8'), result.surfaceConfigSha256
@@ -388,6 +416,7 @@ test('prepareFlutterOemBuild writes source assets and cleanup removes only gener
       : '');
     const record = JSON.parse(readFileSync(recordPath, 'utf8'));
     assert.equal(record.kind, FLUTTER_OEM_RECORD_KIND);
+    assert.equal(record.nativeAppId, 'com.example.acme');
     assert.equal(record.surfaceConfigSha256, result.surfaceConfigSha256);
     const keep = path.join(root, 'app', 'assets', 'sdkwork', '.gitkeep');
     write(root, 'app/assets/sdkwork/.gitkeep', '');

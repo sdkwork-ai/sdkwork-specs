@@ -2,7 +2,7 @@
 
 - Version: 1.0
 - Scope: reusable, non-application foundation/common library repositories across programming languages: repository identity and layout, language package matrix, contract and conformance, public API behavior, security, verification, versioning, and release
-- Related: `SDKWORK_WORKSPACE_SPEC.md`, `REPOSITORY_BASELINE_SPEC.md`, `NAMING_SPEC.md`, `DOCUMENTATION_SPEC.md`, `TEST_SPEC.md`, `QUALITY_GATE_SPEC.md`, `GITHUB_WORKFLOW_SPEC.md`, `DEPENDENCY_MANAGEMENT_SPEC.md`, `SECURITY_SPEC.md`, `LOG_SPEC.md`, `RUST_CODE_SPEC.md`, `TYPESCRIPT_CODE_SPEC.md`, `JAVA_CODE_SPEC.md`, `DART_CODE_SPEC.md`
+- Related: `OPEN_LIBS_SPEC.md`, `SDKWORK_WORKSPACE_SPEC.md`, `REPOSITORY_BASELINE_SPEC.md`, `NAMING_SPEC.md`, `DOCUMENTATION_SPEC.md`, `TEST_SPEC.md`, `QUALITY_GATE_SPEC.md`, `GITHUB_WORKFLOW_SPEC.md`, `DEPENDENCY_MANAGEMENT_SPEC.md`, `SECURITY_SPEC.md`, `LOG_SPEC.md`, `RUST_CODE_SPEC.md`, `TYPESCRIPT_CODE_SPEC.md`, `JAVA_CODE_SPEC.md`, `DART_CODE_SPEC.md`
 
 This standard defines the project-module layer for SDKWork foundation libraries: reusable, versioned
 packages that implement one cross-cutting capability in several programming languages. Application
@@ -49,6 +49,10 @@ Rules:
 - A generated transport SDK, an application, a module-owned service, and a narrow single-language
   helper are not foundation libraries. Do not use this standard to avoid an application or SDK
   standard.
+- `sdkwork-open-libs` (third-party open platform clients: OAuth, payment, cloud, messaging,
+  storage, webhooks) is a `foundation-dependency` workspace governed by `OPEN_LIBS_SPEC.md`, not
+  a cross-language foundation library under this standard. When a repository integrates a third-party
+  open platform, apply `OPEN_LIBS_SPEC.md` first.
 
 ## 2. Repository Identity And Layout
 

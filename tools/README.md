@@ -185,6 +185,15 @@ Rules:
   roots and a multi-brand family that has not been onboarded, and flags an
   infrastructure module that carries a per-customer catalog. It is advisory by
   default; `--strict` fails on errors (`check:oem-workspace:strict`).
+- `audit-oem-native-identity.mjs --workspace <root> [--json] [--strict] [--fix]` is the
+  workspace/module audit for `OEM_NATIVE_IDENTITY_SPEC.md` §2.8: it derives the family identity
+  (`com.sdkwork.<application>[.<surface>]`) from the manifest `app.key` (or module code) and checks
+  every `agent.app.config.json` identifier and every native packaging config (Tauri `identifier`,
+  electron-builder `appId`, Capacitor `appId`, Gradle `applicationId`, HarmonyOS `app.json5`
+  `bundleName`, iOS `Info.plist` `CFBundleIdentifier`) against it. It reports shape violations
+  (npm names, slugs, hyphens, uppercase, repeated family segments, over-long ids), derivation drift,
+  and duplicate ids across surfaces; `--strict` fails on errors, `--fix` rewrites only the
+  deterministic derivation errors and prints every changed file.
 - `oem-scaffold.mjs` (host command `pnpm workflow:oem:new`) writes a staged OEM binding and
   its catalog entry from one command: `--key`, `--label`, `--primary-domain`,
   `--tenant`, `--org`, and optional localized names (`--brand-en`/`--brand-zh`,
@@ -329,6 +338,8 @@ Rules:
   `AGENTS.md` files per `LIST_QUERY_SPEC.md`, `PAGINATION_SPEC.md`, and
   `AGENTS_SPEC.md`; `sync-agent-list-query-standard.mjs` is the workspace-wide
   apply/check tool for that block.
+- `check-open-libs-standard.mjs` enforces `OPEN_LIBS_SPEC.md`: it scans consumer production sources for direct third-party provider endpoints and provider SDK dependencies, and validates `specs/open-libs-exceptions.json` records, expiry dates, and matching `open-libs-exception:` markers. Use `--root <repo>` or `--workspace <workspace-root>`; `--json` emits machine-readable findings.
+- `sync-agent-open-libs-standard.mjs` applies or checks the tool-owned `SDKWORK-OPEN-LIBS-STANDARD` progressive-loading router in repository and (with `--recursive`) nested module `AGENTS.md` files. The block routes third-party open platform work to `OPEN_LIBS_SPEC.md` without copying its normative body; run with `--apply`/`--check` and `--root` or `--workspace`.
 - `check-api-operation-patterns.mjs` validates SDKWork-owned custom OpenAPI
   operations against `API_SPEC.md` section 15.4: operationId action alignment,
   create `201`, update `200`, delete `204` without JSON bodies, command/bulk

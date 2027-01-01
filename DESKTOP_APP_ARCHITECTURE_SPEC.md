@@ -652,7 +652,7 @@ Rules:
 - The root app build produces renderer assets. Each host package bundles those assets independently; no host package consumes another host package's artifact.
 - Desktop package scripts `SHOULD` provide explicit local dev and local build commands.
 - The repository top-level `package.json` `MUST` provide launch aliases for the default desktop app so contributors can start it from the repository root without knowing the app subdirectory.
-- Tauri package metadata `MUST` include stable product name, identifier, version, icons, and bundle targets.
+- Tauri package metadata `MUST` include stable product name, identifier, version, icons, and bundle targets. The Tauri `identifier` and electron-builder `appId` `MUST` equal the domain-derived native identity for the desktop surface (`OEM_NATIVE_IDENTITY_SPEC.md` §2.8: `com.sdkwork.<application>.pc` / `.desktop`), never a hand-typed id; `agent.app.config.json` `desktopAppId` carries the same value.
 - Electron package metadata `MUST` include stable productName, appId, artifactName, version, icons, and bundle targets, matching the Tauri host metadata from the same manifest authority.
 - Capacitor package metadata `MUST` include stable `appId`, `appName`, productName, artifactName, version, icons, bundle targets, and the pinned desktop platform provider reference, matching the Tauri and Electron host metadata from the same manifest authority.
 - A root shipping more than one host `MUST` derive every host's product name, identifier, version, icons, and signing references from one manifest authority. Per-host metadata divergence is forbidden.

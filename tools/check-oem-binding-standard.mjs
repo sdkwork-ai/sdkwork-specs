@@ -28,6 +28,7 @@ import {
   resolveSelectedOem,
   validateOemCatalogSet,
 } from './oem-binding.mjs';
+import { deriveNativeAppId } from './oem-native-identity.mjs';
 import { BRAND_DOMAINS_RELATIVE_PATH, loadBrandDomains, validateBrandDomains } from './brand-domains.mjs';
 import { baseDomainFromHost } from './webserver/host-registry.mjs';
 import { surfaceApplicationTokenEnvName } from './app-access-token.mjs';
@@ -445,6 +446,7 @@ export function checkOemBindingStandard({
       ['SDKWORK_OEM_BRAND_NAME', selected.binding.brand.displayName],
       ['SDKWORK_OEM_VENDOR_NAME', selected.binding.brand.vendorName],
       ['SDKWORK_OEM_PRIMARY_DOMAIN', selected.binding.brand.primaryDomain],
+      ['SDKWORK_OEM_NATIVE_APP_ID', deriveNativeAppId(selected.binding.brand.primaryDomain)],
       ['SDKWORK_OEM_CLUSTER_ID', selected.binding.cluster.id],
       ['SDKWORK_OEM_DATABASE_PROFILE_REF', selected.binding.cluster.databaseProfileRef],
       ['SDKWORK_OEM_API_BASE_URL', expectedApiBaseUrl],

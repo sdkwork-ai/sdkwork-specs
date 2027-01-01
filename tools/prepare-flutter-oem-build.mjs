@@ -31,6 +31,7 @@ import {
   FLUTTER_OEM_RECORD_SCHEMA_VERSION,
 } from './check-flutter-oem-artifact.mjs';
 import { prepareOemBuildContext } from './oem-build-context.mjs';
+import { deriveNativeAppId } from './oem-native-identity.mjs';
 import {
   OEM_DOMAIN_ENV,
   readMaterialization,
@@ -213,6 +214,8 @@ export function prepareFlutterOemBuild({
     surfaceId: trim(surface.id),
     runtimeTarget: trim(surface.runtimeTarget),
     profileId: chosenProfile,
+    // Installed identity the platform build must use (`OEM_NATIVE_IDENTITY_SPEC.md`).
+    nativeAppId: deriveNativeAppId(domain),
     surfaceConfigFile: configName,
     surfaceConfigSha256: configSha256,
     carrierFile: FLUTTER_OEM_CARRIER_ASSET,
@@ -227,6 +230,7 @@ export function prepareFlutterOemBuild({
     surfaceId: record.surfaceId,
     runtimeTarget: record.runtimeTarget,
     profileId: record.profileId,
+    nativeAppId: record.nativeAppId,
     surfaceConfigFile: configName,
     surfaceConfigSha256: configSha256,
     surfaceConfigPath: path.relative(root, configPath).replaceAll('\\', '/'),

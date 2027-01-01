@@ -365,14 +365,26 @@ Rules:
   package build `MUST` place two generated files in the Flutter asset bundle:
   - `assets/sdkwork/oem-build-record.json`, kind `sdkwork.flutter.oem-build-record`,
     `schemaVersion: 1`, carrying `oem.key`, `oem.domain`, `oem.bindingSha256`, `surfaceId`,
-    `runtimeTarget`, `profileId`, `surfaceConfigFile`, `surfaceConfigSha256`, `carrierFile`, and
-    `carrierSha256`;
+    `runtimeTarget`, `profileId`, `nativeAppId`, `surfaceConfigFile`, `surfaceConfigSha256`,
+    `carrierFile`, and `carrierSha256`;
   - `assets/sdkwork/oem-runtime-env.json`, a byte-identical copy of the selected domain-named
     surface config (equivalently the canonical carrier).
   The wrapper generates these files from the selected surface config, declares them in the app's
   `pubspec.yaml` assets (or generates the asset manifest through the standard tag), and restores
   the checked-in tree after a build when they are not committed. A build without the selected
   OEM may omit them; a release build that declares an OEM domain `MUST NOT`.
+- **Native application identity (Normative).** The Flutter platform build `MUST` take its
+  installed identity from `nativeAppId` in the build record, which the wrapper derives from the
+  selected domain by `OEM_NATIVE_IDENTITY_SPEC.md` (`birdcoder.com` → `com.birdcoder`): Android
+  `applicationId` equals `nativeAppId` plus the build's declared variant suffix
+  (`applicationIdSuffix`, and every static resource naming the package follows the same value);
+  iOS `PRODUCT_BUNDLE_IDENTIFIER` equals the derived bundle id. The Android `namespace`/Kotlin
+  package and iOS module names stay code namespaces and `MUST NOT` be renamed to follow the OEM.
+  A platform build config `MUST NOT` spell the id as a literal; a local build without a generated
+  record derives it from the catalog's default binding through the same rule. The artifact gate
+  verifies `record.nativeAppId` equals the value derived from the selected domain, and the
+  release lane reads the platform manifest (`AndroidManifest.xml` `package`, `Info.plist`
+  `CFBundleIdentifier`) back before upload.
 - **Standard package entrypoint.** `node <sdkwork-specs>/tools/package-flutter-oem.mjs --root
   <repo> --app-root <flutterRoot> --oem-domain <domain> --surface <surfaceId> --profile
   <profileId> --target apk|appbundle|ipa [-- <extra flutter flags>]` is the standard domain-selected

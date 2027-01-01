@@ -744,7 +744,7 @@ Rules:
 - `app.identifiers.bundleId` owns iOS bundle identity. `app.identifiers.packageName` owns Android application id.
 - Production manifests must declare governed icons, screenshots, previews, checksums, signing metadata, SBOM/provenance references, and release notes according to `APP_MANIFEST_SPEC.md`.
 - Store screenshots must show the actual mobile app, not desktop screenshots or marketing-only banners.
-- `app.identifiers.packageName` is the Android application id authority and `app.identifiers.bundleId` is the iOS bundle identity authority. A shipped platform `MUST` project them into `capacitor.config.ts` `appId`, the Xcode bundle identifier, and the Gradle `applicationId` without divergence.
+- `app.identifiers.packageName` is the Android application id authority and `app.identifiers.bundleId` is the iOS bundle identity authority. A shipped platform `MUST` project them into `capacitor.config.ts` `appId`, the Xcode bundle identifier, and the Gradle `applicationId` without divergence. Both values are the domain-derived family identity of `OEM_NATIVE_IDENTITY_SPEC.md` §2.8 (`com.sdkwork.<application>.h5`), not a hand-typed id.
 - A shipped platform `MUST` declare its platform profile, and an unshipped platform `MUST NOT` appear in `publish.platforms`, in `artifacts.installConfig.packages[]`, or in store metadata.
 - Per-platform store metadata `MUST` be declared separately: iOS privacy declarations and screenshot sets differ from Google Play data-safety and content-rating declarations. One platform's metadata `MUST NOT` be reused for the other.
 - Platform SDK and toolchain floors declared by the manifest `MUST` match the section 2.2 platform contract for the declared Capacitor major.

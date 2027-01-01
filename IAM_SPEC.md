@@ -1,8 +1,8 @@
 # IAM Domain Standard
 
-- Version: 1.5
+- Version: 1.6
 - Scope: tenant, organization, user, authentication, authorization, sessions, devices, MFA, API keys, security events, audit events
-- Related: `API_SPEC.md`, `WEB_FRAMEWORK_SPEC.md`, `IAM_LOGIN_INTEGRATION_SPEC.md`, `IAM_SSO_SPEC.md`, `PERMISSION_STANDARD_SPEC.md`, `PERMISSION_GROUP_SPEC.md`, `IAM_MODULE_MANIFEST_SPEC.md`, `DATABASE_SPEC.md`, `SECURITY_SPEC.md`, `SDK_SPEC.md`, `MODULE_SPEC.md`, `DEPLOYMENT_SPEC.md`, `PRIVACY_SPEC.md`
+- Related: `OPEN_LIBS_SPEC.md`, `API_SPEC.md`, `WEB_FRAMEWORK_SPEC.md`, `IAM_LOGIN_INTEGRATION_SPEC.md`, `IAM_SSO_SPEC.md`, `PERMISSION_STANDARD_SPEC.md`, `PERMISSION_GROUP_SPEC.md`, `IAM_MODULE_MANIFEST_SPEC.md`, `DATABASE_SPEC.md`, `SECURITY_SPEC.md`, `SDK_SPEC.md`, `MODULE_SPEC.md`, `DEPLOYMENT_SPEC.md`, `PRIVACY_SPEC.md`
 
 IAM is the foundational domain for every SDKWork application. It owns the reusable user system, login/session system, tenant and organization isolation model, authorization model, security posture, and the token-derived context that lets standalone and cloud deployments expose the same application behavior.
 
@@ -210,7 +210,7 @@ Rules:
 - Passwords, verification codes, recovery secrets, private tokens, API key raw values, and MFA secrets `MUST` be write-only and never appear in response schemas.
 - Exception: a gateway API key `MAY` be disclosed by one dedicated, owner-scoped, explicitly invoked reveal action when the key is already stored for later gateway use. That action `MUST` write an audit record for every disclosure, `MUST` be rate-limited, `MUST NOT` appear in list, detail, or update schemas, and the client `MUST NOT` persist the returned value outside the copy operation.
 - MFA, OAuth, SSO, passkeys, and device authorization extend sessions; they are not separate unrelated domains.
-- Third-party OAuth consumption and SDKWork OAuth provider behavior `MUST` follow `IAM_OAUTH_SPEC.md`.
+- Third-party OAuth consumption and SDKWork OAuth provider behavior `MUST` follow `IAM_OAUTH_SPEC.md`; third-party OAuth protocol implementations `MUST` be defined in and consumed from `sdkwork-open-libs` per `OPEN_LIBS_SPEC.md`.
 
 ### 5.1 Login Context Resolution
 

@@ -30,6 +30,7 @@ import {
   readMaterialization,
   resolveReleaseOem,
 } from './oem-binding.mjs';
+import { deriveNativeAppId } from './oem-native-identity.mjs';
 import {
   oemSurfaceConfigDirectory,
   oemSurfaceConfigFileName,
@@ -259,6 +260,13 @@ export function checkFlutterOemArtifact({
       `Flutter artifact records runtimeTarget ${record.runtimeTarget}, expected ${surface.runtimeTarget}.`,
     );
   }
+  const expectedNativeAppId = deriveNativeAppId(domain);
+  if (trim(record.nativeAppId) !== expectedNativeAppId) {
+    throw new Error(
+      `Flutter artifact records nativeAppId ${record.nativeAppId || '<missing>'}, expected `
+      + `${expectedNativeAppId} derived from ${domain}.`,
+    );
+  }
   const expectedConfigName = oemSurfaceConfigFileName({
     domain,
     surfaceId: expectedSurfaceId,
@@ -308,6 +316,7 @@ export function checkFlutterOemArtifact({
     surfaceId: expectedSurfaceId,
     runtimeTarget: trim(surface.runtimeTarget),
     profileId: expectedProfileId,
+    nativeAppId: expectedNativeAppId,
     surfaceConfigFile: expectedConfigName,
     surfaceConfigPath: path.relative(root, configPath).replaceAll('\\', '/'),
     surfaceConfigSha256: expectedConfigSha256,

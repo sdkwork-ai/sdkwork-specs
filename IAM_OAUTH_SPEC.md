@@ -1,9 +1,10 @@
 # IAM OAuth Standard
 
-- Version: 1.3
+- Version: 1.4
 - Scope: third-party OAuth consumption, SDKWork OAuth provider (authorization server), provider catalog, tenant integrations, relying-party clients, surfaces, grants, and client/runtime configuration
 - Changelog v1.3: defines the unified first-party application session exchange (`oauth.sessionExchanges.create`) for web, desktop, and mobile surfaces with a validated `surface` parameter, plus the Web OAuth redirect/PKCE callback contract and mobile custom-scheme, loopback, and universal/app-link variants.
-- Related: `IAM_SPEC.md`, `IAM_SSO_SPEC.md`, `IAM_LOGIN_INTEGRATION_SPEC.md`, `IAM_APPLICATION_BOOTSTRAP_SPEC.md`, `INTEGRATION_SPEC.md`, `API_SPEC.md`, `CONFIG_SPEC.md`, `REGION_SPEC.md`, `SECURITY_SPEC.md`, `APP_SDK_INTEGRATION_SPEC.md`
+- Changelog v1.4: third-party OAuth provider protocol (endpoints, token exchange, signing, crypto, identity/userinfo normalization) is defined in and consumed from `sdkwork-open-libs` per `OPEN_LIBS_SPEC.md`; IAM provider adapters own orchestration, persistence, policy, and claim mapping only.
+- Related: `OPEN_LIBS_SPEC.md`, `IAM_SPEC.md`, `IAM_SSO_SPEC.md`, `IAM_LOGIN_INTEGRATION_SPEC.md`, `IAM_APPLICATION_BOOTSTRAP_SPEC.md`, `INTEGRATION_SPEC.md`, `API_SPEC.md`, `CONFIG_SPEC.md`, `REGION_SPEC.md`, `SECURITY_SPEC.md`, `APP_SDK_INTEGRATION_SPEC.md`
 
 This standard defines the canonical OAuth model for SDKWork IAM. OAuth is an extension of IAM sessions, not a separate identity domain.
 
@@ -43,7 +44,9 @@ Rules:
 
 - New provider integrations `MUST` register in the catalog before tenant integrations are enabled.
 - Tenant integrations `MUST` reference a catalog entry through `provider_catalog_id`.
-- Provider-specific HTTP exchange logic `MUST` live in provider adapters under `sdkwork-iam-web-adapter`, not in application code.
+- Built-in provider metadata (provider code, protocol family, authorization/token/userinfo endpoints, default scopes, and capabilities) `MUST` come from the provider registry owned by `sdkwork-open-libs` per `OPEN_LIBS_SPEC.md`. The IAM catalog `MUST` seed from that registry; a tenant or environment endpoint override `MAY` be stored in IAM but `MUST NOT` duplicate or replace the built-in default table as the code authority.
+- Provider-specific OAuth protocol behavior (HTTP exchange, request encoding, client authentication, signing/crypto such as Alipay signed gateway or Apple client-secret JWT, userinfo/identity normalization, JSONP/uid quirks, OIDC id_token verification) `MUST` be defined in `sdkwork-open-libs` and consumed by IAM provider adapters under `sdkwork-iam-web-adapter`. The IAM adapter owns orchestration, persistence, state/redirect policy, account-binding policy, and mapping normalized claims into IAM identity; it `MUST NOT` implement its own provider endpoints, token exchange, signing, or userinfo parsing.
+- Applications and IAM modules `MUST NOT` add direct dependencies on third-party provider SDKs or call provider endpoints for capabilities owned by `sdkwork-open-libs`.
 
 ## 3. Tenant Integration Model (OAuth Client Role)
 
@@ -237,6 +240,7 @@ Rules:
 - Applications `MUST` consume OAuth through `@sdkwork/iam-app-sdk` or approved IAM auth runtime factories.
 - Applications `MUST NOT` hand-craft provider authorization, callback, token, or session exchange HTTP.
 - Open-api SDK clients `MUST` use separate OAuth bearer credential providers and `MUST NOT` reuse app login TokenManager state.
+- IAM OAuth token exchange, userinfo/identity resolution, mini-program login, and provider app/web authorization `MUST` use the `sdkwork-open-libs` OAuth capability without re-implementing provider HTTP or cryptography; provider switching is registry/config-driven.
 - Each surface `MUST` register its own redirect URI surface (`web`, `h5`, `mini_program`, `ios`, `android`, `desktop`).
 - Web surfaces `MUST` complete first-party login through a full-page OAuth redirect to the authorize endpoint with `response_type=code`, state, PKCE S256, and their registered HTTPS redirect URI; the returned `code` is exchanged with `oauth.sessionExchanges.create` using `surface: "web"`. The client `MUST` persist the pending flow (state, PKCE verifier, redirect URI, client id) in browser storage until callback processing, validate the callback state before exchanging, remove the OAuth query parameters from the URL after processing, and report a failed exchange without retaining or reusing the single-use code.
 - Desktop surfaces `MUST` keep the system-browser redirect to a registered deep link or RFC 8252 loopback callback and exchange with `oauth.sessionExchanges.create` using `surface: "desktop"`; a cold-start callback `MUST` be recoverable from the host deep-link queue.
@@ -260,6 +264,7 @@ Rules:
 - [ ] Provider catalog includes `sdkwork` and all supported third-party providers required by product surfaces.
 - [ ] Tenant integrations, clients, secrets, surfaces, and claim mappings are configurable through backend-api only.
 - [ ] App-api OAuth login uses provider adapters and account-binding policy enforcement.
+- [ ] Every third-party OAuth provider exchange is executed through `sdkwork-open-libs` per `OPEN_LIBS_SPEC.md`; IAM adapter code contains no provider endpoints, signing/crypto, token exchange, or userinfo parsing, and built-in catalog metadata comes from the open-libs registry.
 - [ ] Open-api exposes discovery, authorize, token, userinfo, revoke, and introspect endpoints for SDKWork OAuth provider mode.
 - [ ] Relying-party registration uses `iam_application_installation.runtimeConfig.oauth.relyingParty`.
 - [ ] Relying-party registration is validated on the write path (client id, redirect URIs, scopes, hashed secret) and applied by the application bootstrap when the auto-registration policy allows it.
