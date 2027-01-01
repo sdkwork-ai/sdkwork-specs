@@ -224,7 +224,11 @@ Rules:
 - `prod` `MUST NOT` be treated as release, deploy, or packaging evidence.
   Shipping to a deployed environment stays with `release:*`, `deploy:*`, and the
   module's `bin/` entrypoints.
-- `prod` is optional. A repository that exposes it `MUST` record the local
+- `prod` is optional for repositories without a runnable PC+H5 browser pair.
+  It is mandatory for every independent module that contains runnable PC and
+  H5 Vite application roots under `apps/`; that entry point `MUST` accept
+  `-- --oem-domain birdcoder.com` as specified by `APP_ONLINE_DEV_SPEC.md`
+  sections 6-7. A repository that exposes it `MUST` record the local
   surface (ingress bind, renderer ports, fan-out target) in its topology profile
   and `MUST` document the command in its browser access contract.
 - The name is fixed: `prod` carries no runtime-target, database, or profile axes,
@@ -239,6 +243,18 @@ injection, fail-closed rules, credential posture, and the adoption checklist are
 normative in `APP_ONLINE_DEV_SPEC.md`; this section remains the browser-surface
 face of that capability. A repository that ships a non-browser client and
 exposes `prod` `MUST` also satisfy the runtime-target matrix of that spec.
+
+For a repository with `etc/oem/oem.catalog.json`, `prod` `MUST` also support
+OEM-selected online development through `pnpm prod -- --oem-domain <domain>`
+(or `SDKWORK_OEM_DOMAIN`). The explicit domain resolves the selected binding and
+its `cloud.production` edge; the launcher verifies the domain-named PC/H5
+surface configs and each surface's own public application token before starting
+the local renderers. It never selects from the catalog default or
+`VITE_SDKWORK_OEM`, never rewrites committed carriers, and never falls back to
+the default brand or another renderer. Adaptive PC/H5 repositories start both
+renderers behind the adaptive ingress by default and stop the session if either
+fails. The full domain-selection, credential-isolation, transport, dry-run, and
+audit contract is normative in `APP_ONLINE_DEV_SPEC.md` section 7.
 
 Cloud-mode development domain access (normative body and SDK base URL
 resolution: `APP_RUNTIME_TOPOLOGY_SPEC.md` §4.2, `SDK_SPEC.md` §5.1):

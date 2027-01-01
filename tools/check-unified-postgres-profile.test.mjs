@@ -82,6 +82,18 @@ test('rejects application-prefixed database identity keys', () => {
   );
 });
 
+test('accepts the OEM binding database profile reference rendered from oem.json', () => {
+  const filePath = 'sdkwork-demo/etc/topology/standalone.development.env';
+  assert.equal(
+    inspectLine('SDKWORK_OEM_DATABASE_PROFILE_REF=aidaxuesheng_prod', filePath),
+    null,
+  );
+  assert.equal(
+    inspectLine('SDKWORK_OEM_DATABASE_PROFILE_REF="${DATABASE_PROFILE_REF}"', filePath),
+    null,
+  );
+});
+
 test('requires exact shared identities in every application development profile', () => {
   const filePath = 'sdkwork-demo/etc/topology/standalone.development.env';
   assert.match(

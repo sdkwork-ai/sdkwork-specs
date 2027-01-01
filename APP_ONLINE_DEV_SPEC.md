@@ -10,7 +10,8 @@ one set of declarations work for the whole client matrix.
 Related authorities: `APP_RUNTIME_ENV_SPEC.md`, `BROWSER_RUNTIME_ENV_SPEC.md`,
 `APP_RUNTIME_TOPOLOGY_SPEC.md`, `ENVIRONMENT_SPEC.md` section 5.1,
 `IAM_CREDENTIAL_ENTRY_SPEC.md` section 4, `CORS_SPEC.md`, `SECURITY_SPEC.md`,
-`SOURCE_CONFIG_SPEC.md`, `TEST_SPEC.md`.
+`SOURCE_CONFIG_SPEC.md`, `OEM_SURFACE_CONFIG_SPEC.md`, `APP_ACCESS_TOKEN_SPEC.md`,
+`TEST_SPEC.md`.
 
 ---
 
@@ -133,14 +134,187 @@ A repository that ships clients and exposes `prod` MUST:
 8. Enable the checker:
    `node <sdkwork-specs>/tools/check-online-dev-standard.mjs --root .`.
 
+`prod` is mandatory for an independent module whose `apps/` directory contains
+both a runnable PC Vite application root and a runnable H5 Vite application root
+(each with its own `package.json` and Vite config). Such a repository MUST
+expose the fixed `prod` script and MUST support:
+
+```bash
+pnpm prod -- --oem-domain birdcoder.com
+```
+
+The command MUST verify the selected domain binding, start both browser roots,
+and keep their surface-specific OEM carriers and public application tokens
+isolated. A repository MAY satisfy this through the standard shared
+`tools/oem-browser-online-dev.mjs` launcher instead of duplicating OEM
+resolution, token validation, ports, proxies, and process supervision. The
+shared launcher is the preferred implementation for generated application
+families; a bespoke launcher remains valid when it satisfies sections 2-7.
+Missing `prod`, or a `prod` that cannot select the OEM domain, is a compliance
+failure rather than an opt-in skip.
+
 A repository that ships no client MUST NOT expose `prod`.
 
-## 7. Verification
+## 7. OEM-selected online development
+
+An OEM-hosting repository is one with `etc/oem/oem.catalog.json`. When such a
+repository exposes `prod`, it MUST support an OEM mode selected by an explicit
+domain. This section is normative for that mode; sections 2-6 continue to apply
+to the common command, lifecycle pin, client-only process boundary, credential
+posture, session ownership, and fail-closed behaviour.
+
+### 7.1 Domain selection and binding authority
+
+- OEM mode MUST accept both `pnpm prod -- --oem-domain <domain>` and the
+  equivalent process variable `SDKWORK_OEM_DOMAIN`; `--oem-domain=<domain>` is
+  the same input. These are the only OEM selectors. A binding key, catalog
+  `default`, `VITE_SDKWORK_OEM`, and a value recorded in a tracked profile MUST
+  NOT select an OEM online-dev session.
+- The normalized domain MUST resolve through the canonical OEM binding resolver
+  to exactly one release-enabled binding whose `brand.primaryDomain` equals the
+  requested domain. Unknown, ambiguous, staged (`release.enabled=false`),
+  malformed, or disabled bindings MUST fail before any renderer starts.
+- OEM mode remains pinned to `cloud.production`. The selected binding's
+  `environments.production.apiBaseUrl` is the session edge, and its
+  `environments.production.applicationBaseUrl` is the application origin. Both
+  MUST be domain-only HTTPS origins. `--api-origin`, `--browser-api-origin`, or
+  another profile value MUST NOT replace that edge; a launcher that accepts
+  such flags in OEM mode may use them only to confirm the binding-selected
+  origin and MUST reject a mismatch.
+- A repository without an OEM catalog continues to use the declared profile
+  edge rules of section 3. A repository with an OEM catalog MAY require an
+  explicit domain for `prod`; when it offers a no-domain compatibility path,
+  that path MUST preserve the ordinary pinned-profile contract and MUST be
+  documented separately from OEM mode.
+
+### 7.2 Per-surface config and credentials
+
+- For every selected browser surface, the launcher MUST verify the selected
+  binding's domain-named `<domain>.<surfaceId>.cloud.production.env` file
+  through `assertOemSurfaceConfigFile` (or an equivalent call to the standard
+  surface-config verifier). The file MUST belong to the selected binding and
+  profile; a missing, stale, swapped-domain, or default-brand file fails closed.
+- Verified values MUST agree with the selected binding: OEM key and primary
+  domain, `cloud.production`, the chosen edge, application origin, surface
+  identity, and that surface's deploy-application anchor. A value from another
+  binding, environment, deployment profile, or sibling surface MUST fail.
+- Each browser surface carries its own public application access token from its
+  own verified surface file. The launcher MUST validate its claims against the
+  selected binding and surface (`app_id`/`aud`, tenant and organization,
+  environment, deployment profile, runtime target, and scope) before serving.
+  PC and H5 tokens MUST NOT be interchanged, and a PC token must never be
+  inherited by the H5 renderer or the reverse.
+- OEM online dev is a development surface: it MUST NOT rewrite canonical
+  `.env.<profile>` carriers, topology profiles, or generated OEM surface files,
+  and it MUST NOT mint, repair, or print credentials. Missing or stale
+  materialization is reported with the exact
+  `oem-build-context.mjs --root . --oem-domain <domain>` remediation; the
+  developer materializes explicitly before retrying.
+- Each renderer receives only its own verified surface overlay. Shared parent
+  process values from the repository's default-brand profile MUST NOT win over
+  that overlay. The overlay is for the local renderer process only and MUST NOT
+  become a build or deployed runtime input.
+
+### 7.3 Adaptive browser delivery
+
+- When an OEM-hosting browser application declares co-hosted PC and H5
+  renderers behind the Adaptive Web ingress,
+  `pnpm prod -- --oem-domain <domain>` with no `--architecture` MUST start every
+  declared OEM browser renderer for that delivery and wait for all of them to
+  become ready before accepting requests. Desktop device classes are routed to
+  PC and mobile classes to H5 through the same ingress; the selected binding
+  and profile are shared by both renderers.
+- A renderer that is missing, exits during startup, fails its readiness probe,
+  or exits during the session MUST stop the OEM session with a non-zero result.
+  The launcher MUST NOT keep serving desktop requests from the mobile renderer
+  or mobile requests from the desktop renderer after the intended sibling is
+  unavailable. A port conflict is a startup failure, never permission to reuse
+  or silently replace another process.
+- Cloud style is the default OEM transport: the browser document is local, but
+  every API base comes from the selected binding's verified edge. A deployment
+  that cannot allow the workstation origins may use the explicit
+  `--same-origin-fanout` fallback only when the launcher implements it without
+  changing the selected binding, lifecycle identity, or per-surface token.
+  Otherwise the flag MUST fail closed in OEM mode. Neither transport may widen
+  the deployed CORS policy.
+
+### 7.4 Plan, evidence, and session lifecycle
+
+- `pnpm prod -- --oem-domain <domain> --dry-run` MUST resolve and verify the OEM
+  context and print the OEM key and domain, `cloud.production`, selected edge,
+  application origin, verified surface-config paths, adaptive entry, each
+  renderer's application root and port, and the selected transport. It MUST NOT
+  print access tokens or start a process, mutate a file, or make a network
+  request. Verification may read the selected credential carriers locally.
+- A real OEM session MUST check the selected edge's `/healthz` before serving.
+  It records the standard private development-session file with the supervisor,
+  renderer child pids, profile, runtime target, owned bindings, OEM key, and
+  domain so `pnpm stop`, `SIGINT`, and `SIGTERM` reclaim the full local tree.
+- OEM mode is an online development surface only. It is never build, package,
+  release, deployment, or production-readiness evidence.
+
+### 7.5 Adoption and verification
+
+A repository with an OEM catalog that exposes `prod` MUST document the OEM
+command and dry-run plan in its online-dev contract, state that the domain
+selects the binding, describe per-surface credential isolation, and provide
+contract tests for at least: domain option/environment parsing, successful
+context resolution, wrong/staged/unknown domains, a missing or mismatched
+surface config or token claim, and the browser-delivery failure policy. The
+standard checker MUST report an OEM-capable repository whose `prod` launcher
+does not accept `--oem-domain`/`SDKWORK_OEM_DOMAIN`, does not resolve through
+the binding authority, does not verify domain-named surface configs, or does
+not validate application access tokens.
+
+### 7.6 Local OEM debugging capability layers
+
+Local OEM debugging is a first-class `prod` capability with two explicitly
+separated layers:
+
+1. **Registered OEM debug (normative default).** A repository with
+   `etc/oem/oem.catalog.json` resolves the explicit domain through its OEM
+   binding, verifies the domain-named PC/H5 `cloud.production` surface files and
+   each surface's public application token, and starts both renderers against
+   the selected binding edge. This is the only layer that may claim an OEM
+   binding identity or carry SDKWork public application credentials.
+2. **Unregistered scaffold presentation preview.** A scaffold repository with
+   runnable PC/H5 roots but no OEM catalog may use the shared local preview
+   registry only to preview brand/domain presentation. The launcher MUST report
+   `local-oem-presentation-unbound`, MUST NOT mint, borrow, or print a public
+   application token, and MUST state that authenticated API calls are
+   unavailable. Once a repository declares an OEM catalog, this fallback MUST
+   NOT apply: unknown, ambiguous, staged, swapped, or incomplete bindings fail
+   closed.
+
+For repository families with generated PC/H5 apps, the shared
+`<sdkwork-specs>/tools/oem-browser-online-dev.mjs` is the canonical
+implementation of local OEM debugging. It discovers one runnable Vite root per
+browser architecture, verifies carriers before spawn, assigns isolated local
+ports, injects only that renderer's surface environment and token, rewrites the
+served `/runtime-env.json` or `/runtime-env.js` API origins to the selected OEM
+edge, and exposes stable loopback URLs through a local development proxy. The
+proxy forwards Vite HMR and assets, injects no production credential of its own,
+and never widens deployed CORS. Both renderers must return stable readiness
+responses before the session is announced. `--dry-run` performs carrier/token
+verification and prints the exact PC/H5 URLs, surface IDs, config paths, proxy
+targets, and runner commands without starting a process.
+
+Every future independent module that adds runnable PC and H5 application roots
+MUST add the fixed `prod` script in the same change. The repository checker
+returns `PROD_REQUIRED_PC_H5` when either root exists without `prod`, so the
+requirement is enforced at module level rather than left to release-time
+manuals. Standard-launcher adoption is checked for the OEM selector, canonical
+binding resolution, domain surface verification, and public-token verification.
+The launcher and its contract tests are part of the platform standard; an
+application module must not fork or silently weaken them.
+
+## 8. Verification
 
 ```bash
 node <sdkwork-specs>/tools/check-online-dev-standard.mjs --root <repo>
 node --test <sdkwork-specs>/tools/check-online-dev-standard.test.mjs   # checker self-test
 <repo> pnpm prod -- --architecture all --dry-run      # plan evidence
+<oem-repo> pnpm prod -- --oem-domain <domain> --dry-run  # OEM plan evidence
 ```
 
 The checker validates the profile carriers, the launcher surface registry, the
@@ -150,3 +324,10 @@ runtime target is the runtime evidence this spec asks for. A cloud-style
 session is proven by the browser calling the declared edge directly and by the
 edge's CORS preflight returning the renderer origin in
 `Access-Control-Allow-Origin`.
+
+For OEM mode, the dry-run output plus the contract tests above are the
+repository-side evidence. The matching runtime evidence is that both declared
+renderers become ready behind the adaptive ingress, each renderer carries its
+own surface token and brand identity, browser requests target the selected
+binding's production edge, and stopping either renderer terminates the session
+without cross-renderer fallback.

@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "kind": "sdkwork.oem.local-preview.catalog",
+  "bindings": {
+    "birdcoder.com": {
+      "key": "birdcoder",
+      "displayName": "BirdCoder",
+      "vendorName": "BirdCoder",
+      "displayNames": {
+        "en-US": "BirdCoder",
+        "zh-CN": "鸟码"
+      },
+      "primaryDomain": "birdcoder.com",
+      "apiBaseUrl": "https://api.birdcoder.com",
+      "applicationBaseUrl": "https://birdcoder.com"
+    }
+  }
+}

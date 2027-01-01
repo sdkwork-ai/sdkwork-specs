@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 const SECRET_KEY = /(?:password|private[_-]?key|signing[_-]?secret|access[_-]?token|refresh[_-]?token|api[_-]?key)$/iu;
 const SAFE_SECRET_REFERENCE = /(?:file|path|ref|reference)$/iu;
+const PUBLIC_APPLICATION_ACCESS_TOKEN_KEY = 'SDKWORK_ACCESS_TOKEN';
 const PRODUCTION_LIKE_ENVIRONMENT = /^(?:prod|production|stage|staging|demo|live)$/iu;
 const PROFILE_ID = /^(standalone|cloud)\.(development|test|staging|demo|production)$/u;
 
@@ -232,6 +233,25 @@ function walkFiles(root) {
   return files;
 }
 
+function isPublicApplicationAccessToken(value) {
+  if (typeof value !== 'string') return false;
+  const compact = value.trim();
+  const parts = compact.split('.');
+  if (parts.length !== 3) return false;
+  try {
+    const header = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8'));
+    const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+    return header?.alg === 'none'
+      && header?.kid === 'public-app-token'
+      && payload?.token_class === 'application'
+      && payload?.token_type === 'access'
+      && typeof payload?.app_id === 'string'
+      && payload.app_id.trim() !== '';
+  } catch {
+    return false;
+  }
+}
+
 function inspectJsonSecrets(value, pointer, issues) {
   if (Array.isArray(value)) {
     value.forEach((entry, index) => inspectJsonSecrets(entry, `${pointer}/${index}`, issues));
@@ -245,6 +265,7 @@ function inspectJsonSecrets(value, pointer, issues) {
       && !SAFE_SECRET_REFERENCE.test(key)
       && typeof entry === 'string'
       && entry.trim()
+      && !(key === PUBLIC_APPLICATION_ACCESS_TOKEN_KEY && isPublicApplicationAccessToken(entry))
     ) {
       issues.push(`${childPointer}: committed etc config must not contain a secret value`);
     }

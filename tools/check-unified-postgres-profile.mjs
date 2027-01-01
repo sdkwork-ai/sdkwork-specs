@@ -498,6 +498,12 @@ function inspectProductionDatabasePassword(line, filePath, { section } = {}) {
 
 function retiredDatabaseKey(line) {
   const candidate = line.trim().replace(/^#\s*/u, '');
+  // OEM_DEPLOYMENT_SPEC declares OEM binding metadata rendered from `oem.json`
+  // (`cluster.databaseProfileRef`). It is a cluster binding reference asserted
+  // by check-oem-binding-standard, not an application/module connection alias.
+  if (/^SDKWORK_OEM_DATABASE_PROFILE_REF\s*=/u.test(candidate)) {
+    return null;
+  }
   const sdkworkMatch = candidate.match(
     /^(SDKWORK_(?!DATABASE_)([A-Z0-9_]+)_DATABASE_([A-Z0-9_]+))\s*=/u,
   );

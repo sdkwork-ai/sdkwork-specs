@@ -341,6 +341,9 @@ The standard tool family is:
 | `oem-build-context.mjs` | one-shot materialize/check of topology + client carriers + domain surface set |
 | `oem-release-env.mjs` | render binding-owned server/container runtime env without touching a tracked topology carrier |
 | `oem-surface-config.mjs` | generate/verify the domain-named surface-config set; assert one build's file matches its carrier |
+| online-dev launchers (`pnpm prod`) | accept only explicit `--oem-domain` / `SDKWORK_OEM_DOMAIN`, resolve the binding, verify each selected surface's domain-named `cloud.production` file and per-surface public token, and apply it to the local renderer process without rewriting carriers (`APP_ONLINE_DEV_SPEC.md` §7) |
+| `oem-browser-online-dev.mjs` | shared standard launcher for independent modules with runnable PC+H5 Vite roots: binding and surface verification, isolated renderer env, deterministic local ports, runtime-env OEM rewrite, direct binding-edge HTTP, dual readiness, and shared session cleanup |
+| `etc/oem-local-preview.catalog.json` | platform-owned presentation-only registry for unregistered PC+H5 scaffold repositories; never supplies a token, deploy anchor, release identity, or fallback after a module adds a real OEM catalog |
 | `oem-access-token-refresh.mjs` | regenerate a signed runtime access token by calling the selected OEM domain's `appAccessTokens.create` API with the domain-local developer credential |
 | `materialize-topology-env.mjs` / `materialize-client-env.mjs` | accept `--oem-domain` / `SDKWORK_OEM_DOMAIN` and resolve by primary domain only; token generation requires an explicit domain, and check mode may read recorded `SDKWORK_OEM_DOMAIN` |
 | `build-browser-client.mjs` | accepts `--oem-domain`; validates the selected surface config before compiling |
@@ -370,6 +373,7 @@ error, never a skip.
 - [ ] Public-token materialization requires an explicit OEM domain; a binding-key selector or catalog default cannot generate.
 - [ ] Signed runtime access-token refresh calls the selected domain's own IAM API with the domain-local developer profile; a missing developer fails closed and never produces a token.
 - [ ] A domain-selected browser build asserts the surface config and carrier before compiling.
+- [ ] An OEM-selected online-dev session verifies each PC/H5 surface file and its own token claims, uses the selected binding's production edge directly by default, never falls back to the default brand or sibling renderer, and never rewrites committed carriers.
 - [ ] The generated OEM env file carries the selected binding's API base URL and application
       entry URL; no build or deployment step patches a canonical build's base URL or token after
       compilation (the default token paired with a customer API yields `40103 invalid or expired

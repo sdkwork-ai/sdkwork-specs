@@ -150,6 +150,7 @@
       "../sdkwork-agents/apps/sdkwork-agents-pc/packages/sdkwork-agents-pc-core",
       "../sdkwork-memory/sdks/sdkwork-memory-app-sdk/sdkwork-memory-app-sdk-typescript",
       "../sdkwork-prompts/sdks/sdkwork-prompts-app-sdk/sdkwork-prompts-app-sdk-typescript",
+      "../sdkwork-prompts/sdks/sdkwork-prompts-app-sdk/generated/server-openapi",
       "../sdkwork-agents/apps/sdkwork-agents-h5/packages/sdkwork-agents-h5-agents",
       "../sdkwork-company/apps/sdkwork-company-common/packages/sdkwork-company-mobile-react-enterprise",
       "../sdkwork-company/apps/sdkwork-company-common/packages/sdkwork-company-runtime",

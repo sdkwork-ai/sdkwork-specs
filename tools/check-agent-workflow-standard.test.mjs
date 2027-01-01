@@ -493,6 +493,63 @@ describe('check-agent-workflow-standard', () => {
     assert.match(result.stderr, /vars\.SDKWORK_WEB_FRAMEWORK_REF/);
   });
 
+  it('accepts an OEM-hosting repository whose packaging delegates preflights to the reusable workflow', () => {
+    const root = makeRepo({
+      mutate(repoRoot) {
+        write(repoRoot, 'AGENTS.md', readFileSync(path.join(repoRoot, 'AGENTS.md'), 'utf8')
+          + '\n\n## Source Configuration\n\n`etc/` is the deployable-root source configuration governed by `SOURCE_CONFIG_SPEC.md`.\n');
+        write(repoRoot, 'etc/oem/oem.catalog.json', '{"schemaVersion":1,"kind":"sdkwork.oem.catalog","default":"demo","oems":{}}\n');
+        let workflowText = readFileSync(path.join(repoRoot, '.github/workflows/package.yml'), 'utf8');
+        workflowText = workflowText.replace(
+          '      tag:\n',
+          '      oem_domain:\n        required: false\n        type: string\n      tag:\n',
+        );
+        workflowText = workflowText.replace(
+          '      config_path: agent.workflow.json',
+          '      config_path: agent.workflow.json\n      oem_domain: ${{ github.event.inputs.oem_domain || vars.SDKWORK_OEM_DOMAIN }}',
+        );
+        write(repoRoot, '.github/workflows/package.yml', workflowText);
+      },
+    });
+    const result = runChecker(root);
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /agent and workflow standard ok/);
+  });
+
+  it('accepts pinned dependency refs resolved via variables when the dispatch-input budget is exceeded', () => {
+    const root = makeRepo({
+      mutate(repoRoot) {
+        const workflow = JSON.parse(readFileSync(path.join(repoRoot, 'agent.workflow.json'), 'utf8'));
+        workflow.dependencies = Array.from({ length: 30 }, (_, index) => ({
+          id: `sdkwork-dep-${index}`,
+          repository: `sdkwork-ai/sdkwork-dep-${index}`,
+          ref: 'main',
+          refInput: `SDKWORK_DEP_${index}_REF`,
+          tokenSecret: 'SDKWORK_RELEASE_TOKEN',
+        }));
+        write(repoRoot, 'agent.workflow.json', JSON.stringify(workflow, null, 2));
+        let workflowText = readFileSync(path.join(repoRoot, '.github/workflows/package.yml'), 'utf8');
+        workflowText = workflowText.replace(
+          '      sdkwork_web_framework_ref:\n        required: false\n        default: main\n',
+          '',
+        );
+        const entries = workflow.dependencies
+          .map((dependency) => `          "${dependency.refInput}": "\${{ vars.${dependency.refInput} }}"`)
+          .join(',\n');
+        workflowText = workflowText.replace(
+          /      dependency_refs_json: >-\n        \{\n[\s\S]*?\n        \}/u,
+          `      dependency_refs_json: >-\n        {\n${entries}\n        }`,
+        );
+        write(repoRoot, '.github/workflows/package.yml', workflowText);
+      },
+    });
+    const result = runChecker(root);
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /agent and workflow standard ok/);
+  });
+
   it('rejects AGENTS.md files that retain legacy local guidance blocks', () => {
     const root = makeRepo({
       mutate(repoRoot) {

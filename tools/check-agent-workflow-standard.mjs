@@ -32,6 +32,7 @@ const LANGUAGE_SPEC_REFERENCES = [
 ];
 
 const SHIM_FILES = ['CLAUDE.md', 'GEMINI.md', 'CODEX.md', 'agent.md', 'AGENT.md', 'agents.md'];
+const WORKFLOW_DISPATCH_INPUT_LIMIT = 25;
 const IGNORED_DIRS = new Set([
   '.git',
   '.pnpm',
@@ -376,6 +377,20 @@ function collectDependencyRefInputs(workflow) {
   return [...refInputs].sort((left, right) => left.value.localeCompare(right.value));
 }
 
+/**
+ * Dispatch input names declared by a package workflow.
+ * @param {string} text - Package workflow YAML.
+ * @returns {string[]} six-space-indented names inside `workflow_dispatch.inputs`.
+ */
+function workflowDispatchInputNames(text) {
+  const marker = /^ {2}workflow_dispatch:[ \t]*\r?$/mu.exec(text);
+  if (!marker) return [];
+  const rest = text.slice(marker.index + marker[0].length).replace(/^\r?\n/u, '');
+  const boundary = /^ {0,2}\S.*$/mu.exec(rest);
+  const block = boundary ? rest.slice(0, boundary.index) : rest;
+  return [...block.matchAll(/^ {6}([a-z_][a-z0-9_]*):[ \t]*\r?$/gmu)].map((entry) => entry[1]);
+}
+
 function validatePackageWorkflow(root) {
   const issues = [];
   const workflowConfigPath = path.join(root, 'agent.workflow.json');
@@ -525,9 +540,18 @@ function validatePackageWorkflow(root) {
           }
         }
       }
-      for (const refInput of collectDependencyRefInputs(workflow)) {
+      const declaredRefInputs = collectDependencyRefInputs(workflow);
+      // GitHub rejects a workflow whose workflow_dispatch block exceeds 25
+      // inputs, so the renderer omits per-ref override inputs when the declared
+      // refs cannot fit beside the template's own inputs; such repositories
+      // resolve every ref from its repository variable. Mirror that budget.
+      const ownDispatchInputs = workflowDispatchInputNames(packageWorkflowText)
+        .filter((name) => !declaredRefInputs.some((refInput) => refInput.inputName === name));
+      const refInputBudget = WORKFLOW_DISPATCH_INPUT_LIMIT - ownDispatchInputs.length;
+      const perRefDispatchInputs = declaredRefInputs.length <= refInputBudget;
+      for (const refInput of declaredRefInputs) {
         const pinned = pinnedRefInputs.has(refInput.value);
-        if (pinned) {
+        if (pinned && perRefDispatchInputs) {
           const inputPattern = new RegExp(`^\\s{6}${refInput.inputName}:\\s*$`, 'mu');
           if (!inputPattern.test(packageWorkflowText)) {
             issues.push(
@@ -772,10 +796,23 @@ function validateOemWorkflows(root) {
     issues.push('OEM-hosting repository must expose an explicit oem_domain input on its packaging/release workflow');
   }
   const combined = files.map(file => file.text).join('\n');
-  if (!/(check-oem-binding-standard\.mjs|oem-build-context\.mjs|oem-release-env\.mjs)/u.test(combined)) {
+  // The standard application entrypoint is a thin reusable-workflow call: the
+  // framework's sdkwork-package.yml owns the OEM domain check and runs
+  // check-release-access-token-env.mjs --require-anchor (which resolves the
+  // selected OEM binding). A repository that delegates packaging this way does
+  // not repeat those scripts in its caller YAML.
+  const delegatesPackagingToReusableWorkflow = files.some(({ text }) =>
+    /sdkwork-ai\/sdkwork-github-workflow\/\.github\/workflows\/sdkwork-package\.yml@/u.test(text));
+  if (
+    !delegatesPackagingToReusableWorkflow
+    && !/(check-oem-binding-standard\.mjs|oem-build-context\.mjs|oem-release-env\.mjs)/u.test(combined)
+  ) {
     issues.push('OEM-hosting repository must run an OEM binding/build-context preflight before packaging');
   }
-  if (!/(check-release-access-token-env\.mjs|release-access-token-hook\.mjs)/u.test(combined)) {
+  if (
+    !delegatesPackagingToReusableWorkflow
+    && !/(check-release-access-token-env\.mjs|release-access-token-hook\.mjs)/u.test(combined)
+  ) {
     issues.push('OEM-hosting repository must run the release access-token preflight before packaging');
   }
   return issues;

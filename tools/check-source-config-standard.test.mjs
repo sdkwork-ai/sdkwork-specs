@@ -185,6 +185,53 @@ test('rejects committed secret values', () => {
   assert.ok(checkSourceConfigStandard(root).some((issue) => issue.includes('secret value')));
 });
 
+function encodeJwtPart(value) {
+  return Buffer.from(JSON.stringify(value), 'utf8').toString('base64url');
+}
+
+const PUBLIC_APPLICATION_ACCESS_TOKEN = [
+  encodeJwtPart({ alg: 'none', kid: 'public-app-token', typ: 'JWT' }),
+  encodeJwtPart({
+    app_id: 'sdkwork-demo',
+    aud: 'sdkwork-demo',
+    token_class: 'application',
+    token_type: 'access',
+    tenant_id: '100001',
+    organization_id: '0',
+  }),
+  'public',
+].join('.');
+
+test('accepts a committed public application access token (APP_ACCESS_TOKEN_SPEC.md)', () => {
+  const root = fixture();
+  write(root, 'agent.app.config.json', '{}\n');
+  write(root, 'etc/README.md', '# Config\n');
+  write(root, 'etc/sdkwork.deployment.config.json', '{}\n');
+  write(
+    root,
+    'etc/oem/demo/config/demo.example.com/demo.example.com.demo-pc.cloud.production.json',
+    `${JSON.stringify({ SDKWORK_ACCESS_TOKEN: PUBLIC_APPLICATION_ACCESS_TOKEN }, null, 2)}\n`,
+  );
+  assert.deepEqual(checkSourceConfigStandard(root), []);
+});
+
+test('rejects a non-public token carried under SDKWORK_ACCESS_TOKEN', () => {
+  const root = fixture();
+  write(root, 'agent.app.config.json', '{}\n');
+  write(root, 'etc/README.md', '# Config\n');
+  write(root, 'etc/sdkwork.deployment.config.json', '{}\n');
+  write(root, 'etc/oem/demo/config/demo.example.com/demo.example.com.demo-pc.cloud.production.json', `${JSON.stringify({
+    SDKWORK_ACCESS_TOKEN: [
+      encodeJwtPart({ alg: 'HS256', kid: 'service-signing-key' }),
+      encodeJwtPart({ token_class: 'application', token_type: 'access', app_id: 'sdkwork-demo' }),
+      'signature',
+    ].join('.'),
+  }, null, 2)}\n`);
+  const issues = checkSourceConfigStandard(root);
+  assert.ok(issues.some((issue) => issue.includes('SDKWORK_ACCESS_TOKEN') && issue.includes('secret value')));
+});
+
+
 test('accepts an exact production app-api origin allowlist', () => {
   const root = fixture();
   write(root, 'agent.app.config.json', '{}\n');

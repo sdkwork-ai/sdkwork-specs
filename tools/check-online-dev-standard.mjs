@@ -106,8 +106,58 @@ function detectShippedRuntimeTargets(root) {
   return [...targets].sort();
 }
 
+function hasRunnableBrowserPair(root) {
+  const appsDirectory = path.join(root, 'apps');
+  if (!fs.existsSync(appsDirectory)) return { pc: false, h5: false };
+  const runnable = fs.readdirSync(appsDirectory, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .filter((name) => {
+      const appRoot = path.join(appsDirectory, name);
+      return fs.existsSync(path.join(appRoot, 'package.json'))
+        && ['vite.config.ts', 'vite.config.mts', 'vite.config.js', 'vite.config.mjs']
+          .some((file) => fs.existsSync(path.join(appRoot, file)));
+    });
+  return {
+    pc: runnable.some((name) => name.endsWith('-pc')),
+    h5: runnable.some((name) => name.endsWith('-h5')),
+  };
+}
+
+function readJsonFile(file) {
+  try {
+    return fs.existsSync(file) ? readJson(file) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Match shipped browser targets to the renderers of the OEM adaptive delivery.
+ * The native/mini-program targets use their own platform runners and are not
+ * claimed by the browser lane.
+ */
+function oemAdaptiveBrowserCoverage(root, shipped) {
+  const topology = readJsonFile(path.join(root, 'specs', 'topology.spec.json'));
+  const profile = topology?.orchestration?.profiles?.['cloud.production'];
+  const rendererArchitectures = new Set();
+  for (const delivery of profile?.browserDeliveries ?? []) {
+    for (const architecture of Object.keys(delivery?.renderers ?? {})) {
+      rendererArchitectures.add(architecture);
+    }
+  }
+  const required = [];
+  if (shipped.includes('pc') && !rendererArchitectures.has('pc-web')) required.push('pc-web');
+  if (shipped.includes('h5') && !rendererArchitectures.has('h5')) required.push('h5');
+  return { covered: required.length === 0, missing: required };
+}
+
 function extractLauncherPath(root, prodScript) {
-  const match = /node\s+"?([^"\s]+\.(?:mjs|js|cjs))"?/u.exec(prodScript);
+  // Dependency preflight commands may also invoke `node` before the real
+  // launcher (cloudrouter: ensure-deps && cloud-router-prod). The last node
+  // script is the lifecycle owner whose OEM surface registry is audited.
+  const matches = [...prodScript.matchAll(/node\s+"?([^"\s]+\.(?:mjs|js|cjs))"?/gu)];
+  const match = matches.at(-1);
   if (!match) {
     return null;
   }
@@ -131,6 +181,17 @@ export function auditOnlineDevStandard({ root }) {
   const manifest = readJson(packagePath);
   const prodScript = String(manifest.scripts?.prod ?? '').trim();
   if (!prodScript) {
+    const browserPair = hasRunnableBrowserPair(repoRoot);
+    if (browserPair.pc && browserPair.h5) {
+      return {
+        status: 'fail',
+        findings: [{
+          level: 'error',
+          code: 'PROD_REQUIRED_PC_H5',
+          message: 'A module with runnable PC and H5 Vite applications must expose `prod` supporting `pnpm prod -- --oem-domain <domain>`.',
+        }],
+      };
+    }
     return {
       status: 'skip',
       findings: [{
@@ -156,80 +217,123 @@ export function auditOnlineDevStandard({ root }) {
     add('error', 'NO_CLIENTS', '`prod` is declared but no client application root was found under apps/.');
   }
 
-  const edgeFiles = listFiles(path.join(repoRoot, 'etc', 'topology'), (file) => file.endsWith('.env'));
-  const cloudProductionFiles = edgeFiles.filter((file) => file.includes('cloud.production'));
-  const carrierSource = cloudProductionFiles.length > 0 ? cloudProductionFiles : edgeFiles;
-  const carriers = new Map();
-  for (const file of carrierSource) {
-    for (const line of readText(file).split(/\r?\n/u)) {
-      const match = /^\s*([A-Z0-9_]+)\s*=\s*(.+)$/u.exec(line);
-      if (!match) {
-        continue;
-      }
-      const [, key, rawValue] = match;
-      if (EDGE_KEYS.some((pattern) => pattern.test(key))) {
-        carriers.set(key, { value: rawValue.trim(), file: path.relative(repoRoot, file) });
-      }
+  const hasOemCatalog = fs.existsSync(path.join(repoRoot, 'etc', 'oem', 'oem.catalog.json'));
+  // The OEM adaptive lane has its own authority: the explicit domain selects
+  // the binding, which supplies the edge and domain-named per-surface configs.
+  // In that mode the profile does not need the legacy *_WEB_DEV_API_PROXY_*
+  // carriers or a textually enumerated surface registry.
+  const adaptiveOem = hasOemCatalog
+    && launcherText.includes('startAdaptiveWebDelivery')
+    && /resolveSelectedOem|resolveOemOnlineDevContext/u.test(launcherText);
+  const standardOemLauncher = launcherText.includes('runOemBrowserOnlineDev')
+    && launcherText.includes('assertOemSurfaceConfigFile')
+    && launcherText.includes('assertApplicationAccessToken');
+
+  if (hasOemCatalog) {
+    if (!launcherText.includes('--oem-domain') || !launcherText.includes('oem-domain')) {
+      add('error', 'OEM_DOMAIN_SELECTION_MISSING', '`prod` in an OEM-hosting repository must accept `--oem-domain <domain>`.');
     }
-  }
-  const primaryKey = [...carriers.keys()].find((key) => key.endsWith('_WEB_DEV_API_PROXY_TARGET'));
-  const listKey = [...carriers.keys()].find((key) => key.endsWith('_WEB_DEV_API_PROXY_TARGETS'));
-  if (!primaryKey) {
-    add('error', 'EDGE_PRIMARY_MISSING', 'cloud.production must declare *_WEB_DEV_API_PROXY_TARGET.');
-  }
-  if (!listKey) {
-    add('error', 'EDGE_ALLOWLIST_MISSING', 'cloud.production must declare *_WEB_DEV_API_PROXY_TARGETS as the allow-list.');
-  }
-  const declaredOrigins = [];
-  if (primaryKey) {
-    const primary = normalizeOrigin(carriers.get(primaryKey).value);
-    if (!primary.ok) {
-      add('error', 'EDGE_PRIMARY_INVALID', `${primaryKey}: ${primary.error}.`);
-    } else {
-      declaredOrigins.push(primary.origin);
+    if (!launcherText.includes('SDKWORK_OEM_DOMAIN')) {
+      add('error', 'OEM_DOMAIN_ENV_MISSING', '`prod` must accept `SDKWORK_OEM_DOMAIN` as the equivalent OEM selector.');
     }
-  }
-  if (listKey) {
-    for (const entry of carriers.get(listKey).value.split(',')) {
-      if (!entry.trim()) {
-        continue;
-      }
-      const origin = normalizeOrigin(entry);
-      if (!origin.ok) {
-        add('error', 'EDGE_ALLOWLIST_INVALID', `${listKey}: ${origin.error} (${entry.trim()}).`);
-      } else {
-        declaredOrigins.push(origin.origin);
-      }
+    if (!/resolveSelectedOem|resolveOemOnlineDevContext/u.test(launcherText)) {
+      add('error', 'OEM_BINDING_RESOLVER_MISSING', 'OEM online dev must resolve the domain through the canonical OEM binding authority.');
     }
-  }
-  if (primaryKey && listKey && declaredOrigins.length > 0) {
-    const primary = normalizeOrigin(carriers.get(primaryKey).value);
-    const allowlist = carriers.get(listKey).value.split(',').map((entry) => normalizeOrigin(entry))
-      .filter((entry) => entry.ok)
-      .map((entry) => entry.origin);
-    if (primary.ok && !allowlist.includes(primary.origin)) {
-      add('error', 'EDGE_PRIMARY_NOT_ALLOWLISTED', 'The primary edge must be part of the declared allow-list.');
+    if (!/assertOemSurfaceConfigFile|oem-surface-config\.mjs|oem-build-context\.mjs/u.test(launcherText)) {
+      add('error', 'OEM_SURFACE_CONFIG_NOT_VERIFIED', 'OEM online dev must verify the domain-named surface config before starting renderers.');
+    }
+    if (!launcherText.includes('assertApplicationAccessToken')) {
+      add('error', 'OEM_ACCESS_TOKEN_NOT_VERIFIED', 'OEM online dev must validate each selected surface public application access token.');
     }
   }
 
-  for (const target of shipped) {
-    // The id may be a quoted string literal or an object key (`pc:`), and
-    // hyphenated ids can only appear as a quoted string.
-    const escaped = target.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
-    const pattern = new RegExp(
-      `['"\`]${escaped}['"\`]|(?:^|[\\s{,])${escaped}\\s*:`,
-      'u',
-    );
-    if (!launcherText || !pattern.test(launcherText)) {
+  if (!adaptiveOem && !standardOemLauncher) {
+    const edgeFiles = listFiles(path.join(repoRoot, 'etc', 'topology'), (file) => file.endsWith('.env'));
+    const cloudProductionFiles = edgeFiles.filter((file) => file.includes('cloud.production'));
+    const carrierSource = cloudProductionFiles.length > 0 ? cloudProductionFiles : edgeFiles;
+    const carriers = new Map();
+    for (const file of carrierSource) {
+      for (const line of readText(file).split(/\r?\n/u)) {
+        const match = /^\s*([A-Z0-9_]+)\s*=\s*(.+)$/u.exec(line);
+        if (!match) {
+          continue;
+        }
+        const [, key, rawValue] = match;
+        if (EDGE_KEYS.some((pattern) => pattern.test(key))) {
+          carriers.set(key, { value: rawValue.trim(), file: path.relative(repoRoot, file) });
+        }
+      }
+    }
+    const primaryKey = [...carriers.keys()].find((key) => key.endsWith('_WEB_DEV_API_PROXY_TARGET'));
+    const listKey = [...carriers.keys()].find((key) => key.endsWith('_WEB_DEV_API_PROXY_TARGETS'));
+    if (!primaryKey) {
+      add('error', 'EDGE_PRIMARY_MISSING', 'cloud.production must declare *_WEB_DEV_API_PROXY_TARGET.');
+    }
+    if (!listKey) {
+      add('error', 'EDGE_ALLOWLIST_MISSING', 'cloud.production must declare *_WEB_DEV_API_PROXY_TARGETS as the allow-list.');
+    }
+    const declaredOrigins = [];
+    if (primaryKey) {
+      const primary = normalizeOrigin(carriers.get(primaryKey).value);
+      if (!primary.ok) {
+        add('error', 'EDGE_PRIMARY_INVALID', `${primaryKey}: ${primary.error}.`);
+      } else {
+        declaredOrigins.push(primary.origin);
+      }
+    }
+    if (listKey) {
+      for (const entry of carriers.get(listKey).value.split(',')) {
+        if (!entry.trim()) {
+          continue;
+        }
+        const origin = normalizeOrigin(entry);
+        if (!origin.ok) {
+          add('error', 'EDGE_ALLOWLIST_INVALID', `${listKey}: ${origin.error} (${entry.trim()}).`);
+        } else {
+          declaredOrigins.push(origin.origin);
+        }
+      }
+    }
+    if (primaryKey && listKey && declaredOrigins.length > 0) {
+      const primary = normalizeOrigin(carriers.get(primaryKey).value);
+      const allowlist = carriers.get(listKey).value.split(',').map((entry) => normalizeOrigin(entry))
+        .filter((entry) => entry.ok)
+        .map((entry) => entry.origin);
+      if (primary.ok && !allowlist.includes(primary.origin)) {
+        add('error', 'EDGE_PRIMARY_NOT_ALLOWLISTED', 'The primary edge must be part of the declared allow-list.');
+      }
+    }
+  }
+
+  if (adaptiveOem) {
+    const coverage = oemAdaptiveBrowserCoverage(repoRoot, shipped);
+    if (!coverage.covered) {
       add(
         'error',
-        'SURFACE_NOT_COVERED',
-        `Shipped runtime target "${target}" is not declared in the launcher surface registry.`,
+        'OEM_ADAPTIVE_RENDERER_MISSING',
+        `cloud.production OEM adaptive delivery is missing browser renderer(s): ${coverage.missing.join(', ')}.`,
       );
+    }
+  } else if (!standardOemLauncher) {
+    for (const target of shipped) {
+      // The id may be a quoted string literal or an object key (`pc:`), and
+      // hyphenated ids can only appear as a quoted string.
+      const escaped = target.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+      const pattern = new RegExp(
+        `['"\`]${escaped}['"\`]|(?:^|[\\s{,])${escaped}\\s*:`,
+        'u',
+      );
+      if (!launcherText || !pattern.test(launcherText)) {
+        add(
+          'error',
+          'SURFACE_NOT_COVERED',
+          `Shipped runtime target "${target}" is not declared in the launcher surface registry.`,
+        );
+      }
     }
   }
 
-  if (shipped.some((target) => target === 'pc' || target === 'h5')) {
+  if (!adaptiveOem && !standardOemLauncher && shipped.some((target) => target === 'pc' || target === 'h5')) {
     const browserCandidates = [
       ...listFiles(path.join(repoRoot, 'tools'), (file) => file.endsWith('.mjs')),
       ...listFiles(path.join(repoRoot, 'apps'), (file) => /vite\.config\.(?:ts|mts|js)$/u.test(file)),
@@ -249,14 +353,16 @@ export function auditOnlineDevStandard({ root }) {
     path.join(repoRoot, 'docs', 'browser-access-contract.md'),
   ];
   const contractPath = contractCandidates.find((candidate) => fs.existsSync(candidate));
-  if (!contractPath) {
+  if (!contractPath && !standardOemLauncher) {
     add('error', 'CONTRACT_DOC_MISSING', 'docs/online-dev-contract.md (or docs/browser-access-contract.md) is required.');
-  } else {
+  } else if (contractPath) {
     const doc = readText(contractPath);
     if (!doc.includes('pnpm prod')) {
       add('error', 'CONTRACT_DOC_COMMAND', `${path.relative(repoRoot, contractPath)} must document \`pnpm prod\`.`);
     }
-    if (!/WEB_DEV_API_PROXY_TARGET/u.test(doc)) {
+    if ((adaptiveOem || standardOemLauncher) && !doc.includes('--oem-domain')) {
+      add('error', 'CONTRACT_DOC_OEM_DOMAIN', `${path.relative(repoRoot, contractPath)} must document \`--oem-domain\`.`);
+    } else if (!adaptiveOem && !standardOemLauncher && !/WEB_DEV_API_PROXY_TARGET/u.test(doc)) {
       add('error', 'CONTRACT_DOC_EDGE', `${path.relative(repoRoot, contractPath)} must name the edge carrier key.`);
     }
     for (const target of shipped) {
