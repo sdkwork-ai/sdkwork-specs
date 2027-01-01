@@ -130,8 +130,12 @@ const MANIFEST_FILES = new Set([
   'build.gradle.kts', 'pyproject.toml', '*.csproj', 'composer.json', 'pubspec.yaml',
 ]);
 
+const GENERATED_FILE_PATTERN = /\.(?:generated|gen)\.[^/]+$/i;
+const TEST_FILE_PATTERN = /\.(?:test|spec|node-test)\.[^/]+$/i;
+
 const SKIP_DIRS = new Set([
-  '.git', '.github', 'node_modules', 'target', 'target-win', 'dist', 'build',
+  '.git', '.github', 'node_modules', 'target', 'target-win', 'dist', 'dist-server', 'build',
+  '.desktop-build',
   'coverage', '.next', '.turbo', '.sdkwork', '.tmp', 'tmp', 'tests', 'test', '__tests__',
   'benches', 'examples', 'docs', 'specs', 'generated', 'sdks', 'migrations', 'deployments',
   '.venv', 'venv', '__pycache__', '.gradle', '.idea', '.vscode', 'website', 'websites',
@@ -345,9 +349,12 @@ export function collectOpenLibsViolations(root, options = {}) {
           || entry.name.startsWith('.cargo-target')
           || entry.name.startsWith('.release-worktree')
           || entry.name.startsWith('.pnpm-store')
+          || entry.name.startsWith('.tmp')
           || entry.name.endsWith('.git')) continue;
         walk(full);
       } else if (entry.isFile()) {
+        if (GENERATED_FILE_PATTERN.test(entry.name)) continue;
+        if (TEST_FILE_PATTERN.test(entry.name)) continue;
         const extension = path.extname(entry.name).toLowerCase();
         if (SOURCE_EXTENSIONS.has(extension) || MANIFEST_FILES.has(entry.name) || entry.name.endsWith('.csproj')) {
           scanFile(full);

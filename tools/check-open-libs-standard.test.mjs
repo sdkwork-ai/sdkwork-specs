@@ -54,6 +54,25 @@ test('a clean consumer and the open-libs owner pass', () => {
   }
 });
 
+test('generated files and temporary directories are excluded from scans', () => {
+  const { workspace, root } = createRepo('sdkwork-example', {
+    'src/vendorCatalog.generated.ts': 'const URL = "https://dashscope.aliyuncs.com/compatible-mode/v1";\n',
+    'src/catalog.gen.ts': 'const URL = "https://api.sendgrid.com";\n',
+    '.tmp-sync/apply.ts': 'const URL = "https://api.openai.com/v1";\n',
+    'dist-server/chunk.js': 'fetch("https://oauth2.googleapis.com/token");\n',
+    'apps/desktop/.desktop-build/server/chunk.js': 'fetch("https://api.stripe.com/v1/charges");\n',
+    'src/providers.test.ts': 'const URL = "https://api.openai.com/v1";\n',
+    'src/providers.spec.ts': 'const URL = "https://api.sendgrid.com";\n',
+    'scripts/release.node-test.mjs': 'fetch("https://api.github.com/repos/o/r");\n',
+    'src/real.ts': 'export const clean = true;\n',
+  });
+  try {
+    assert.deepEqual(collectOpenLibsViolations(root), []);
+  } finally {
+    cleanup(workspace);
+  }
+});
+
 test('rust #[cfg(test)] blocks and exception markers are not production findings', () => {
   const { workspace, root } = createRepo('sdkwork-example', {
     'crates/app/src/oauth.rs': [
