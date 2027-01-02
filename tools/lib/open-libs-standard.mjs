@@ -35,6 +35,8 @@ export const PROVIDER_HOSTS = Object.freeze([
   'www.facebook.com',
   'facebook.com',
   'oauth2.googleapis.com',
+  'api.openai.com',
+  'api.anthropic.com',
   'texttospeech.googleapis.com',
   'accounts.google.com',
   'openidconnect.googleapis.com',
@@ -136,6 +138,7 @@ const GENERATED_FILE_PATTERN = /\.(?:generated|gen)\.[^/]+$/i;
 const TEST_FILE_PATTERN = /\.(?:test|spec|node-test)\.[^/]+$/i;
 
 const SKIP_DIRS = new Set([
+  '.artifacts',
   '.git', '.github', 'node_modules', 'target', 'target-win', 'dist', 'dist-server', 'build',
   '.desktop-build',
   'coverage', '.next', '.turbo', '.sdkwork', '.tmp', 'tmp', 'tests', 'test', 'testing', '__tests__',
