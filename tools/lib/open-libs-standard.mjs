@@ -148,6 +148,7 @@ export const PROVIDER_DEPENDENCIES = Object.freeze([
   'livekit-server-sdk',
   'opendal',
   'lettre',
+  'instant-acme',
   'aws-config',
   'aws-credential-types',
   'aws-sigv4',
