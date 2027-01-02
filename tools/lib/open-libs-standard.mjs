@@ -59,6 +59,8 @@ export const PROVIDER_HOSTS = Object.freeze([
   'accounts.google.com',
   'openidconnect.googleapis.com',
   'appleid.apple.com',
+  'api.push.apple.com',
+  'api.sandbox.push.apple.com',
   'open.douyin.com',
   'open.tiktokapis.com',
   'api.github.com',
