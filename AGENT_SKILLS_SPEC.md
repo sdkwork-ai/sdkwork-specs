@@ -2,7 +2,7 @@
 
 - Version: 1.2
 - Scope: every authored SDKWork module, repository root, and application root that stores agent skills, and every agent, agent runtime, harness, or CI job that exposes or reads them
-- Related: `SDKWORK_WORKSPACE_SPEC.md`, `COMPONENT_SPEC.md`, `AGENTS_SPEC.md`, `NAMING_SPEC.md`, `TEST_SPEC.md`, `DOCUMENTATION_SPEC.md`, `CODE_REVIEW_SPEC.md`, `GOVERNANCE_SPEC.md`, `DESTRUCTIVE_OPERATION_SPEC.md`, `SOUL.md`, `API_SPEC.md`, `APP_ACCESS_TOKEN_SPEC.md`, `AUTHORIZATION_STATE_SPEC.md`, `IAM_LOGIN_INTEGRATION_SPEC.md`, `IAM_SSO_SPEC.md`, `SECURITY_SPEC.md`, `PRIVACY_SPEC.md`, `SKILL_CAPABILITY_PROTOCOL_SPEC.md`, `APP_BUILTIN_SKILLS_SPEC.md`
+- Related: `SDKWORK_WORKSPACE_SPEC.md`, `COMPONENT_SPEC.md`, `AGENTS_SPEC.md`, `NAMING_SPEC.md`, `TEST_SPEC.md`, `DOCUMENTATION_SPEC.md`, `CODE_REVIEW_SPEC.md`, `GOVERNANCE_SPEC.md`, `DESTRUCTIVE_OPERATION_SPEC.md`, `SOUL.md`, `API_SPEC.md`, `APP_ACCESS_TOKEN_SPEC.md`, `AUTHORIZATION_STATE_SPEC.md`, `IAM_LOGIN_INTEGRATION_SPEC.md`, `IAM_SSO_SPEC.md`, `SECURITY_SPEC.md`, `PRIVACY_SPEC.md`, `SKILL_CAPABILITY_PROTOCOL_SPEC.md`, `SKILL_USER_SPEC.md`, `APP_BUILTIN_SKILLS_SPEC.md`
 
 This standard defines where an SDKWork agent skill is authored, what a skill package contains, how
 `SKILL.md` is written, how a skill is declared and discovered, how skill-authored work uses
@@ -77,6 +77,36 @@ Rules:
 - Generated SDK output, vendored upstream trees under `external/`, `third_party/`, or `vendor/`, and
   build output roots `MUST NOT` contain authored skills.
 
+## 2.1 Skill Granularity And Domain Lifecycle
+
+A skill is a domain workflow, not an API operation, a script, or a storage destination. Every skill adds
+catalog entry and preload surface, and splitting one domain across many micro-skills fragments the
+agent's understanding of that domain and inflates context.
+
+Rules:
+
+- A skill `MUST` own one complete user-visible domain job or lifecycle. Operations that act on the
+  same domain object and outcome family `MUST` live in one skill: create, read, search, list, update,
+  schedule, publish, archive, delete, personalize, engage, save, and do-not-save are phases or
+  branches of the owning domain skill, not separate skills.
+- A persistence destination (`save to the knowledge base`, `save to a file`, `do not persist`) `MUST`
+  be an explicit option or branch inside the domain skill. It `MUST NOT` be the reason to create a
+  sibling skill for the same domain object.
+- A skill `MAY` split from its domain only when the work has a genuinely different user-visible
+  outcome, a different role or authorization profile with independent risk (for example a reader
+  skill versus a newsroom editorial skill), no shared domain object or user intent, or a different
+  owning module or domain. Splitting by one operation, one script, one storage destination, or one
+  implementation step is forbidden.
+- A domain skill that composes another domain's capability `MUST` stay one package, name the primary
+  domain owner, bind the exact operations of both owners, and map the secondary contract itself
+  without forking the other owner's skill package (`SKILL_CAPABILITY_PROTOCOL_SPEC.md` section 1).
+- A skill `MUST NOT` be a one-operation skill or a single-branch wrapper of another skill. Where a
+  workflow spans phases, the entry skill routes all phases and keeps deep detail in `references/`
+  loaded on demand; it does not create one sibling skill per reference.
+- When adding or reviewing a skill, state the domain lifecycle it owns and the phases it covers. If
+  it covers one operation or one branch of an existing domain skill, merge it into that skill instead
+  of registering a new skill.
+
 ## 3. Skill Package Naming
 
 Rules:
@@ -86,8 +116,12 @@ Rules:
 - A skill name `MUST` be unique inside the owning repository or application across every module
   `skills/` directory. Ambiguous duplicates are a defect, not a specialization.
 - A skill name `MUST` state the user-visible object and outcome in plain domain terms, so a reader
-  can identify the work without knowing its owning package. `image-generation`, `image-editing`,
-  `knowledge-base-search`, and `content-publishing` are valid forms.
+  can identify the work without knowing its owning package. `image-generation`, `knowledge-base-search`,
+  `content-publishing`, and `news-management` are valid forms.
+- A skill name `MUST` name the domain outcome, not one operation, one script, or one persistence
+  destination. Names such as `news-knowledge-capture`, `news-save`, or `news-favorite` are too
+  granular for the news domain; `news-management` owns the lifecycle and its phases are branches
+  (`AGENT_SKILLS_SPEC.md` section 2.1).
 - A new or renamed skill `MUST` be provider-neutral. A provider, model, OEM brand, internal
   codename, or module token `MUST NOT` be used only to distinguish an equivalent implementation;
   that variation belongs in provider binding or configuration. A domain token `MAY` qualify a name
@@ -125,8 +159,10 @@ Rules:
 - `name` is required. It `MUST` equal the skill directory name.
 - `description` is required. It `MUST` be one line, at most 1024 characters, written in the third
   person, and `MUST` contain a `Use when` trigger sentence that states the situation and the outcome.
-- `license`, `allowed-tools`, `owner`, `module`, and `standards` are optional. `allowed-tools` is a
-  harness hint and carries no authority.
+- `license`, `allowed-tools`, `owner`, `module`, `standards`, and `user` are optional.
+  `allowed-tools` is a harness hint and carries no authority. `user` declares the configured
+  skill-user id the skill executes for, using the pattern of `SKILL_USER_SPEC.md` section 2; the
+  host resolves it and the value is never a capability input.
 - Frontmatter `MUST` use flat `key: value` scalars only. Nested maps, YAML lists, block scalars,
   anchors, and multi-line values are forbidden, so that every harness and validator reads the same
   fields.
@@ -150,7 +186,9 @@ Rules:
 - `SKILL.md` `MUST` stay at or below 500 lines and at or below 32 KiB. Frontmatter plus the level-1
   heading is what a harness may preload; the rest is loaded only after the skill triggers.
 - Detail that would exceed the limit `MUST` move into `references/`. Each referenced file `MUST` be
-  listed in `SKILL.md` with the condition that makes it worth reading.
+  listed in `SKILL.md` with the condition that makes it worth reading. A reference may cover one
+  lifecycle phase; that does not make the phase a separate skill, and one skill `MUST NOT` split
+  into sibling skills per reference.
 - `references/` holds prose and examples. It `MUST NOT` hold executable logic.
 - `scripts/` holds deterministic helpers only: same input, same output, no hidden state, no
   interactive credential flow, and no protected or credential-bearing network call. A public
@@ -303,6 +341,12 @@ Rules:
   credential, account, provider, anonymous route, or direct request.
 - A skill `MUST NOT` compute, supply, or alter the acting user, tenant, organization, app, or
   payer. It `MAY` display the usage and account summary returned by the runtime.
+- A skill that executes for a configured skill user declares it with the flat `user` frontmatter
+  scalar and follows `SKILL_USER_SPEC.md`. The host resolves that profile from its own user-private
+  configuration, reuses a matching application session, supports several profiles signed in at
+  once, and enforces the profile's exact capability allowlist. A missing, unbound, or unsigned
+  profile returns a typed outcome with a safe setup guide; the skill displays the guide and stops
+  dependent work.
 
 ### 10.2 Runtime Capability Authorization Requirement
 
@@ -314,6 +358,7 @@ or tool contract. A skill `MUST NOT` override the declaration.
 | `public` | No user session is required or used. The capability `MUST NOT` read or write user-owned data or attribute usage to a user. |
 | `optional-session` | The declared anonymous path is allowed without a session. When a valid application session is present, the runtime `MUST` use it without a separate prompt. An anonymous result `MUST NOT` contain user-owned data. |
 | `app-session` | An authenticated SDKWork/OEM application user principal is required, established by the live application session or a delegated grant under section 10.5. An API key, service account, public application access token, or cached profile is not a substitute. |
+| `backend-admin` | The verified application user principal must additionally hold current backend-admin authorization on the owning service for the exact operation, granted to the resolved skill user through the host allowlist (`SKILL_USER_SPEC.md`) or a delegated grant whose scope explicitly includes it. An `app-session`, reader permission, or role label alone is not sufficient; the host and service re-check current authority on every call. |
 
 Rules:
 
@@ -325,6 +370,13 @@ Rules:
   `APP_ACCESS_TOKEN_SPEC.md`.
 - The service still decides whether the authenticated principal is authorized. A declared
   requirement, a valid login, or a successful session refresh never grants permission by itself.
+- A backend-admin capability is exposed to a skill only through the `backend` surface of
+  `SKILL_CAPABILITY_PROTOCOL_SPEC.md`, with an exact operation grant in the skill-user profile.
+  The host `MUST` fail closed when it cannot verify backend authorization; an app-only profile
+  `MUST NOT` reach it, and a skill `MUST NOT` fall back to raw backend HTTP or an app endpoint.
+- A skill that includes editorial/backend-admin actions `MUST` separate them from reader actions
+  in its workflow and `MUST` obtain explicit user confirmation for publish, schedule, archive,
+  feature, moderation, trust/correction, and delete actions before dispatching them.
 
 ### 10.3 One Session Authority For Every Skill-Capable Agent
 
@@ -457,6 +509,29 @@ Rules:
   OAuth or API-key connections do not replace the application user session and `MUST NOT` cause a
   protected `app-session` capability to fall back to another credential.
 
+## 10.7 Skill User Profiles And Multi-User Sessions
+
+Rules:
+
+- Skill-user configuration, account binding, session storage, host-session reuse, OAuth reuse, and
+  the per-profile capability allowlist follow `SKILL_USER_SPEC.md`. The skill package declares the
+  required `user` id and exact capability references; it never owns configuration, login, or
+  session storage.
+- A matching already-authenticated host application session `MUST` be reused without another
+  login prompt. A host session that belongs to another account `MUST NOT` be substituted; the
+  profile's own session slot is used instead.
+- Several skill-user profiles `MAY` be signed in at the same time. Each invocation resolves one
+  profile from the skill declaration and the initiating execution context; a runtime `MUST NOT`
+  pick the first, last, most recent, or a fallback profile.
+- Every protected call passes the profile resolution, session principal check, profile capability
+  allowlist, and the service's own current authorization. Failure is typed and fails closed; no
+  call retries under another profile, an anonymous credential, or a service account.
+- Missing or unbound profiles return `context-required`; missing sessions return `auth-required`;
+  both include safe guide details. Tokens, authorization codes, cookies, and provider secrets never
+  enter a skill, model prompt, log, or artifact.
+- `tools/lib/skill-user-runtime.mjs` is the host-neutral reference implementation and
+  `tools/skill-user.mjs` its maintenance CLI; both are verified by `tools/skill-user.test.mjs`.
+
 ## 11. Verification
 
 Verify a repository or application root:
@@ -494,7 +569,8 @@ Exit code is `1` when any error is reported and `0` when only warnings are repor
 promotes warnings to errors; use it after a recorded migration window in `GOVERNANCE_SPEC.md` §3 has
 closed. `--json` prints the same result as machine-readable JSON.
 
-The package checker verifies structure and prohibited content, not authorization behavior. The
+The package checker verifies structure and prohibited content, not authorization behavior or
+granularity. Reviewers verify section 2.1 by reading the skill list, names, and descriptions; the
 session-reuse, delegated-grant, identity, and billing tests required by `TEST_SPEC.md` verify
 section 10 for every skill-capable runtime.
 
@@ -509,8 +585,13 @@ section 10 for every skill-capable runtime.
   standard.
 - [ ] Every skill directory name is lowercase kebab-case, at most 64 characters, and equals its
   frontmatter `name`.
+- [ ] No new skill is a one-operation skill or a single-branch wrapper of an existing domain skill;
+  a skill that composes another domain stays one package and maps the secondary contract itself.
 - [ ] Every new or renamed skill name states the user-visible outcome in provider-neutral terms;
   an OEM, provider, model, or internal codename is not used to duplicate an equivalent workflow.
+- [ ] A new skill owns a complete user-visible domain lifecycle; no two skills differ only by
+  operation, script, or persistence destination, and search/read/save/not-save/personalize/publish/
+  archive phases are branches of the owning domain skill (`AGENT_SKILLS_SPEC.md` section 2.1).
 - [ ] Every `SKILL.md` has flat frontmatter with `name` and a `Use when` description, plus the six
   required body sections.
 - [ ] Every `SKILL.md` is at or below 500 lines and 32 KiB, with detail moved into `references/`.
@@ -519,7 +600,8 @@ section 10 for every skill-capable runtime.
   artifacts, or product source.
 - [ ] No skill weakens a root spec, bypasses SDK generation, or removes a quality gate.
 - [ ] No skill implements login, token handling, account selection, or protected API calls outside
-  the runtime capability boundary.
+  the runtime capability boundary. Backend-admin editorial actions are reached only through the
+  `backend` capability surface with explicit per-operation skill-user grants and user confirmation.
 - [ ] Every skill script binds the owning module's generated app-api operation through
   `SKILL_CAPABILITY_PROTOCOL_SPEC.md`, ships its request-contract reference, and remains usable
   from its installed directory.
@@ -529,4 +611,7 @@ section 10 for every skill-capable runtime.
   tokens, and revoked or expired grants stop work without anonymous fallback.
 - [ ] User attribution and billing are server-derived, trace agent execution and root-task usage,
   and do not duplicate charges across retries or child agents.
+- [ ] A skill that runs for a configured user declares one flat `user` id, and the host resolves it
+  through `SKILL_USER_SPEC.md` with host-session reuse, per-profile OAuth sessions, concurrent
+  multi-user support, a missing-user guide, and an exact capability allowlist.
 - [ ] `node <sdkwork-specs>/tools/check-agent-skills.mjs --root .` passes.

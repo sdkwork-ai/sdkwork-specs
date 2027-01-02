@@ -348,3 +348,13 @@ Acceptance checklist:
 - [ ] Config, manifest, platform package metadata, and release files are secret-free.
 - [ ] First-screen performance budgets pass per target (mini-program subpackages, H5/Web entry graph, App startup assets) with lazy route/feature loading and no unopened heavy assets in the startup graph.
 - [ ] Verification evidence is recorded before completion.
+
+## Demo Modules
+
+Application roots of the uni-app architecture support independent feature demo packages under `APP_DEMO_SPEC.md`.
+
+- Demo package placement: `packages/sdkwork-<application-code>-uniapp-demo`.
+- Each demo feature declares one `demo.manifest.json` entry with a unique `app.demo.<app-suffix>.<feature>` route id, source entry, SDK operation list, runnable steps, and verification command.
+- Demo screens/routes are lazy-loaded, excluded from production defaults, and consume the application's injected SDK/port composition boundary only.
+- Feature demos can be inspected or validated individually with `node ../sdkwork-specs/tools/check-app-demo-standard.mjs --root <repo-root> --feature <feature-id>`.
+

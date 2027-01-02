@@ -240,3 +240,13 @@ Acceptance checklist:
 - [ ] Build output uses `dist/<profile>/<envAlias>/` and deploys to `<share>/web/static/` secret-free.
 - [ ] Pages meet the `static-web` entry budget with per-group script/CSS splitting, optimized media, hashed/precompressed assets, and CSP-compatible delivery.
 - [ ] Verification evidence is recorded before completion.
+
+## Demo Modules
+
+Application roots of the Static Web architecture support independent feature demo packages under `APP_DEMO_SPEC.md`.
+
+- Demo package placement: `pages/sdkwork-<application-code>-static-web-demo` or package `@sdkwork/<application-code>-static-web-demo`.
+- Each demo feature declares one `demo.manifest.json` entry with a unique `app.demo.<app-suffix>.<feature>` route id, source entry, SDK operation list, runnable steps, and verification command.
+- Demo screens/routes are lazy-loaded, excluded from production defaults, and consume the application's injected SDK/port composition boundary only.
+- Feature demos can be inspected or validated individually with `node ../sdkwork-specs/tools/check-app-demo-standard.mjs --root <repo-root> --feature <feature-id>`.
+

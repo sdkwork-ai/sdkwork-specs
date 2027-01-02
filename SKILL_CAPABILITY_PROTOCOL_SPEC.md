@@ -2,7 +2,7 @@
 
 - Version: 1.0
 - Scope: authored agent skills that invoke protected SDKWork domain capabilities through a runtime capability bridge, the hosts that execute those skills, and tools that scaffold skill packages
-- Related: `AGENT_SKILLS_SPEC.md`, `API_SPEC.md`, `SDK_SPEC.md`, `IAM_LOGIN_INTEGRATION_SPEC.md`, `AUTHORIZATION_STATE_SPEC.md`, `SECURITY_SPEC.md`, `PRIVACY_SPEC.md`, `TEST_SPEC.md`, `NAMING_SPEC.md`
+- Related: `AGENT_SKILLS_SPEC.md`, `SKILL_USER_SPEC.md`, `API_SPEC.md`, `SDK_SPEC.md`, `IAM_LOGIN_INTEGRATION_SPEC.md`, `AUTHORIZATION_STATE_SPEC.md`, `SECURITY_SPEC.md`, `PRIVACY_SPEC.md`, `TEST_SPEC.md`, `NAMING_SPEC.md`
 
 This standard defines how a skill script asks an agent runtime to invoke one typed
 application API operation without owning authentication, user identity, or a second
@@ -24,6 +24,12 @@ Rules:
   several domain capabilities into an application-specific workflow. That skill `MUST
   NOT` copy domain request mappings or scripts; it composes the owners' runtime
   capabilities.
+- A domain skill `MUST` bind the complete capability set for the lifecycle it claims
+  (`AGENT_SKILLS_SPEC.md` section 2.1), not one operation or one phase. When the user outcome
+  composes a second domain, the skill stays one package owned by the primary domain; it binds the
+  exact operations of both owners and maps the secondary contract itself without forking the other
+  owner's skill package. A persistence destination or saved/not-saved branch `MUST NOT` become a
+  separate skill.
 - The following ownership examples are normative:
 
 | User outcome | Owning module | Application SDK family |
@@ -32,6 +38,7 @@ Rules:
 | Video generation | `sdkwork-generations` | `@sdkwork/generations-app-sdk` |
 | Knowledge-base retrieval or article work | `sdkwork-knowledgebase` | `@sdkwork/knowledgebase-app-sdk` |
 | File search, upload, or download | `sdkwork-drive` | `@sdkwork/drive-app-sdk` |
+| News search, reading, personalization, engagement, editorial lifecycle, and optional knowledge-base persistence | `sdkwork-news` | `@sdkwork/news-app-sdk` (reader capabilities), `@sdkwork/news-backend-sdk` (editorial capabilities, `surface: "backend"`), and `@sdkwork/knowledgebase-app-sdk` (optional persistence branch) |
 
 - A skill package `MUST` be usable after installation from its own directory. It `MUST
   NOT` import authoring-repository source, generated SDK files, or an undeclared
@@ -82,7 +89,15 @@ Rules:
   speaks only the JSON protocol in this standard.
 - The runtime `MUST` limit the bridge to operations registered for the current
   application and its available capabilities. An unregistered target is rejected before
-  any business request is sent.
+  any business request is sent. Each supported surface is registered separately; an
+  operation registered on the `app` surface is not reachable through a `backend` target,
+  and a backend operation requires the resolved skill user's explicit backend capability
+  grant.
+- Before dispatch, the host `MUST` resolve the skill user declared by the running skill
+  (`SKILL_USER_SPEC.md`), bind it to that profile's verified session (reusing a matching host
+  session where allowed), and enforce the profile's exact capability allowlist. This resolution is
+  host state; a request `MUST NOT` carry a skill-user id, account, or other identity selector.
+  A missing, unbound, or unsigned profile returns the typed outcomes of section 4.1.
 
 ## 3. Request Contract
 
@@ -104,12 +119,18 @@ and unsupported protocol versions.
 | Field | Rule |
 | --- | --- |
 | `sdk` | The exact generated SDK package name, for example `@sdkwork/generations-app-sdk`. It is not aliased or resolved from a short display name. |
-| `surface` | The literal string `app`. Version 1.0 exposes only application user capabilities, not backend-admin or internal surfaces. |
+| `surface` | `"app"` for an application user capability or `"backend"` for a backend-admin capability. A backend target `MUST` be explicitly registered by the host and granted to the resolved skill user (`SKILL_USER_SPEC.md`); the host `MUST NOT` dispatch it under an app-only profile or session, and a bridge that does not implement it `MUST` reject it as `invalid-input` without fallback. |
 | `operationId` | The exact `operationId` declared by the owning API and present in the generated SDK, for example `generations.images.textToImage`. |
 
 The bridge `MUST` resolve these three fields to one generated SDK operation. It `MUST
 NOT` accept a URL, HTTP method, arbitrary SDK method, service account, or unlisted
 operation in their place.
+
+A `backend` target names the exact generated backend-admin SDK package (for example
+`@sdkwork/news-backend-sdk`) and an `operationId` declared by that backend API. The host
+`MUST` verify the skill user's current backend-admin authorization with the owning
+service on every call; a valid application user session alone `MUST NOT` satisfy a
+backend capability, and `target.surface` `MUST NOT` upgrade authority by itself.
 
 ### 3.2 Input Buckets
 
@@ -210,9 +231,9 @@ Rules:
 | Status | Meaning |
 | --- | --- |
 | `ok` | The operation completed and `result` is present. |
-| `auth-required` | The current user has no usable application session. The runtime owns the existing sign-in surface; the script stops dependent work. |
+| `auth-required` | The resolved skill user or current user has no usable application session, including a missing per-profile session (`skill_user.session_required`). The runtime owns the existing sign-in surface; the script stops dependent work. |
 | `consent-required` | A user authorization or additional consent is required. The runtime owns that interaction. |
-| `context-required` | The app has no unambiguous user, login, organization, or account context. The runtime owns selection. |
+| `context-required` | The app has no unambiguous user, login, organization, or account context, or the declared skill user is absent, unbound, or ambiguous (`SKILL_USER_SPEC.md` section 8). The runtime owns selection and returns a safe configuration guide when the profile is missing. |
 | `grant-invalid` | A delegated grant is missing, expired, revoked, or outside the current authority. The task pauses or stops; it does not refresh as an interactive token. |
 | `permission-denied` | The authenticated principal lacks current permission, scope, membership, or entitlement. |
 | `insufficient-balance` | The verified payer cannot fund the action. This is distinct from sign-in and permission. |
@@ -226,6 +247,13 @@ Rules:
 
 An unknown status is not `ok`. A script `MUST` treat it as `failed` with a protocol
 error; it `MUST NOT` guess that the operation succeeded.
+
+An authorization outcome for a declared skill user `SHOULD` carry the safe `details`
+`skillUser`, `configPath`, and `guide` references defined by `SKILL_USER_SPEC.md` section 8.
+The script passes those details through unchanged so the skill can display the configuration
+guide, and `MUST NOT` add a credential, account switch, or fallback request. A
+`permission-denied` outcome for `skill_user.capability_not_granted` is permanent until the host
+configuration changes; the script `MUST NOT` retry it as-is or through another profile.
 
 ## 5. Process And Script Contract
 
@@ -270,7 +298,9 @@ A skill that ships capability scripts under this standard `MUST` include
 `references/request-contract.md` containing:
 
 1. the scripts and the JSON input each accepts;
-2. every `target.sdk`, `target.operationId`, and whether it is a read or a side effect;
+2. every `target.sdk`, `target.operationId`, and whether it is a read or a side effect, covering
+   every phase and optional branch of the lifecycle the skill claims, including a composed
+   secondary-domain persistence branch;
 3. the input mapping from skill fields to generated SDK `path`, `query`, and `body`
    parameters, including defaults and validation;
 4. the idempotency rule for every side-effecting operation;
@@ -329,10 +359,20 @@ The package checker verifies placement, structure, naming, and prohibited conten
 capability-owning repository `MUST` also test its scripts with a compliant bridge
 stub or real runtime bridge:
 
-- the exact `target` and `input` sent for each operation;
+- the exact `target` and `input` sent for each operation, for every lifecycle phase and optional
+  save/not-save branch;
+- one domain skill covers its lifecycle (no per-operation, per-script, or per-destination sibling
+  skill), and the skill's declared capability set matches the phases it claims;
 - one create call, same idempotency key across retries, and polling by resource id;
 - each mapped status, including sign-in required, grant invalid, permission denied,
   insufficient balance, quota exceeded, rate-limited, and unavailable;
+- skill-user resolution: reuse of a matching host session, a missing profile returning
+  `context-required` with the guide, an unsigned profile returning `auth-required`, an unlisted
+  capability returning `permission-denied`, and two concurrently signed-in profiles staying
+  isolated (`SKILL_USER_SPEC.md` section 9);
+- a `backend` target denied for an app-only profile or ungranted backend capability, an
+  implemented backend target dispatched with the verified backend-admin session, and no fallback
+  from backend to app or raw HTTP when the host does not implement the backend surface;
 - no credentials, identity selectors, raw HTTP headers, or endpoint overrides in script
   input, output, or bridge request;
 - the bridge-unavailable path still producing a valid response envelope;

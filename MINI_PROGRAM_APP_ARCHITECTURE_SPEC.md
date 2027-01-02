@@ -396,3 +396,13 @@ Acceptance checklist:
 - [ ] Route ids align with other client architectures where workflows match.
 - [ ] Config, manifest, platform package metadata, and release files are secret-free.
 - [ ] Verification evidence is recorded before completion.
+
+## Demo Modules
+
+Application roots of the Mini program architecture support independent feature demo packages under `APP_DEMO_SPEC.md`.
+
+- Demo package placement: `packages/sdkwork-<application-code>-mp-demo` (`@sdkwork/<application-code>-mp-demo`).
+- Each demo feature declares one `demo.manifest.json` entry with a unique `app.demo.<app-suffix>.<feature>` route id, source entry, SDK operation list, runnable steps, and verification command.
+- Demo screens/routes are lazy-loaded, excluded from production defaults, and consume the application's injected SDK/port composition boundary only.
+- Feature demos can be inspected or validated individually with `node ../sdkwork-specs/tools/check-app-demo-standard.mjs --root <repo-root> --feature <feature-id>`.
+

@@ -778,3 +778,13 @@ Acceptance checklist:
 - [ ] Tablet-enabled roots provide `specs/tablet-adaptation.spec.json` and pass the `APP_PAD_ARCHITECTURE_SPEC.md` section 5 adaptation contract.
 - [ ] The first route meets the `web-desktop` entry budget; every route is a dynamic import boundary; the entry graph contains no forbidden heavy/admin/editor/chart/PDF modules; the build fails on static chunk cycles and passes the bundle budget gate.
 - [ ] Verification evidence is recorded in the application PR or change note.
+
+## Demo Modules
+
+Application roots of the PC architecture support independent feature demo packages under `APP_DEMO_SPEC.md`.
+
+- Demo package placement: `packages/sdkwork-<application-code>-pc-demo` (`@sdkwork/<application-code>-pc-demo`).
+- Each demo feature declares one `demo.manifest.json` entry with a unique `app.demo.<app-suffix>.<feature>` route id, source entry, SDK operation list, runnable steps, and verification command.
+- Demo screens/routes are lazy-loaded, excluded from production defaults, and consume the application's injected SDK/port composition boundary only.
+- Feature demos can be inspected or validated individually with `node ../sdkwork-specs/tools/check-app-demo-standard.mjs --root <repo-root> --feature <feature-id>`.
+

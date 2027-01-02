@@ -483,3 +483,13 @@ Rules:
 - A product `MUST` choose one source root per target. Running a uni-app x App build does not create a native mobile root, and running a Web build does not create an `h5` root.
 - A uni-app x root and a native root may coexist for the same product only when each target has one authority and cross-root route ids, SDK surfaces, and i18n keys align.
 - DCloud has announced the end of uni-app App-platform maintenance in 2027 and positions `vapor` as the successor path. New App-first products should choose `uniappx` unless an existing dependency or plugin blocks it, and that blocker is recorded in the root's decision record.
+
+## Demo Modules
+
+Application roots of the uni-app x architecture support independent feature demo packages under `APP_DEMO_SPEC.md`.
+
+- Demo package placement: `packages/sdkwork-<application-code>-uniappx-demo`.
+- Each demo feature declares one `demo.manifest.json` entry with a unique `app.demo.<app-suffix>.<feature>` route id, source entry, SDK operation list, runnable steps, and verification command.
+- Demo screens/routes are lazy-loaded, excluded from production defaults, and consume the application's injected SDK/port composition boundary only.
+- Feature demos can be inspected or validated individually with `node ../sdkwork-specs/tools/check-app-demo-standard.mjs --root <repo-root> --feature <feature-id>`.
+

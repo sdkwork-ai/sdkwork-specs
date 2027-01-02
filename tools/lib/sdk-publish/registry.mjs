@@ -93,6 +93,26 @@ export function fetchPackument(name, { fresh = false } = {}) {
 }
 
 /**
+ * Published versions and the current latest dist-tag for a package.
+ *
+ * Release automation uses this once per package to choose an immutable version
+ * that is strictly ahead of the registry baseline. The default is a fresh read
+ * because a cached packument from an earlier release must never decide whether
+ * another package version may be reused.
+ *
+ * @param {string} name
+ * @param {{ fresh?: boolean }} [options]
+ * @returns {Promise<{ versions: string[], latest: string | null }>}
+ */
+export async function publishedVersionInfo(name, { fresh = true } = {}) {
+  const packument = await fetchPackument(name, { fresh });
+  return {
+    versions: Object.keys(packument?.versions ?? {}),
+    latest: packument?.['dist-tags']?.latest ?? null,
+  };
+}
+
+/**
  * Clear the packument cache (used by tests).
  */
 export function clearPackumentCache() {

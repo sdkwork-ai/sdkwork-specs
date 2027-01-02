@@ -332,3 +332,10 @@ Rules:
 - [ ] No raw HTTP or manual auth headers in business UI modules.
 - [ ] Standalone/cloud differences and runtime-target differences are isolated in bootstrap.
 - [ ] Tests cover service contract and module integration.
+
+## Demo Modules And Feature Demonstrations
+
+Every application root may include an independent demo package/module defined by `APP_DEMO_SPEC.md` and `schemas/sdkwork.app.demo.schema.v1.json`.
+Demos are lazy-loaded, production-disabled by default, consume injected SDK/port boundaries, and declare one manifest feature entry per capability so each function can be demonstrated and verified one by one.
+Use `tools/check-app-demo-standard.mjs --root <repo-root> [--feature <feature-id>] [--list-features]` to validate manifests and inspect individual features.
+

@@ -26,6 +26,11 @@ import {
 } from '../registry.mjs';
 import { readPackageTarball } from '../tar.mjs';
 import { findExtensionlessDtsSpecifiers } from '../dts-normalize.mjs';
+import {
+  buildComposedReleaseArtifacts,
+  prepareComposedReleasePackageJson,
+  requiresComposedReleaseBuild,
+} from '../composed-release.mjs';
 
 export const language = 'typescript';
 export const registry = 'npm';
@@ -81,6 +86,9 @@ export function detect(familyRoot, manifest) {
 export function build(pkgPath, { skipBuild }) {
   if (skipBuild) return { ok: true, detail: 'skipped build' };
   const pkg = readJson(path.join(pkgPath, 'package.json')) ?? {};
+  if (requiresComposedReleaseBuild(pkg)) {
+    return { ok: true, detail: 'composed release build runs during packaging' };
+  }
   const hasBuildScript = pkg.scripts && typeof pkg.scripts.build === 'string';
   if (!hasBuildScript) return { ok: true, detail: 'no build script' };
 
@@ -120,17 +128,46 @@ export function bumpPackageVersion(pkgPath, level) {
  * @returns {{ ok: true, tarballPath: string, packDir: string } | { ok: false, detail: string }}
  */
 export function pack(pkgPath) {
-  const packDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sdkwork-pack-'));
-  const r = runCommand('pnpm', ['pack', '--pack-destination', packDir], { cwd: pkgPath, stdio: 'pipe' });
-  if (r.error || r.status !== 0) {
-    const tail = `${r.stdout ?? ''}\n${r.stderr ?? ''}`.trim().split(/\r?\n/).slice(-8).join('\n');
-    return { ok: false, detail: `pnpm pack failed (status ${r.status ?? 'null'})${tail ? `: ${tail}` : ''}` };
+  const packageJsonPath = path.join(pkgPath, 'package.json');
+  const sourcePackage = readJson(packageJsonPath);
+  const needsReleaseBuild = sourcePackage !== null && requiresComposedReleaseBuild(sourcePackage);
+  let originalPackageJson = null;
+  try {
+    if (needsReleaseBuild) {
+      const built = buildComposedReleaseArtifacts(pkgPath);
+      if (!built.ok) {
+        return { ok: false, detail: `composed release build failed: ${built.detail}` };
+      }
+      originalPackageJson = fs.readFileSync(packageJsonPath, 'utf8');
+      const releasePackage = prepareComposedReleasePackageJson(sourcePackage);
+      fs.writeFileSync(packageJsonPath, JSON.stringify(releasePackage, null, 2) + '\n', 'utf8');
+    }
+
+    const packDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sdkwork-pack-'));
+    const r = runCommand('pnpm', ['pack', '--pack-destination', packDir], {
+      cwd: pkgPath,
+      stdio: 'pipe',
+      // The composed release builder already emitted dist. Do not let a package
+      // lifecycle script overwrite the release package.json or rebuild stale
+      // entrypoints after it has been staged for packing.
+      env: needsReleaseBuild ? { npm_config_ignore_scripts: 'true' } : undefined,
+    });
+    if (r.error || r.status !== 0) {
+      const tail = `${r.stdout ?? ''}\n${r.stderr ?? ''}`.trim().split(/\r?\n/).slice(-8).join('\n');
+      try { fs.rmSync(packDir, { recursive: true, force: true }); } catch { /* ignore */ }
+      return { ok: false, detail: `pnpm pack failed (status ${r.status ?? 'null'})${tail ? `: ${tail}` : ''}` };
+    }
+    const tarballs = fs.readdirSync(packDir).filter((name) => name.endsWith('.tgz'));
+    if (tarballs.length === 0) {
+      try { fs.rmSync(packDir, { recursive: true, force: true }); } catch { /* ignore */ }
+      return { ok: false, detail: 'pnpm pack produced no tarball' };
+    }
+    return { ok: true, tarballPath: path.join(packDir, tarballs[0]), packDir };
+  } finally {
+    if (originalPackageJson !== null) {
+      fs.writeFileSync(packageJsonPath, originalPackageJson, 'utf8');
+    }
   }
-  const tarballs = fs.readdirSync(packDir).filter((name) => name.endsWith('.tgz'));
-  if (tarballs.length === 0) {
-    return { ok: false, detail: 'pnpm pack produced no tarball' };
-  }
-  return { ok: true, tarballPath: path.join(packDir, tarballs[0]), packDir };
 }
 
 /** @param {string} packDir */

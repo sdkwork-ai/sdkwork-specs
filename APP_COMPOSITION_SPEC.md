@@ -140,3 +140,10 @@ Acceptance:
 - [ ] Route registry uniqueness is verified before dependency routes are mounted
 - [ ] Cross-repository imports use workspace package names and public exports only
 - [ ] Consumed sibling packages self-declare direct third-party dependencies
+
+## Demo Modules And Feature Demonstrations
+
+Every composition root may include an independent demo package/module defined by `APP_DEMO_SPEC.md` and `schemas/sdkwork.app.demo.schema.v1.json`.
+Demos are lazy-loaded, production-disabled by default, consume injected SDK/port boundaries, and declare one manifest feature entry per capability so each function can be demonstrated and verified one by one.
+Use `tools/check-app-demo-standard.mjs --root <repo-root> [--feature <feature-id>] [--list-features]` to validate manifests and inspect individual features.
+

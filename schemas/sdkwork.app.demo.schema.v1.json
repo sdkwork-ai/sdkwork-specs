@@ -1,0 +1,114 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sdkwork.com/schemas/sdkwork.app.demo.schema.v1.json",
+  "title": "SDKWork Application Demo Manifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "kind",
+    "applicationKey",
+    "architecture",
+    "appType",
+    "runtimeTarget",
+    "packageName",
+    "packagePath",
+    "routeNamespace",
+    "entry",
+    "enabledByDefaultIn",
+    "features"
+  ],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "kind": { "const": "sdkwork.app.demo" },
+    "applicationKey": { "type": "string", "minLength": 1 },
+    "architecture": {
+      "type": "string",
+      "enum": [
+        "pc",
+        "pad",
+        "h5",
+        "static-web",
+        "flutter-mobile",
+        "mini-program",
+        "android-mobile",
+        "ios-mobile",
+        "harmony-mobile",
+        "uniapp",
+        "uniappx",
+        "unity",
+        "desktop",
+        "server",
+        "api"
+      ]
+    },
+    "appType": {
+      "type": "string",
+      "enum": [
+        "NONE",
+        "SDK",
+        "PPT",
+        "APP_HTML",
+        "APP_VUE",
+        "APP_FLUTTER",
+        "APP_UNIAPP",
+        "APP_REACT",
+        "APP_UNITY",
+        "APP_HARMONY",
+        "VIDEO",
+        "POSTER"
+      ]
+    },
+    "runtimeTarget": { "type": "string", "minLength": 1 },
+    "packageName": { "type": "string", "minLength": 1 },
+    "packagePath": { "type": "string", "minLength": 1 },
+    "routeNamespace": { "type": "string", "pattern": "^app\\.demo\\.[a-z0-9-]+$" },
+    "entry": { "type": "string", "minLength": 1 },
+    "enabledByDefaultIn": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": ["development", "test", "staging", "demo", "production"]
+      },
+      "uniqueItems": true
+    },
+    "features": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "title",
+          "description",
+          "routeId",
+          "capability",
+          "sdkOperations",
+          "entry",
+          "steps",
+          "verification"
+        ],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" },
+          "title": { "type": "string", "minLength": 1 },
+          "description": { "type": "string", "minLength": 1 },
+          "routeId": { "type": "string", "pattern": "^app\\.demo\\.[a-z0-9-]+\\.[a-z0-9]+(?:-[a-z0-9]+)*$" },
+          "capability": { "type": "string", "minLength": 1 },
+          "sdkOperations": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "entry": { "type": "string", "minLength": 1 },
+          "steps": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "verification": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  }
+}

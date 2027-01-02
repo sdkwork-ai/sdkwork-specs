@@ -880,3 +880,13 @@ Acceptance checklist:
 - [ ] Release metadata, screenshots, checksums, signing references, SBOM/provenance, and package artifacts are validated.
 - [ ] The H5 main shell meets `web-mobile`, dedicated transaction entries meet `transactional` without preloading console/framework chunks, every route/runtime is lazily loaded, and the HTML/boot/asset-delivery budget gates pass.
 - [ ] Verification evidence is recorded in the application PR or change note.
+
+## Demo Modules
+
+Application roots of the H5 architecture support independent feature demo packages under `APP_DEMO_SPEC.md`.
+
+- Demo package placement: `packages/sdkwork-<application-code>-h5-demo` (`@sdkwork/<application-code>-h5-demo`).
+- Each demo feature declares one `demo.manifest.json` entry with a unique `app.demo.<app-suffix>.<feature>` route id, source entry, SDK operation list, runnable steps, and verification command.
+- Demo screens/routes are lazy-loaded, excluded from production defaults, and consume the application's injected SDK/port composition boundary only.
+- Feature demos can be inspected or validated individually with `node ../sdkwork-specs/tools/check-app-demo-standard.mjs --root <repo-root> --feature <feature-id>`.
+

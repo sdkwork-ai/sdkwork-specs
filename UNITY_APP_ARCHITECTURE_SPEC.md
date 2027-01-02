@@ -342,3 +342,13 @@ Acceptance checklist:
 - [ ] Config, manifest, and release metadata are separated and secret-free.
 - [ ] Bootstrap scene is minimal; unopened feature/asset bundles load on demand; release stripping/compression and startup/scene-load/frame evidence are recorded.
 - [ ] Unity edit-mode/play-mode tests or batch-mode equivalents pass for touched packages.
+
+## Demo Modules
+
+Application roots of the Unity architecture support independent feature demo packages under `APP_DEMO_SPEC.md`.
+
+- Demo package placement: `Packages/com.sdkwork.<application-code>-unity-demo` UPM package.
+- Each demo feature declares one `demo.manifest.json` entry with a unique `app.demo.<app-suffix>.<feature>` route id, source entry, SDK operation list, runnable steps, and verification command.
+- Demo screens/routes are lazy-loaded, excluded from production defaults, and consume the application's injected SDK/port composition boundary only.
+- Feature demos can be inspected or validated individually with `node ../sdkwork-specs/tools/check-app-demo-standard.mjs --root <repo-root> --feature <feature-id>`.
+

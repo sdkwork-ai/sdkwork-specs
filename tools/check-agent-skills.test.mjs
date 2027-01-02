@@ -327,3 +327,13 @@ test('requires a request-contract reference for a skill that ships the capabilit
   fs.writeFileSync(path.join(directory, 'image-generation', 'references', 'request-contract.md'), '# Request Contract\n');
   assert.deepEqual(validateAgentSkills(root), []);
 });
+
+test('accepts and validates a declared skill user', () => {
+  const root = temporaryDirectory();
+  addSkill(root, 'news-knowledge-capture', { extraFrontmatter: 'user: content-operator' });
+  assert.deepEqual(validateAgentSkills(root), []);
+
+  const invalid = temporaryDirectory();
+  addSkill(invalid, 'news-knowledge-capture', { extraFrontmatter: 'user: Content Operator' });
+  assert.ok(kinds(invalid).includes('invalid-skill-user'));
+});

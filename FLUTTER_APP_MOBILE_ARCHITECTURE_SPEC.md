@@ -533,3 +533,13 @@ Acceptance checklist:
       the self-signed development path is host-scoped and logged.
 - [ ] First-screen startup graph excludes unopened feature assets; heavy features use deferred components/lazy routes; first-frame/transition/jank evidence is recorded on the device baseline.
 - [ ] Flutter analyze/test/build or package equivalents pass for touched packages.
+
+## Demo Modules
+
+Application roots of the Flutter mobile architecture support independent feature demo packages under `APP_DEMO_SPEC.md`.
+
+- Demo package placement: `packages/sdkwork_<application_code>_flutter_mobile_demo` (`sdkwork_<application_code>_flutter_mobile_demo`).
+- Each demo feature declares one `demo.manifest.json` entry with a unique `app.demo.<app-suffix>.<feature>` route id, source entry, SDK operation list, runnable steps, and verification command.
+- Demo screens/routes are lazy-loaded, excluded from production defaults, and consume the application's injected SDK/port composition boundary only.
+- Feature demos can be inspected or validated individually with `node ../sdkwork-specs/tools/check-app-demo-standard.mjs --root <repo-root> --feature <feature-id>`.
+

@@ -43,6 +43,8 @@ import { matchesRepoSelection } from './lib/repo-selection.mjs';
 import { buildPublishPlan, resolveItemPackage } from './lib/sdk-publish/publish-plan.mjs';
 import { getPublisher } from './lib/sdk-publish/publisher-registry.mjs';
 import { checkRemoteVersion } from './lib/sdk-publish/version-check.mjs';
+import { publishedVersionInfo } from './lib/sdk-publish/registry.mjs';
+import { resolveAutomaticVersion } from './lib/sdk-publish/auto-version.mjs';
 import { ReportBuilder } from './lib/sdk-publish/report.mjs';
 import { normalizeDtsSpecifiersInTarball } from './lib/sdk-publish/dts-normalize.mjs';
 import { isPreRelease, toDisplayPath } from './lib/sdk-publish/util.mjs';
@@ -90,7 +92,7 @@ function parseCli(argv) {
     allowPreRelease: false,
     skipStandardCheck: false,
     verifyInstall: false,
-    bump: null,
+    bump: 'auto',
     report: null,
     help: false,
   };
@@ -115,6 +117,10 @@ function parseCli(argv) {
     }
     if (arg === '--allow-pre-release') {
       options.allowPreRelease = true;
+      continue;
+    }
+    if (arg === '--no-bump') {
+      options.bump = 'none';
       continue;
     }
     if (arg === '--skip-standard-check') {
@@ -213,7 +219,15 @@ Options:
   --allow-pre-release           allow publishing 0.x / -rc / -beta versions
   --skip-standard-check         skip pre-publish check-sdk-standard gate
   --verify-install              after publish, run a fresh npm install smoke test
-  --bump <patch|minor|major>    bump version before publishing (writes package.json)
+  --bump <mode>                 version policy before publishing:
+                                  auto (default): for npm TypeScript SDKs, keep an
+                                  unpublished local version when it is newer than the
+                                  registry, otherwise bump patch until the version is
+                                  unpublished; closure dependencies keep their version
+                                  unless they are not yet published
+                                  patch|minor|major: bump every plan package once
+                                  none: never bump; skip versions already on the registry
+  --no-bump                     alias for --bump none
   --report <path>               write JSON report to this path
   --help, -h                    show usage
 
@@ -258,6 +272,49 @@ function runStandardCheck(workspace) {
 }
 
 /**
+ * Ensure the SDK documentation set is complete and synchronized before any
+ * package is built or published. A stale generated guide or capability index
+ * must not ship beside a new package version.
+ *
+ * @param {string} workspace
+ * @returns {boolean}
+ */
+function runDocsGate(workspace) {
+  const checkScript = path.join(SPECS_ROOT, 'tools', 'check-sdk-docs-standard.mjs');
+  const syncScript = path.join(SPECS_ROOT, 'tools', 'sync-sdk-docs.mjs');
+  const check = () => spawnSync(process.execPath, [checkScript, '--workspace', workspace], {
+    stdio: 'inherit',
+    env: process.env,
+  });
+
+  console.log('Checking SDK documentation...');
+  let result = check();
+  if (result.error) {
+    console.error(`SDK documentation check failed to start: ${result.error.message}`);
+    return false;
+  }
+  if (result.status === 0) return true;
+
+  console.log('SDK documentation is stale or incomplete; syncing before publish...');
+  const sync = spawnSync(process.execPath, [syncScript, '--workspace', workspace, '--apply'], {
+    stdio: 'inherit',
+    env: process.env,
+  });
+  if (sync.error || sync.status !== 0) {
+    console.error(`SDK documentation sync failed${sync.error ? `: ${sync.error.message}` : ''}.`);
+    return false;
+  }
+
+  console.log('Re-checking SDK documentation...');
+  result = check();
+  if (result.error) {
+    console.error(`SDK documentation re-check failed to start: ${result.error.message}`);
+    return false;
+  }
+  return result.status === 0;
+}
+
+/**
  * @param {object} item
  * @param {object} opts
  * @returns {boolean}
@@ -293,8 +350,8 @@ export async function main(argv = process.argv.slice(2)) {
     console.error(`supported: ${PUBLISH_SCOPES.join(', ')}`);
     process.exit(2);
   }
-  if (opts.bump && !['patch', 'minor', 'major'].includes(opts.bump)) {
-    console.error(`invalid --bump value: ${opts.bump} (must be patch|minor|major)`);
+  if (opts.bump && !['auto', 'none', 'patch', 'minor', 'major'].includes(opts.bump)) {
+    console.error(`invalid --bump value: ${opts.bump} (must be auto|none|patch|minor|major)`);
     process.exit(2);
   }
 
@@ -394,6 +451,11 @@ export async function main(argv = process.argv.slice(2)) {
     process.exit(0);
   }
 
+  if (!opts.dryRun && !runDocsGate(workspace)) {
+    console.error('Aborting publish: SDK documentation is incomplete or stale.');
+    process.exit(1);
+  }
+
   if (!opts.skipStandardCheck && !opts.dryRun) {
     if (!runStandardCheck(workspace)) {
       console.error('Aborting publish: check-sdk-standard failed.');
@@ -454,8 +516,77 @@ async function processOne(item, opts, report, plannedVersions) {
   console.log(`  package: ${packageName}@${detectedVersion} (${kind})`);
 
   let version = detectedVersion;
-  if (opts.bump) {
-    if (typeof publisher.bumpPackageVersion !== 'function') {
+  let remoteProbe = null;
+  const supportsBump = typeof publisher.bumpPackageVersion === 'function';
+
+  // Validate credentials before changing any manifest. A failed or unauthenticated
+  // run must not leave a version bump behind without a published package.
+  if (!publisher.hasCredentials(process.env) && !opts.dryRun) {
+    report.add(makeItem(item, packageName, version, 'skipped', `missing credential: ${publisher.credentialName()}`, 0));
+    console.log(`  skipped: missing credential (${publisher.credentialName()})`);
+    return;
+  }
+
+  if (opts.bump === 'auto') {
+    // Automatic bumping applies to the npm TypeScript publisher. Other registries
+    // keep the idempotent "skip an existing version" behavior unless the caller
+    // selects an explicit bump level.
+    if (item.language === 'typescript' && supportsBump) {
+      let remoteInfo;
+      try {
+        remoteInfo = await publishedVersionInfo(packageName);
+      } catch (err) {
+        const reason = `automatic version resolution failed: ${err?.message || err}`;
+        report.add(makeItem(item, packageName, version, 'failed', reason, 0));
+        console.log(`  failed: ${reason}`);
+        return;
+      }
+
+      if (kind === 'dependency') {
+        // Closure dependencies are publish prerequisites, not selected release
+        // targets. Publish their current version when needed, but do not churn a
+        // new common-library release on every SDK release.
+        if (remoteInfo.versions.includes(version)) {
+          report.add(makeItem(item, packageName, version, 'skipped', `already published on ${publisher.registry}`, 0));
+          console.log(`  skipped: ${version} already published on ${publisher.registry}`);
+          return;
+        }
+        remoteProbe = { exists: false };
+      } else {
+        const next = resolveAutomaticVersion({
+          currentVersion: version,
+          latestVersion: remoteInfo.latest,
+          publishedVersions: remoteInfo.versions,
+        });
+        if (next.bumped) {
+          if (opts.dryRun) {
+            version = next.version;
+            console.log(`  bump:    ${detectedVersion} → ${version} (auto; dry-run)`);
+          } else {
+            let bumpResult = { ok: true };
+            while (version !== next.version) {
+              bumpResult = publisher.bumpPackageVersion(packagePath, 'patch');
+              if (!bumpResult.ok) break;
+              if (!bumpResult.version || bumpResult.version === version) {
+                bumpResult = { ok: false, detail: 'version bump did not advance package.json' };
+                break;
+              }
+              version = bumpResult.version;
+            }
+            if (!bumpResult.ok) {
+              report.add(makeItem(item, packageName, version, 'failed', bumpResult.detail, 0));
+              console.log(`  failed: bump failed: ${bumpResult.detail}`);
+              return;
+            }
+            console.log(`  bumped:  ${detectedVersion} → ${version} (auto)`);
+          }
+        }
+        // The resolver selected a version that is not present in the registry.
+        remoteProbe = { exists: false };
+      }
+    }
+  } else if (['patch', 'minor', 'major'].includes(opts.bump)) {
+    if (!supportsBump) {
       report.add(makeItem(item, packageName, version, 'failed', `publisher does not support --bump (${item.language})`, 0));
       console.log(`  failed: --bump not supported for ${item.language}`);
       return;
@@ -470,19 +601,17 @@ async function processOne(item, opts, report, plannedVersions) {
     console.log(`  bumped:  ${detectedVersion} → ${version}`);
   }
 
+  // Later packages in the same plan resolve workspace dependencies against this
+  // map. It must track a version bumped earlier in this run.
+  if (plannedVersions.has(packageName)) plannedVersions.set(packageName, version);
+
   if (!opts.allowPreRelease && isPreRelease(version)) {
     report.add(makeItem(item, packageName, version, 'skipped', 'pre-release version (use --allow-pre-release)', 0));
     console.log('  skipped: pre-release version');
     return;
   }
 
-  if (!publisher.hasCredentials(process.env) && !opts.dryRun) {
-    report.add(makeItem(item, packageName, version, 'skipped', `missing credential: ${publisher.credentialName()}`, 0));
-    console.log(`  skipped: missing credential (${publisher.credentialName()})`);
-    return;
-  }
-
-  const probe = await checkRemoteVersion(item.language, packageName, version, {
+  const probe = remoteProbe ?? await checkRemoteVersion(item.language, packageName, version, {
     repoUrl: detected.repoUrl,
   });
   if (probe.exists === true) {

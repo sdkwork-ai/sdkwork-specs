@@ -264,3 +264,10 @@ Rules:
 - **AGENTS.md propagation**: the performance discipline is propagated mechanically into every repository root and nested application/module `AGENTS.md` as the `SDKWORK-APP-PERFORMANCE-STANDARD` managed block. Only `tools/sync-agent-app-performance-standard.mjs` edits that block; do not hand-edit it locally. Refresh the workspace with `node <sdkwork-specs>/tools/sync-agent-app-performance-standard.mjs --workspace <workspace-root> --recursive --apply`, and verify with `--recursive --check`; run with `--root <repo-root> --recursive --apply` for a single repository.
 - **App-level AGENTS.md**: an app/module `AGENTS.md` (for example `apps/sdkwork-<app>-<architecture>/AGENTS.md`) `MUST` retain the managed performance block with its correct relative `sdkwork-specs` paths and `MUST` reference the matching architecture root spec (the nearest `AGENTS.md` required-spec table for that architecture). New app roots created from a template must ship this alignment so the first implementation defaults to high-performance structure instead of requiring a later retrofit.
 - **Change discipline**: changing an architecture's performance default requires updating `APP_PERFORMANCE_ARCHITECTURE_SPEC.md` (including section 9 architecture mapping), `PERFORMANCE_SPEC.md` §4 when budgets change, the schema/checker if the contract shape changes, and `sync-agent-app-performance-standard.mjs`; then run the sync `--apply` plus `--check` and the tool tests (`check-app-performance-standard.test.mjs`, `sync-agent-app-performance-standard.test.mjs`).
+
+## Demo Modules And Feature Demonstrations
+
+Every performance root may include an independent demo package/module defined by `APP_DEMO_SPEC.md` and `schemas/sdkwork.app.demo.schema.v1.json`.
+Demos are lazy-loaded, production-disabled by default, consume injected SDK/port boundaries, and declare one manifest feature entry per capability so each function can be demonstrated and verified one by one.
+Use `tools/check-app-demo-standard.mjs --root <repo-root> [--feature <feature-id>] [--list-features]` to validate manifests and inspect individual features.
+

@@ -24,7 +24,8 @@ const MAX_SKILL_LINES = 500;
 const MAX_SKILL_BYTES = 32 * 1024;
 const MAX_HOST_POINTER_LINES = 12;
 const REQUIRED_FRONTMATTER_KEYS = ['name', 'description'];
-const OPTIONAL_FRONTMATTER_KEYS = ['license', 'allowed-tools', 'owner', 'module', 'standards'];
+const OPTIONAL_FRONTMATTER_KEYS = ['license', 'allowed-tools', 'owner', 'module', 'standards', 'user'];
+const SKILL_USER_ID_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/u;
 // SDK family roots carry `sdk-manifest.json` as their module manifest
 // (SDK_MANIFEST_SPEC.md) and are authored modules that may own skills/.
 const MODULE_MARKERS = ['package.json', 'Cargo.toml', 'pubspec.yaml', 'specs/component.spec.json', 'sdk-manifest.json'];
@@ -211,6 +212,13 @@ function validateSkillContent(skill, content) {
     }
     if (name !== skill.name) {
       issues.push(issue('skill-name-mismatch', skill.relPath, `frontmatter name "${name}" differs from directory "${skill.name}"`));
+    }
+  }
+
+  const declaredUser = fields.user ?? '';
+  if (declaredUser) {
+    if (declaredUser.length < 1 || declaredUser.length > 64 || !SKILL_USER_ID_PATTERN.test(declaredUser)) {
+      issues.push(issue('invalid-skill-user', skill.relPath, `user must be a lowercase kebab-case skill-user id of 1-64 characters: ${declaredUser}`));
     }
   }
 

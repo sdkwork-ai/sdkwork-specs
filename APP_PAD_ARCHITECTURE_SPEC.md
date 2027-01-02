@@ -787,3 +787,13 @@ Acceptance checklist:
 - [ ] Tablet screenshots, store metadata, signing references, artifact names, and release evidence are complete and honest.
 - [ ] The first route meets the `web-desktop` entry budget, every route is a dynamic import boundary, and the bundle budget/static performance gates pass.
 - [ ] Verification evidence is recorded in the application PR or change note.
+
+## Demo Modules
+
+Application roots of the Pad architecture support independent feature demo packages under `APP_DEMO_SPEC.md`.
+
+- Demo package placement: `packages/sdkwork-<application-code>-pad-demo` (`@sdkwork/<application-code>-pad-demo`).
+- Each demo feature declares one `demo.manifest.json` entry with a unique `app.demo.<app-suffix>.<feature>` route id, source entry, SDK operation list, runnable steps, and verification command.
+- Demo screens/routes are lazy-loaded, excluded from production defaults, and consume the application's injected SDK/port composition boundary only.
+- Feature demos can be inspected or validated individually with `node ../sdkwork-specs/tools/check-app-demo-standard.mjs --root <repo-root> --feature <feature-id>`.
+

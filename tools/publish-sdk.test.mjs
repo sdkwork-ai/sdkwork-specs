@@ -19,6 +19,11 @@ import {
 import { getPublisher } from './lib/sdk-publish/publisher-registry.mjs';
 import { ReportBuilder } from './lib/sdk-publish/report.mjs';
 import { isPreRelease, toDisplayPath, bumpVersion } from './lib/sdk-publish/util.mjs';
+import { resolveAutomaticVersion } from './lib/sdk-publish/auto-version.mjs';
+import {
+  prepareComposedReleasePackageJson,
+  requiresComposedReleaseBuild,
+} from './lib/sdk-publish/composed-release.mjs';
 
 function makeTempWorkspace() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sdkwork-pub-'));
@@ -62,6 +67,104 @@ test('bumpVersion increments patch/minor/major correctly', () => {
   // pre-release suffix stripped
   assert.equal(bumpVersion('1.0.0-rc.1', 'patch'), '1.0.1');
   assert.equal(bumpVersion('1.0.0-beta', 'minor'), '1.1.0');
+});
+
+test('automatic versioning keeps an unpublished local version ahead of the registry', () => {
+  const next = resolveAutomaticVersion({
+    currentVersion: '0.1.7',
+    latestVersion: '0.1.6',
+    publishedVersions: ['0.1.5', '0.1.6'],
+  });
+  assert.equal(next.version, '0.1.7');
+  assert.equal(next.bumped, false);
+  assert.equal(next.previousVersion, '0.1.7');
+});
+
+test('automatic versioning bumps a published current version before release', () => {
+  const next = resolveAutomaticVersion({
+    currentVersion: '0.1.6',
+    latestVersion: '0.1.6',
+    publishedVersions: ['0.1.5', '0.1.6'],
+  });
+  assert.equal(next.version, '0.1.7');
+  assert.equal(next.bumped, true);
+  assert.equal(next.previousVersion, '0.1.6');
+});
+
+test('automatic versioning advances above the registry latest when local is behind', () => {
+  const next = resolveAutomaticVersion({
+    currentVersion: '0.1.4',
+    latestVersion: '0.2.0',
+    publishedVersions: ['0.1.4', '0.2.0'],
+  });
+  assert.equal(next.version, '0.2.1');
+  assert.equal(next.bumped, true);
+});
+
+test('automatic versioning skips versions already present on the registry', () => {
+  const next = resolveAutomaticVersion({
+    currentVersion: '0.1.6',
+    latestVersion: '0.1.7',
+    publishedVersions: ['0.1.6', '0.1.7', '0.1.8'],
+  });
+  assert.equal(next.version, '0.1.9');
+});
+
+test('automatic versioning publishes the initial version of a new package', () => {
+  const next = resolveAutomaticVersion({
+    currentVersion: '0.1.0',
+    latestVersion: null,
+    publishedVersions: [],
+  });
+  assert.equal(next.version, '0.1.0');
+  assert.equal(next.bumped, false);
+});
+
+test('composed SDK release manifests target dist and ship only built files', () => {
+  const pkg = {
+    name: '@sdkwork/example-app-sdk',
+    version: '0.1.6',
+    main: './src/index.ts',
+    module: './src/index.ts',
+    types: './src/index.ts',
+    exports: {
+      '.': { types: './src/index.ts', import: './src/index.ts', default: './src/index.ts' },
+      './composed': { types: './composed/index.ts', import: './composed/index.ts' },
+    },
+    files: ['src', 'dist', 'composed', 'generated/server-openapi/dist', 'README.md'],
+  };
+  assert.equal(requiresComposedReleaseBuild(pkg), true);
+  const release = prepareComposedReleasePackageJson(pkg);
+  assert.equal(release.main, './dist/src/index.js');
+  assert.equal(release.module, './dist/src/index.js');
+  assert.equal(release.types, './dist/src/index.d.ts');
+  assert.deepEqual(release.exports['.'], {
+    types: './dist/src/index.d.ts',
+    import: './dist/src/index.js',
+    default: './dist/src/index.js',
+  });
+  assert.deepEqual(release.exports['./composed'], {
+    types: './dist/composed/index.d.ts',
+    import: './dist/composed/index.js',
+  });
+  assert.deepEqual(release.files, ['dist', 'README.md', 'LICENSE']);
+  assert.equal(release.type, 'module');
+  assert.equal(release.publishConfig.access, 'public');
+  assert.equal(release.publishConfig.registry, 'https://registry.npmjs.org/');
+  // The source manifest is not mutated by preparing a release copy.
+  assert.equal(pkg.main, './src/index.ts');
+  assert.deepEqual(pkg.files[0], 'src');
+});
+
+test('packages already targeting built dist do not require a composed rebuild', () => {
+  const pkg = {
+    name: '@sdkwork/example-sdk',
+    version: '1.0.0',
+    main: './dist/index.js',
+    types: './dist/index.d.ts',
+    exports: { '.': { types: './dist/index.d.ts', import: './dist/index.js' } },
+  };
+  assert.equal(requiresComposedReleaseBuild(pkg), false);
 });
 
 test('typescript publisher bumpPackageVersion writes new version to package.json', () => {

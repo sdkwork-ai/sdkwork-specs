@@ -730,3 +730,13 @@ pnpm --filter @sdkwork/<application-code>-pc-capacitor check:capacitor-config
 - [ ] Release builds do not hard-code localhost or developer-only paths, and no release configuration carries a development Capacitor `server.url`.
 - [ ] Verification covers package boundary, adapter ownership, SDK boundary, host boundary, host contract parity, config, and session behavior.
 - [ ] The renderer ships only production-split/hashed/precompressed assets, meets the matched entry budget, keeps host/local work off the main thread, and records cold-start/first-route evidence.
+
+## Demo Modules
+
+Application roots of the Desktop architecture support independent feature demo packages under `APP_DEMO_SPEC.md`.
+
+- Demo package placement: the host PC/pad demo package `packages/sdkwork-<application-code>-pc-demo` or `-pad-demo`.
+- Each demo feature declares one `demo.manifest.json` entry with a unique `app.demo.<app-suffix>.<feature>` route id, source entry, SDK operation list, runnable steps, and verification command.
+- Demo screens/routes are lazy-loaded, excluded from production defaults, and consume the application's injected SDK/port composition boundary only.
+- Feature demos can be inspected or validated individually with `node ../sdkwork-specs/tools/check-app-demo-standard.mjs --root <repo-root> --feature <feature-id>`.
+

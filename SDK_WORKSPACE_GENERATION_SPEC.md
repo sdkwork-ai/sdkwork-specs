@@ -577,6 +577,8 @@ authored API contract in apis/ or runtime API/controller/route crate manifest
   -> ..\sdkwork-sdk-generator\bin\sdkgen.js
   -> generated language SDK
   -> composed facade when needed
+  -> consumer version synchronization (sync-sdk-versions)
+  -> SDK documentation synchronization
   -> consumer service integration
 ```
 
@@ -594,6 +596,10 @@ Rules:
 - Run the family materialization script before SDK generation.
 - Generate language packages from derived `*.sdkgen.yaml` inputs, not from ad hoc Swagger UI output.
 - Generate language packages with the canonical `sdkgen.js` entrypoint from the SDK generator repository or package resolved through the repository's native build-tool dependency setup; do not use PATH-resolved generators unless the wrapper first proves they are the same canonical generator installation.
+- The canonical workspace generation orchestrator `bin/generate-all-sdks.mjs` `MUST` run consumer version synchronization and SDK documentation synchronization after each repository's generation commands succeed, and `MUST` fail the run when either post-generation step fails. Use `--no-version-bump` or `--no-sync-docs` only for explicit non-release diagnostics.
+- Consumer SDK versions `MUST` be advanced by `sdkwork-specs/tools/sync-sdk-versions.mjs` using the shared `auto-version` policy: keep an unpublished local version ahead of npm; otherwise select the next unpublished patch version above the highest local/registry baseline. A version already present on npm `MUST NOT` be reused.
+- A new SDK family's first release uses its generated initial SemVer. Subsequent generated releases `MUST` receive a new unpublished version before publication. Pinning `--fixed-sdk-version` is only for reproducible regeneration or troubleshooting and is not the release version authority.
+- SDK documentation `MUST` be refreshed after generation and validated before publication per `SDK_DOCUMENTATION_SPEC.md`.
 - Before calling `sdkgen`, materialize owner-only OpenAPI inputs and subtract dependency-owned
   authority routes. Do not pass a runtime-wide or dependency-inclusive OpenAPI document directly to
   `sdkgen`.

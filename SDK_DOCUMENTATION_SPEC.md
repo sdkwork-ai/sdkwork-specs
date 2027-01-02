@@ -1,6 +1,6 @@
 # SDK Documentation And Open-Source Integration Standard
 
-- Version: 1.0
+- Version: 1.1
 - Scope: per-family SDK documentation set, machine-readable capability index, agent integration guide, agent skills, language-workspace docs, deterministic documentation freshness, and open-source repository baseline for SDK-owning repositories
 - Related: `SDK_SPEC.md`, `SDK_WORKSPACE_GENERATION_SPEC.md`, `SDK_MANIFEST_SPEC.md`, `SDK_PACKAGE_NAMING_SPEC.md`, `RPC_SDK_WORKSPACE_SPEC.md`, `DOCUMENTATION_SPEC.md`, `AGENT_SKILLS_SPEC.md`, `AGENTS_SPEC.md`, `REPOSITORY_BASELINE_SPEC.md`, `RELEASE_SPEC.md`, `SUPPLY_CHAIN_SECURITY_SPEC.md`
 
@@ -109,7 +109,7 @@ After any of the following, the documentation `MUST` be resynchronized before th
 - changing package names, install coordinates, or language workspaces;
 - changing the SDK documentation template or standard.
 
-SDK generation wrappers and release/CI workflows `SHOULD` run the sync tool after generation and `MUST` run the validator before publishing. A stale managed block or generated doc `MUST` fail CI with the exact command that refreshes it.
+The canonical generation orchestrator (`bin/generate-all-sdks.mjs`) `MUST` run `sync-sdk-docs.mjs --apply` after each repository's generation commands succeed. Publish and release workflows `MUST` run `check-sdk-docs-standard.mjs` before building any package; when it reports missing or stale documentation, the workflow `MUST` run `sync-sdk-docs.mjs --apply`, revalidate, and abort publication if errors remain. A stale managed block or generated doc `MUST` fail CI with the exact command that refreshes it.
 
 ## 3. Family README Contract
 
@@ -250,6 +250,9 @@ node sdkwork-specs/tools/sync-sdk-docs.mjs --repo <repo-root> --apply
 # validate presence, structure, open-source baseline, and freshness
 node sdkwork-specs/tools/check-sdk-docs-standard.mjs --workspace <workspace-root>
 
+# pack/publish preflight: the publisher runs this gate automatically, refreshes stale docs once, and then revalidates
+node sdkwork-specs/tools/publish-all-sdks.mjs --scope sdk --language typescript --allow-pre-release
+
 # validate one repository
 node sdkwork-specs/tools/check-sdk-docs-standard.mjs --repo <repo-root>
 
@@ -290,6 +293,7 @@ Rules:
 - [ ] Docs embedded fingerprint equals the fingerprint computed from manifest, component spec, OpenAPI, quick starts, and template version.
 - [ ] Re-running `sync-sdk-docs.mjs --apply` produces no changes.
 - [ ] `check-sdk-docs-standard.mjs --workspace <root>` passes with zero errors.
+- [ ] The package publish preflight refreshes stale SDK docs and revalidates before any build or upload.
 - [ ] Open-source baseline files exist and root README states the detected license.
 - [ ] Example commands and call shapes use repository-relative paths and resource-style SDK calls.
 - [ ] No documentation contains secrets or machine-absolute paths.

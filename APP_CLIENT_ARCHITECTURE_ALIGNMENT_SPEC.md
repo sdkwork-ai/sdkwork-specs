@@ -551,3 +551,10 @@ Acceptance checklist:
 - [ ] uni-app x roots use the `uniappx` segment, `.uvue` pages, one declared `vapor`/`vdom` mode, and one `-uniappx-host` package; `vapor` and `vdom` never become separate roots.
 - [ ] Config and release metadata do not leak secrets.
 - [ ] Verification evidence is recorded before completion.
+
+## Demo Modules And Feature Demonstrations
+
+Every client root may include an independent demo package/module defined by `APP_DEMO_SPEC.md` and `schemas/sdkwork.app.demo.schema.v1.json`.
+Demos are lazy-loaded, production-disabled by default, consume injected SDK/port boundaries, and declare one manifest feature entry per capability so each function can be demonstrated and verified one by one.
+Use `tools/check-app-demo-standard.mjs --root <repo-root> [--feature <feature-id>] [--list-features]` to validate manifests and inspect individual features.
+
