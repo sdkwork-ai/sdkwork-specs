@@ -31,6 +31,7 @@ export const PROVIDER_HOSTS = Object.freeze([
   'mp.weixin.qq.com',
   'api.alipay.com',
   'openapi.alipay.com',
+  'openapi-sandbox.dl.alipaydev.com',
   'openauth.alipay.com',
   'api.weibo.com',
   'graph.qq.com',
