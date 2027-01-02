@@ -83,6 +83,8 @@ export const PROVIDER_HOSTS = Object.freeze([
   'oauth.reddit.com',
   'www.reddit.com',
   'api-m.paypal.com',
+  'checkout-test.adyen.com',
+  'checkout-live.adyen.com',
   'www.paypal.com',
   'api.sendgrid.com',
   'api.resend.com',
