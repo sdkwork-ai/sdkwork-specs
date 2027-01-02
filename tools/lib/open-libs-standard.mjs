@@ -35,6 +35,8 @@ export const PROVIDER_HOSTS = Object.freeze([
   'www.facebook.com',
   'facebook.com',
   'oauth2.googleapis.com',
+  'generativelanguage.googleapis.com',
+  'openrouter.ai',
   'api.openai.com',
   'api.anthropic.com',
   'texttospeech.googleapis.com',
