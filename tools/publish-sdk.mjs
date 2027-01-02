@@ -72,7 +72,9 @@ function parseCli(argv) {
    *   skipBuild: boolean,
    *   allowPreRelease: boolean,
    *   skipStandardCheck: boolean,
+   *   skipFacadeContract: boolean,
    *   verifyInstall: boolean,
+   *   deferVerification: boolean,
    *   bump: string | null,
    *   report: string | null,
    *   help: boolean,
@@ -91,7 +93,9 @@ function parseCli(argv) {
     skipBuild: false,
     allowPreRelease: false,
     skipStandardCheck: false,
+    skipFacadeContract: false,
     verifyInstall: false,
+    deferVerification: false,
     bump: 'auto',
     report: null,
     help: false,
@@ -127,8 +131,16 @@ function parseCli(argv) {
       options.skipStandardCheck = true;
       continue;
     }
+    if (arg === '--skip-facade-contract') {
+      options.skipFacadeContract = true;
+      continue;
+    }
     if (arg === '--verify-install') {
       options.verifyInstall = true;
+      continue;
+    }
+    if (arg === '--defer-verification') {
+      options.deferVerification = true;
       continue;
     }
     if (arg === '--workspace') {
@@ -218,7 +230,10 @@ Options:
   --skip-build                  skip per-package build step
   --allow-pre-release           allow publishing 0.x / -rc / -beta versions
   --skip-standard-check         skip pre-publish check-sdk-standard gate
+  --skip-facade-contract        skip pre-publish check-sdk-facade-contract gate
   --verify-install              after publish, run a fresh npm install smoke test
+  --defer-verification          upload all packages first, then verify registry visibility and
+                                  fresh installs concurrently after the batch finishes
   --bump <mode>                 version policy before publishing:
                                   auto (default): for npm TypeScript SDKs, keep an
                                   unpublished local version when it is newer than the
@@ -315,6 +330,51 @@ function runDocsGate(workspace) {
 }
 
 /**
+ * Verify that local development entrypoints and the release dist-entrypoint
+ * projection both describe an installable package. This catches packages that
+ * only work through workspace aliases or only work after a partial build.
+ *
+ * @param {string} workspace
+ * @returns {boolean}
+ */
+function runDualModeGate(workspace) {
+  console.log('Checking SDK dual-mode contract...');
+  const script = path.join(SPECS_ROOT, 'tools', 'check-sdk-dual-mode.mjs');
+  const result = spawnSync(process.execPath, [script, '--workspace', workspace], {
+    stdio: 'inherit',
+    env: process.env,
+  });
+  if (result.error) {
+    console.error(`SDK dual-mode check failed to start: ${result.error.message}`);
+    return false;
+  }
+  return result.status === 0;
+}
+
+/**
+ * A composed facade must only re-export names the generated transport actually
+ * emits. Stale hard-coded names (for example SdkworkClient when the generator
+ * emits SdkworkCustomClient) pass install and declaration checks but fail at
+ * ESM import time in a third-party consumer.
+ *
+ * @param {string} workspace
+ * @returns {boolean}
+ */
+function runFacadeContractGate(workspace) {
+  console.log('Checking SDK facade export contract...');
+  const script = path.join(SPECS_ROOT, 'tools', 'check-sdk-facade-contract.mjs');
+  const result = spawnSync(process.execPath, [script, '--workspace', workspace], {
+    stdio: 'inherit',
+    env: process.env,
+  });
+  if (result.error) {
+    console.error(`check-sdk-facade-contract failed to start: ${result.error.message}`);
+    return false;
+  }
+  return result.status === 0;
+}
+
+/**
  * @param {object} item
  * @param {object} opts
  * @returns {boolean}
@@ -361,6 +421,8 @@ export async function main(argv = process.argv.slice(2)) {
   const report = new ReportBuilder({ mode, workspace, startedAt });
   const hasExplicitRepoSelection = opts.repos.length > 0 || opts.filter !== null;
   const hasExplicitSelection = hasExplicitRepoSelection || Boolean(opts.family);
+  /** @type {Array<{ item: object, packageName: string, version: string, publisher: object, pubResult: object, pubMs: number }>} */
+  const pendingVerifications = [];
 
   console.log(`sdkwork publish (${mode})`);
   console.log(`  workspace: ${toDisplayPath(workspace)}`);
@@ -456,6 +518,16 @@ export async function main(argv = process.argv.slice(2)) {
     process.exit(1);
   }
 
+  if (!opts.dryRun && !runDualModeGate(workspace)) {
+    console.error('Aborting publish: SDK dual-mode packaging contract failed.');
+    process.exit(1);
+  }
+
+  if (!opts.skipFacadeContract && !opts.dryRun && !runFacadeContractGate(workspace)) {
+    console.error('Aborting publish: SDK facade export contract failed.');
+    process.exit(1);
+  }
+
   if (!opts.skipStandardCheck && !opts.dryRun) {
     if (!runStandardCheck(workspace)) {
       console.error('Aborting publish: check-sdk-standard failed.');
@@ -467,7 +539,7 @@ export async function main(argv = process.argv.slice(2)) {
     console.log('');
     console.log(`• ${describeItem(item)}`);
     try {
-      await processOne(item, opts, report, plannedVersions);
+      await processOne(item, opts, report, plannedVersions, pendingVerifications);
     } catch (err) {
       // One package's unexpected failure (e.g. transient network error during
       // preflight) must not abort the remaining publish run.
@@ -476,6 +548,8 @@ export async function main(argv = process.argv.slice(2)) {
       console.log(`  failed: ${detail}`);
     }
   }
+
+  await verifyPendingPackages(pendingVerifications, opts, report);
 
   report.printConsole();
   if (opts.report) {
@@ -494,7 +568,7 @@ function describeItem(item) {
   return describePublishable(item);
 }
 
-async function processOne(item, opts, report, plannedVersions) {
+async function processOne(item, opts, report, plannedVersions, pendingVerifications) {
   const kind = item.kind ?? 'sdk';
   const publisher = getPublisher(item.language);
   if (!publisher) {
@@ -542,48 +616,36 @@ async function processOne(item, opts, report, plannedVersions) {
         return;
       }
 
-      if (kind === 'dependency') {
-        // Closure dependencies are publish prerequisites, not selected release
-        // targets. Publish their current version when needed, but do not churn a
-        // new common-library release on every SDK release.
-        if (remoteInfo.versions.includes(version)) {
-          report.add(makeItem(item, packageName, version, 'skipped', `already published on ${publisher.registry}`, 0));
-          console.log(`  skipped: ${version} already published on ${publisher.registry}`);
-          return;
-        }
-        remoteProbe = { exists: false };
-      } else {
-        const next = resolveAutomaticVersion({
-          currentVersion: version,
-          latestVersion: remoteInfo.latest,
-          publishedVersions: remoteInfo.versions,
-        });
-        if (next.bumped) {
-          if (opts.dryRun) {
-            version = next.version;
-            console.log(`  bump:    ${detectedVersion} → ${version} (auto; dry-run)`);
-          } else {
-            let bumpResult = { ok: true };
-            while (version !== next.version) {
-              bumpResult = publisher.bumpPackageVersion(packagePath, 'patch');
-              if (!bumpResult.ok) break;
-              if (!bumpResult.version || bumpResult.version === version) {
-                bumpResult = { ok: false, detail: 'version bump did not advance package.json' };
-                break;
-              }
-              version = bumpResult.version;
+      const next = resolveAutomaticVersion({
+        currentVersion: version,
+        latestVersion: remoteInfo.latest,
+        publishedVersions: remoteInfo.versions,
+      });
+      if (next.bumped) {
+        if (opts.dryRun) {
+          version = next.version;
+          console.log(`  bump:    ${detectedVersion} → ${version} (auto; dry-run)`);
+        } else {
+          let bumpResult = { ok: true };
+          while (version !== next.version) {
+            bumpResult = publisher.bumpPackageVersion(packagePath, 'patch');
+            if (!bumpResult.ok) break;
+            if (!bumpResult.version || bumpResult.version === version) {
+              bumpResult = { ok: false, detail: 'version bump did not advance package.json' };
+              break;
             }
-            if (!bumpResult.ok) {
-              report.add(makeItem(item, packageName, version, 'failed', bumpResult.detail, 0));
-              console.log(`  failed: bump failed: ${bumpResult.detail}`);
-              return;
-            }
-            console.log(`  bumped:  ${detectedVersion} → ${version} (auto)`);
+            version = bumpResult.version;
           }
+          if (!bumpResult.ok) {
+            report.add(makeItem(item, packageName, version, 'failed', bumpResult.detail, 0));
+            console.log(`  failed: bump failed: ${bumpResult.detail}`);
+            return;
+          }
+          console.log(`  bumped:  ${detectedVersion} → ${version} (auto)`);
         }
-        // The resolver selected a version that is not present in the registry.
-        remoteProbe = { exists: false };
       }
+      // The resolver selected a version that is not present in the registry.
+      remoteProbe = { exists: false };
     }
   } else if (['patch', 'minor', 'major'].includes(opts.bump)) {
     if (!supportsBump) {
@@ -685,6 +747,12 @@ async function processOne(item, opts, report, plannedVersions) {
         return;
       }
 
+      if (opts.deferVerification) {
+        pendingVerifications.push({ item, packageName, version, publisher, pubResult, pubMs });
+        console.log(`  uploaded: ${pubResult.detail} (registry verification deferred)`);
+        return;
+      }
+
       let detail = `${pubResult.detail}; verified on registry`;
       if (typeof publisher.verifyPublishedVersion === 'function') {
         const verified = await publisher.verifyPublishedVersion(packageName, version);
@@ -732,6 +800,60 @@ async function processOne(item, opts, report, plannedVersions) {
   }
   report.add(makeItem(item, packageName, version, 'success', pubResult.detail, pubMs, publisher.registry));
   console.log(`  ok:      ${pubResult.detail} (${pubMs}ms)`);
+}
+
+/**
+ * Verify uploaded packages after the whole batch has been sent to npm. Public
+ * registry replication is eventually consistent; running these checks after
+ * all uploads (with bounded concurrency) avoids serializing minutes of CDN lag
+ * while still refusing to report success until visibility and install prove it.
+ *
+ * @param {Array<{ item: object, packageName: string, version: string, publisher: object, pubResult: object, pubMs: number }>} pending
+ * @param {object} opts
+ * @param {ReportBuilder} report
+ */
+async function verifyPendingPackages(pending, opts, report) {
+  if (pending.length === 0) return;
+  console.log(`\nVerifying ${pending.length} published package(s)...`);
+  let cursor = 0;
+  const worker = async () => {
+    while (true) {
+      const index = cursor;
+      cursor += 1;
+      const entry = pending[index];
+      if (!entry) return;
+      const { item, packageName, version, publisher, pubResult, pubMs } = entry;
+      let detail = `${pubResult.detail}; verified on registry`;
+      try {
+        if (typeof publisher.verifyPublishedVersion === 'function') {
+          const verified = await publisher.verifyPublishedVersion(packageName, version);
+          if (!verified.ok) {
+            const reason = `published but registry verification failed: ${verified.detail}`;
+            report.add(makeItem(item, packageName, version, 'failed', reason, pubMs, publisher.registry));
+            console.log(`  failed: ${packageName}@${version}: ${reason}`);
+            continue;
+          }
+        }
+        if (opts.verifyInstall && typeof publisher.verifyInstall === 'function') {
+          const install = await publisher.verifyInstall(packageName, version);
+          if (!install.ok) {
+            const reason = `published but install verification failed: ${install.detail}`;
+            report.add(makeItem(item, packageName, version, 'failed', reason, pubMs, publisher.registry));
+            console.log(`  failed: ${packageName}@${version}: ${reason}`);
+            continue;
+          }
+          detail += `; ${install.detail}`;
+        }
+        report.add(makeItem(item, packageName, version, 'success', detail, pubMs, publisher.registry));
+        console.log(`  ok:      ${packageName}@${version} verified`);
+      } catch (err) {
+        const reason = `published but verification errored: ${err?.message || err}`;
+        report.add(makeItem(item, packageName, version, 'failed', reason, pubMs, publisher.registry));
+        console.log(`  failed: ${packageName}@${version}: ${reason}`);
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(6, pending.length) }, () => worker()));
 }
 
 function makeItem(item, packageName, version, status, reason, durationMs, registry) {

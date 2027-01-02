@@ -1,0 +1,231 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+
+import { discoverPublishableComponents } from './sdk-publish/discover-publishable-components.mjs';
+
+export const COMPONENT_DOCS_START = '<!-- sdkwork-component-docs:start -->';
+export const COMPONENT_DOCS_END = '<!-- sdkwork-component-docs:end -->';
+export const COMPONENT_DOCS_REQUIRED_HEADINGS = [
+  '## SDKWork Documentation Contract',
+  '### Public API',
+  '### Configuration',
+  '### Security',
+  '### Verification',
+  '### Owner And Status',
+];
+
+const SPEC_KIND = 'sdkwork.component.spec';
+
+function readText(filePath) {
+  return fs.readFileSync(filePath, 'utf8');
+}
+
+function readJson(filePath) {
+  try {
+    return JSON.parse(fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/u, ''));
+  } catch {
+    return null;
+  }
+}
+
+function normalizeEol(text) {
+  return String(text).replace(/\r\n/gu, '\n');
+}
+
+function adaptEol(text, eol) {
+  return eol === '\n' ? text : text.split('\n').join(eol);
+}
+
+function collectTargets(value, condition = '', out = []) {
+  if (typeof value === 'string') {
+    out.push({ condition: condition || 'default', target: value });
+    return out;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) collectTargets(item, condition, out);
+    return out;
+  }
+  if (value && typeof value === 'object') {
+    for (const [key, nested] of Object.entries(value)) {
+      collectTargets(nested, condition ? `${condition}.${key}` : key, out);
+    }
+  }
+  return out;
+}
+
+function listPublicExports(pkg) {
+  const exportsField = pkg.exports;
+  if (!exportsField || typeof exportsField !== 'object' || Array.isArray(exportsField)) {
+    const target = typeof exportsField === 'string' ? exportsField : (pkg.module || pkg.main || pkg.types);
+    return target ? [{ subpath: '.', targets: [{ condition: 'default', target }] }] : [];
+  }
+  const keys = Object.keys(exportsField);
+  const isConditions = keys.length > 0 && keys.every((key) => !key.startsWith('.'));
+  const entries = isConditions ? [['.', exportsField]] : keys.map((key) => [key, exportsField[key]]);
+  entries.sort(([a], [b]) => (a === '.' ? -1 : b === '.' ? 1 : a.localeCompare(b)));
+  return entries.map(([subpath, value]) => ({ subpath, targets: collectTargets(value) }));
+}
+
+function documentationLinks(packageRoot) {
+  const links = ['[README.md](./README.md)'];
+  if (fs.existsSync(path.join(packageRoot, 'docs', 'index.md'))) links.push('[Documentation site](./docs/index.md)');
+  else if (fs.existsSync(path.join(packageRoot, 'docs'))) links.push('[Documentation](./docs/)');
+  if (fs.existsSync(path.join(packageRoot, 'specs', 'component.spec.json'))) links.push('[Component contract](./specs/component.spec.json)');
+  if (fs.existsSync(path.join(packageRoot, 'specs', 'README.md'))) links.push('[Spec index](./specs/README.md)');
+  if (fs.existsSync(path.join(packageRoot, 'AGENTS.md'))) links.push('[Agent guide](./AGENTS.md)');
+  return links;
+}
+
+/** @param {object} item */
+export function buildComponentDocsModel(item) {
+  const packageRoot = item.languageRoot;
+  const pkg = readJson(path.join(packageRoot, 'package.json'));
+  if (!pkg?.name || !pkg?.version) return { error: 'package.json is missing name or version' };
+  const spec = readJson(path.join(packageRoot, 'specs', 'component.spec.json'));
+  const peers = Object.entries(pkg.peerDependencies ?? {}).sort(([a], [b]) => a.localeCompare(b));
+  const peerLine = peers.length ? peers.map(([name, range]) => `\`${name}\`: \`${range}\``).join('; ') : 'none declared';
+  const exportLines = [];
+  const publicExports = listPublicExports(pkg);
+  if (publicExports.length === 0) exportLines.push('  - (no public export declared in package.json)');
+  for (const entry of publicExports) {
+    const targets = entry.targets.map((target) => `${target.condition}: \`${target.target}\``).join('; ');
+    exportLines.push(`  - \`${entry.subpath}\`${targets ? ` — ${targets}` : ''}`);
+  }
+  const component = spec?.component ?? {};
+  const contractBits = [];
+  if (component.domain) contractBits.push(`domain: \`${component.domain}\``);
+  if (component.capability) contractBits.push(`capability: \`${component.capability}\``);
+  if (component.status) contractBits.push(`status: \`${component.status}\``);
+  if (component.type) contractBits.push(`type: \`${component.type}\``);
+  const metadataLines = [
+    '## Package Metadata',
+    '',
+    `- Package: \`${pkg.name}\``,
+    `- Version: \`${pkg.version}\``,
+    ...(pkg.description ? [`- Description: ${pkg.description}`] : []),
+    `- Install: \`npm install ${pkg.name}\``,
+    `- Peer dependencies: ${peerLine}`,
+    '- Public exports:',
+    ...exportLines,
+    ...(contractBits.length ? [`- Component contract: \`specs/component.spec.json\` (${contractBits.join('; ')})`] : []),
+    `- Documentation: ${documentationLinks(packageRoot).join('; ')}`,
+    '- Generated by `sdkwork-specs/tools/sync-component-docs.mjs`; do not edit this block by hand.',
+  ];
+  const hash = crypto.createHash('sha256').update(metadataLines.join('\n')).digest('hex').slice(0, 16);
+  const block = [
+    COMPONENT_DOCS_START,
+    `<!-- sdkwork-component-docs:hash=${hash} -->`,
+    ...metadataLines,
+    COMPONENT_DOCS_END,
+  ].join('\n');
+  return { packageRoot, pkg, spec, block };
+}
+
+export function extractComponentDocsBlock(text) {
+  const normalized = normalizeEol(text);
+  const start = normalized.indexOf(COMPONENT_DOCS_START);
+  const end = normalized.indexOf(COMPONENT_DOCS_END);
+  if (start < 0 || end < 0 || end < start) return null;
+  return normalized.slice(start, end + COMPONENT_DOCS_END.length);
+}
+
+function upsertBlock(readme, block) {
+  const eol = readme.includes('\r\n') ? '\r\n' : '\n';
+  const normalizedReadme = normalizeEol(readme);
+  const normalizedBlock = normalizeEol(block);
+  const startCount = normalizedReadme.split(COMPONENT_DOCS_START).length - 1;
+  const endCount = normalizedReadme.split(COMPONENT_DOCS_END).length - 1;
+  if (startCount === 0 && endCount === 0) {
+    const lines = normalizedReadme.split('\n');
+    const contractIndex = lines.findIndex((line) => /^## SDKWork Documentation Contract\s*$/u.test(line));
+    let next;
+    if (contractIndex >= 0) {
+      const before = lines.slice(0, contractIndex);
+      while (before.length > 0 && before[before.length - 1].trim() === '') before.pop();
+      next = [...before, '', ...normalizedBlock.split('\n'), '', ...lines.slice(contractIndex)].join('\n');
+    } else {
+      next = `${normalizedReadme.replace(/\s+$/u, '')}\n\n${normalizedBlock}\n`;
+    }
+    return adaptEol(next, eol);
+  }
+  if (startCount !== 1 || endCount !== 1) throw new Error('README has malformed component docs markers');
+  const start = normalizedReadme.indexOf(COMPONENT_DOCS_START);
+  const end = normalizedReadme.indexOf(COMPONENT_DOCS_END) + COMPONENT_DOCS_END.length;
+  return adaptEol(normalizedReadme.slice(0, start) + normalizedBlock + normalizedReadme.slice(end), eol);
+}
+
+/** @param {string} workspace */
+export function checkComponentDocs(workspace) {
+  const components = discoverPublishableComponents(workspace);
+  const errors = [];
+  for (const item of components) {
+    const packageRoot = item.languageRoot;
+    const pkg = readJson(path.join(packageRoot, 'package.json'));
+    const name = pkg?.name ?? item.sdkFamily;
+    const readmePath = path.join(packageRoot, 'README.md');
+    if (!pkg?.name || !pkg?.version) { errors.push(`${name}: package.json is missing name or version`); continue; }
+    if (!fs.existsSync(readmePath)) { errors.push(`${name}: README.md is missing`); continue; }
+    const readme = normalizeEol(readText(readmePath));
+    const model = buildComponentDocsModel(item);
+    if (model.error) { errors.push(`${name}: ${model.error}`); continue; }
+    const block = extractComponentDocsBlock(readme);
+    if (!block) errors.push(`${name}: README.md is missing the generated component docs block; run sync-component-docs.mjs --apply`);
+    else if (block !== model.block) errors.push(`${name}: generated component docs block is stale; run sync-component-docs.mjs --apply`);
+    for (const heading of COMPONENT_DOCS_REQUIRED_HEADINGS) {
+      const pattern = new RegExp(`^${heading.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}\\s*$`, 'mu');
+      if (!pattern.test(readme)) errors.push(`${name}: README.md is missing required heading "${heading}"`);
+    }
+    const readmeWithoutBlock = block ? readme.replace(block, '') : readme;
+    if (!/^```/gmu.test(readmeWithoutBlock)) errors.push(`${name}: README.md must include at least one fenced usage example outside the generated block`);
+    const spec = readJson(path.join(packageRoot, 'specs', 'component.spec.json'));
+    if (!spec) { errors.push(`${name}: specs/component.spec.json is missing or invalid JSON`); continue; }
+    if (spec.kind !== SPEC_KIND) errors.push(`${name}: specs/component.spec.json kind must be ${SPEC_KIND}`);
+    if (!spec.component || typeof spec.component !== 'object') { errors.push(`${name}: component.spec.json component object is missing`); continue; }
+    if (spec.component.name !== pkg.name) errors.push(`${name}: component.spec.json component.name must be ${pkg.name} (found ${spec.component.name ?? 'missing'})`);
+    if (spec.component.version !== pkg.version) errors.push(`${name}: component.spec.json component.version must be ${pkg.version} (found ${spec.component.version ?? 'missing'})`);
+  }
+  return { ok: errors.length === 0, checked: components.length, errors };
+}
+
+export function syncComponentDocs(workspace, { apply = false, packageNames = null } = {}) {
+  const all = discoverPublishableComponents(workspace);
+  const wanted = packageNames && packageNames.length > 0 ? new Set(packageNames) : null;
+  const errors = [];
+  if (wanted) {
+    for (const name of wanted) {
+      if (!all.some((item) => item.sdkFamily === name)) errors.push(`${name}: publishable React component not found`);
+    }
+  }
+  const components = wanted ? all.filter((item) => wanted.has(item.sdkFamily)) : all;
+  const changed = [];
+  for (const item of components) {
+    const packageRoot = item.languageRoot;
+    const pkg = readJson(path.join(packageRoot, 'package.json'));
+    const name = pkg?.name ?? item.sdkFamily;
+    const readmePath = path.join(packageRoot, 'README.md');
+    if (!pkg?.name || !pkg?.version) { errors.push(`${name}: package.json is missing name or version`); continue; }
+    if (!fs.existsSync(readmePath)) { errors.push(`${name}: README.md is missing; author the human-facing guide before syncing`); continue; }
+    const model = buildComponentDocsModel(item);
+    if (model.error) { errors.push(`${name}: ${model.error}`); continue; }
+    const readme = readText(readmePath);
+    let nextReadme;
+    try { nextReadme = upsertBlock(readme, model.block); } catch (error) { errors.push(`${name}: ${error.message}`); continue; }
+    if (nextReadme !== readme) {
+      changed.push({ kind: 'component-readme', action: 'update', path: path.relative(workspace, readmePath) });
+      if (apply) fs.writeFileSync(readmePath, nextReadme, 'utf8');
+    }
+    const specPath = path.join(packageRoot, 'specs', 'component.spec.json');
+    const spec = readJson(specPath);
+    if (!spec) { errors.push(`${name}: specs/component.spec.json is missing or invalid JSON`); continue; }
+    if (!spec.component || typeof spec.component !== 'object') { errors.push(`${name}: component.spec.json component object is missing`); continue; }
+    let specChanged = false;
+    if (spec.component.name !== pkg.name) { spec.component.name = pkg.name; specChanged = true; }
+    if (spec.component.version !== pkg.version) { spec.component.version = pkg.version; specChanged = true; }
+    if (specChanged) {
+      changed.push({ kind: 'component-spec', action: 'update', path: path.relative(workspace, specPath) });
+      if (apply) fs.writeFileSync(specPath, `${JSON.stringify(spec, null, 2)}\n`, 'utf8');
+    }
+  }
+  return { ok: errors.length === 0, apply, components: components.length, changed, errors };
+}

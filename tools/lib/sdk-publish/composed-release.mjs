@@ -49,7 +49,10 @@ function isDeclarationPath(value) {
 
 function isSourceEntry(value) {
   if (typeof value !== 'string' || !value.startsWith('./') || isDeclarationPath(value)) return false;
-  if (value.startsWith('./dist/') || value.includes('/generated/')) return false;
+  if (value.startsWith('./dist/')) return false;
+  if (value.includes('/generated/')) {
+    return /\/generated\/.+\/src\//u.test(value) || /\.(?:ts|tsx|mts|cts)$/u.test(value);
+  }
   return value.startsWith('./src/') || value.startsWith('./composed/') || /\.(?:ts|tsx|mts|cts)$/u.test(value);
 }
 
@@ -173,7 +176,7 @@ function mapGeneratedSpecifier(specifier, outFile, packagePath) {
   return { specifier: toImportSpecifier(outFile, target) };
 }
 
-function copyGeneratedRuntimeSources(packagePath) {
+function compileGeneratedRuntimeSources(packagePath) {
   const generatedRoot = path.join(packagePath, 'generated');
   const distDir = path.join(packagePath, 'dist');
   for (const transportRoot of findGeneratedTransportRoots(packagePath)) {
@@ -181,18 +184,88 @@ function copyGeneratedRuntimeSources(packagePath) {
     if (!fs.existsSync(srcRoot)) continue;
     const relativeGroup = path.relative(generatedRoot, transportRoot).replace(/\\/gu, '/');
     const targetRoot = path.join(distDir, 'generated', ...relativeGroup.split('/'), 'src');
+    const sources = walkFiles(srcRoot, (candidate) => {
+      if (isDeclarationPath(candidate)) return false;
+      if (!/\.(?:ts|tsx|mts|cts)$/u.test(candidate)) return false;
+      return !/\.(?:test|spec)\.(?:ts|tsx|mts|cts)$/u.test(candidate);
+    }, []);
+
+    if (sources.length > 0) {
+      const ts = loadTypeScript();
+      const program = ts.createProgram({
+        rootNames: sources,
+        options: {
+          target: ts.ScriptTarget.ES2022,
+          module: ts.ModuleKind.NodeNext,
+          moduleResolution: ts.ModuleResolutionKind.NodeNext,
+          declaration: true,
+          emitDeclarationOnly: false,
+          noEmitOnError: false,
+          skipLibCheck: true,
+          noCheck: true,
+          esModuleInterop: true,
+          allowSyntheticDefaultImports: true,
+          resolveJsonModule: true,
+          jsx: ts.JsxEmit.ReactJSX,
+          rewriteRelativeImportExtensions: true,
+          rootDir: srcRoot,
+          outDir: targetRoot,
+          sourceMap: false,
+          declarationMap: false,
+          inlineSourceMap: false,
+          newLine: ts.NewLineKind.LineFeed,
+        },
+      });
+      const syntactic = program.getSyntacticDiagnostics().filter((diagnostic) => diagnostic.category === ts.DiagnosticCategory.Error);
+      if (syntactic.length > 0) {
+        return {
+          ok: false,
+          detail: `generated transport syntax errors at ${relativeGroup}: ${ts.formatDiagnostics(syntactic.slice(0, 3), { getCanonicalFileName: (f) => f, getCurrentDirectory: () => packagePath, getNewLine: () => '\n' })}`,
+        };
+      }
+      const emitted = [];
+      const emitResult = program.emit(undefined, (fileName, text) => {
+        fs.mkdirSync(path.dirname(fileName), { recursive: true });
+        fs.writeFileSync(fileName, text, 'utf8');
+        emitted.push(fileName);
+      });
+      if (emitResult.emitSkipped) {
+        return { ok: false, detail: `TypeScript skipped generated transport emit at ${relativeGroup}` };
+      }
+      for (const filePath of emitted) {
+        if (filePath.endsWith('.js') || filePath.endsWith('.d.ts')) {
+          rewriteSpecifiers(filePath, packagePath, filePath.endsWith('.d.ts'));
+        }
+      }
+    }
+
+    // Copy non-TypeScript runtime assets and declaration-only modules. Existing
+    // JS files emitted by generator-local builds are preserved when a transport
+    // has no TS source to compile.
     const copied = [];
-    for (const filePath of walkFiles(srcRoot, (candidate) => /\.(?:js|d\.ts)$/u.test(candidate), [])) {
+    for (const filePath of walkFiles(srcRoot, (candidate) => /\.(?:js|cjs|mjs|json)$/u.test(candidate), [])) {
       const relative = path.relative(srcRoot, filePath);
       const destination = path.join(targetRoot, relative);
       fs.mkdirSync(path.dirname(destination), { recursive: true });
       fs.copyFileSync(filePath, destination);
       copied.push(destination);
     }
+    for (const declarationPath of walkFiles(srcRoot, (candidate) => candidate.endsWith('.d.ts'), [])) {
+      const stem = declarationPath.slice(0, -5);
+      if (fs.existsSync(`${stem}.ts`) || fs.existsSync(`${stem}.tsx`) || fs.existsSync(`${stem}.mts`) || fs.existsSync(`${stem}.cts`)) continue;
+      const relative = path.relative(srcRoot, declarationPath);
+      const destination = path.join(targetRoot, relative);
+      fs.mkdirSync(path.dirname(destination), { recursive: true });
+      fs.copyFileSync(declarationPath, destination);
+      copied.push(destination);
+    }
     for (const filePath of copied) {
-      rewriteSpecifiers(filePath, packagePath, filePath.endsWith('.d.ts'));
+      if (/\.(?:js|cjs|mjs|d\.ts)$/u.test(filePath)) {
+        rewriteSpecifiers(filePath, packagePath, filePath.endsWith('.d.ts'));
+      }
     }
   }
+  return { ok: true };
 }
 
 function mapLocalSpecifier(specifier, outFile, declaration) {
@@ -304,9 +377,8 @@ function emitFacade(packagePath, sources) {
 export function buildComposedReleaseArtifacts(packagePath) {
   const pkg = readJson(path.join(packagePath, 'package.json'));
   if (!pkg) return { ok: false, detail: 'package.json missing or invalid' };
-  const transportResult = buildGeneratedTransports(packagePath);
+  const transportResult = compileGeneratedRuntimeSources(packagePath);
   if (!transportResult.ok) return transportResult;
-  copyGeneratedRuntimeSources(packagePath);
   const sources = collectFacadeSources(packagePath, pkg);
   if (sources.length === 0) return { ok: false, detail: 'no composed TypeScript sources found to build' };
   const emitResult = emitFacade(packagePath, sources);
@@ -315,9 +387,33 @@ export function buildComposedReleaseArtifacts(packagePath) {
 }
 
 function mapEntryTarget(value, declaration) {
+  if (typeof value !== 'string' || !value.startsWith('./') || value.startsWith('./dist/')) return value;
+  if (value.includes('/generated/')) {
+    const match = value.match(/^\.\/(generated\/.+?)\/(?:src|dist)\/(.+?)\.(?:ts|tsx|mts|cts|js|mjs|cjs)$/u);
+    if (match) {
+      const outputExtension = declaration ? '.d.ts' : '.js';
+      return `./dist/${match[1]}/src/${match[2]}${outputExtension}`;
+    }
+  }
   if (!isSourceEntry(value)) return value;
   const noExtension = value.replace(/\.(?:ts|tsx|mts|cts)$/u, '');
   return declaration ? `./dist/${noExtension.slice(2)}.d.ts` : `./dist/${noExtension.slice(2)}.js`;
+}
+
+function rootEntryTarget(value, declaration = false) {
+  if (typeof value === 'string') {
+    return declaration ? './dist/src/index.d.ts' : './dist/src/index.js';
+  }
+  if (Array.isArray(value)) return value.map((item) => rootEntryTarget(item, declaration));
+  if (!value || typeof value !== 'object') return value;
+  const result = {};
+  for (const [key, entry] of Object.entries(value)) {
+    result[key] = rootEntryTarget(
+      entry,
+      key === 'types' ? true : (key === 'import' || key === 'default' || key === 'require' ? false : declaration),
+    );
+  }
+  return result;
 }
 
 function rewriteExportConditions(value) {
@@ -336,10 +432,14 @@ function rewriteExportConditions(value) {
 export function prepareComposedReleasePackageJson(pkg) {
   const release = JSON.parse(JSON.stringify(pkg));
   for (const field of ['main', 'module']) {
-    if (typeof release[field] === 'string') release[field] = mapEntryTarget(release[field], false);
+    if (typeof release[field] === 'string') release[field] = './dist/src/index.js';
   }
-  if (typeof release.types === 'string') release.types = mapEntryTarget(release.types, true);
-  if (release.exports !== undefined) release.exports = rewriteExportConditions(release.exports);
+  if (typeof release.types === 'string') release.types = './dist/src/index.d.ts';
+  if (release.exports !== undefined) {
+    const rootExport = release.exports?.['.'];
+    release.exports = rewriteExportConditions(release.exports);
+    if (rootExport !== undefined) release.exports['.'] = rootEntryTarget(rootExport);
+  }
   if (release.type !== 'module') release.type = 'module';
   if (Array.isArray(release.files)) {
     // Release tarballs ship the compiled dist tree only. Source trees and the
@@ -350,6 +450,8 @@ export function prepareComposedReleasePackageJson(pkg) {
       return !['src', 'composed', 'generated'].includes(topLevel);
     });
     release.files = [...new Set(['dist', 'README.md', 'LICENSE', ...preserved])];
+  } else if (release.files === undefined) {
+    release.files = ['dist', 'README.md', 'LICENSE'];
   }
   if (!release.publishConfig || typeof release.publishConfig !== 'object') {
     release.publishConfig = { access: 'public', registry: 'https://registry.npmjs.org/' };

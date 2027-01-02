@@ -83,13 +83,32 @@ Rules:
 - Publishable packages `MUST` ship built JavaScript: `main`/`module`/`types`/`exports` `MUST` point at files under `dist/` that are included in the tarball (`files`), and `exports` targets `MUST NOT` be `src/*.ts`/`.tsx`. A consumer with no bundler (`node --input-type=module -e "await import('<pkg>')"`, `require('<pkg>')`) `MUST` be able to import the root entry and every exported subpath, so each public subpath needs its own compiled JS entry (a root-only bundle does not satisfy subpath exports) and the build `MUST` keep module boundaries (preserved modules rather than one re-bundled chunk per entry) so shared runtime state stays a single instance across root and subpath imports. Preflight rejects tarballs whose entry points resolve to TypeScript sources.
 - Emitted declaration files `MUST` carry explicit runtime extensions on every relative specifier (`export * from './env/index.js'`, `import { X } from '../internal/contracts.js'`). `tsc` emits extensionless relative imports, which are unresolvable under `moduleResolution: nodenext`/`node16` in a `type: module` package, making `export *` collapse to an empty module and stripping every root type. Builds that emit `.d.ts` `MUST` normalize these specifiers before packing, and the published package `MUST` type-check from a consumer project under both `nodenext` and `bundler` resolution.
 - A build `MUST NOT` leave compiled JS/`.d.ts` artifacts next to `src/**/*.ts`. Bundlers resolve a stray `src/.../index.js` before `src/.../index.ts`, silently shadowing the real source and producing duplicate `index2` chunks in `dist/`. Build scripts `MUST` remove stray emit artifacts from `src/` before bundling.
-- A source-first composed SDK (`src/` or `composed/` entrypoints) MUST be prepared by the canonical release build before packing: emit JS and declarations under `dist/`, copy and normalize the generated transport runtime under `dist/` so the package has no runtime dependency on workspace `generated/**` sources, point the packed package entrypoints only at `dist/`, and ship only built files. The source `package.json` and development entrypoints MUST be restored after `pnpm pack`.
+- A source-first composed SDK (`src/` or `composed/` entrypoints) MUST be prepared by the canonical release build before packing: emit JS and declarations under `dist/`, compile or copy and normalize the generated transport runtime under `dist/` so the package has no runtime dependency on workspace `generated/**` sources, point the packed package entrypoints only at `dist/`, and ship only built files. The source `package.json` and development entrypoints MUST be restored after `pnpm pack`.
 - A component library that is still local-only `MUST` stay `private: true`; removing `private` is the explicit opt-in to npm publication.
 - Libraries referenced only by their own repository (for example a Vite build plugin) `MUST` list that dependency under `devDependencies`, not `dependencies`, when it must not be installed by consumers.
 
 ## 4. Dependency Contract: Local Workspace vs Published npm
 
 Every package must be correct in both contexts.
+
+### 4.0 Local Development And Third-Party npm Consumption Modes
+
+Every publishable SDK package MUST maintain two projections of the same public contract:
+
+| Aspect | Local workspace development | Third-party npm consumption |
+| --- | --- | --- |
+| Package manifest | `main`/`module`/`types`/`exports` point at existing `src`/`composed` TypeScript or prebuilt `dist` files as declared by the repository | The tarball manifest points only at built `dist` JavaScript and declarations; no TypeScript source entrypoint exists |
+| Dependencies | `workspace:*`, `workspace:^`, `catalog:`, or concrete semver may be used according to the local dependency protocol | `workspace:`, `catalog:`, `file:`, `link:`, `portal:`, and `patch:` are forbidden; runtime dependencies are concrete registry ranges available to third-party npm |
+| Build | Repository generation, local typecheck/build, and tests run against workspace sources; no publish is required | The release build is mandatory before pack; generated transport runtime is compiled or copied under `dist`, module boundaries and exported subpaths are preserved |
+| Shipped files | `src`, `composed`, `generated`, and `dist` inputs may coexist | Only `dist` plus documentation/license and declared package metadata are shipped; source and generator trees are excluded |
+| Verification | Local entry targets exist; the owning repository typecheck/tests import the package through workspace resolution | A clean temporary `npm install` from the tarball or registry imports the root and every exported subpath; declarations resolve under `nodenext` and `bundler`; registry visibility is verified |
+
+Rules:
+
+- Local development MUST NOT require a prior npm publication. Third-party npm consumption MUST NOT require pnpm workspace membership, sibling checkouts, or generated source trees inside the consuming repository.
+- The two projections MUST keep the same package name, public exports, subpaths, TypeScript public names, and runtime behavior. Only entry target locations and dependency specifiers may differ.
+- The release transition MUST be deterministic and non-destructive: build into owned `dist` output, stage the release manifest only for packing, and restore the source manifest and development entrypoints after `pnpm pack`, whether packing succeeds or fails.
+- These dual-mode differences are normative checks (`check-sdk-dual-mode.mjs`) and publish gates, not optional conventions. A package that works only in the workspace or only after a partial build MUST NOT be published.
 
 ### 4.1 Local development
 
@@ -136,7 +155,7 @@ The tool enforces the published-side rows twice: `publish-plan.mjs` rejects priv
 
 For each planned package, in order:
 
-1. **Workspace release gates** — before the package loop, validate the SDK documentation set with `check-sdk-docs-standard.mjs`. If it reports stale or missing documentation, run `sync-sdk-docs.mjs --apply`, revalidate, and abort the publish when errors remain. Documentation MUST be current before any package is built. Then run `check-sdk-standard.mjs` unless `--skip-standard-check` is explicit. `--dry-run` skips both workspace gates.
+1. **Workspace release gates** — before the package loop, validate the SDK documentation set with `check-sdk-docs-standard.mjs`. If it reports stale or missing documentation, run `sync-sdk-docs.mjs --apply`, revalidate, and abort the publish when errors remain. Documentation MUST be current before any package is built. Then run `check-sdk-dual-mode.mjs` to verify that every publishable SDK has working local development entrypoints and a release manifest that targets built `dist` output without workspace paths. Then run `check-sdk-facade-contract.mjs` to verify that every facade import/re-export from a generated transport resolves to a real generated export; stale client or config names (for example `SdkworkClient` where the generator now emits `SdkworkCustomClient`) are a publish blocker because they pass install/declaration checks but fail at ESM import time. Finally run `check-sdk-standard.mjs` unless `--skip-standard-check` is explicit. `--skip-facade-contract` skips only the facade gate. `--dry-run` skips all workspace gates.
 2. **Preflight checks** — apply the version policy (§7), pre-release gate (`--allow-pre-release`), credentials, and remote-version probe. Registry probes abort after 15 s. Under automatic versioning an inconclusive probe fails closed because a safe unpublished version cannot be selected. `--dry-run` performs discovery, dependency ordering, version selection probes, and reports the planned version without writing `package.json` or publishing.
 3. **Build** — source-first composed SDKs use the canonical composed release build during packaging; packages that already target built `dist` run `pnpm run build` when declared (`--skip-build` bypasses package builds). Release builds MUST emit JavaScript and declarations under `dist` and MUST NOT ship TypeScript entrypoints.
 4. **Pack** — `pnpm pack --pack-destination <temp>`; never pack inside the repository. For a source-first composed SDK, temporarily point the package manifest at `dist`, pack, and restore the source manifest even when packing fails.
@@ -150,7 +169,7 @@ For each planned package, in order:
    - entry targets resolve to built JavaScript, not TypeScript sources (§3.1);
    - no shipped `.d.ts` file contains an extensionless relative specifier (§3.1).
 7. **Publish** — `npm publish <tarball> --access <access> --tag <tag> --registry https://registry.npmjs.org/`.
-8. **Registry verification** — poll the registry until the published version is visible (fresh probe with a cache-busting query, never a cached 404). The npm registry is eventually consistent: visibility may lag several minutes after `npm publish` exits 0, so verification waits up to ~6 minutes before reporting failure.
+8. **Registry verification** — poll the registry until the published version is visible (fresh probe with a cache-busting query, never a cached 404). The npm registry is eventually consistent: visibility may lag several minutes after `npm publish` exits 0, so verification waits up to ~6 minutes before reporting failure. With `--defer-verification`, uploads finish first and the batch is verified afterward with bounded concurrency (at most six workers); every pending entry still receives the same visibility and optional install proof before the run can report success.
 9. **Install verification** (optional `--verify-install`) — `npm install <name>@<version>` in an empty temporary directory with a clean npmrc and `--prefer-online`; the installed version must match. Because different registry replicas can disagree, propagation-shaped `E404` / `is not in this registry` / `ETARGET` ("No matching version found") results are retried (up to ~5 minutes) before failing; any other install error fails immediately and is never masked.
 
 **Registry propagation rule:** A `failed` entry whose reason is `published but registry verification failed` or `published but install verification failed` where the failure is a registry `404` / `ETARGET` / propagation timeout does **not** mean the upload failed. Re-probe the registry after propagation settles; if the version is present and a fresh `npm install` succeeds, record it as verified (the release evidence must cite the registry version and install result).
@@ -169,7 +188,7 @@ Failures are isolated per package; the process exits non-zero when any package f
 
 - Version resolution has one shared policy in `auto-version.mjs`: an unpublished local version strictly ahead of the registry baseline is published as-is; otherwise the patch component is incremented from the highest local/registry version until an unpublished version is selected. npm versions are immutable and MUST NOT be reused.
 - The default policy for npm TypeScript SDKs is `--bump auto`. Every publish run therefore selects the next new release version instead of silently skipping a repeated release. The resolved version is written to the package manifest and built before packing; the source tree is left at the version that was actually published.
-- Automatic bumping applies to selected SDK and component targets. Workspace closure dependencies are publish prerequisites, not selected targets: an already-published dependency version is skipped, and an unpublished dependency version is published as-is. `--bump patch|minor|major` explicitly applies one increment to every plan package, including closure dependencies.
+- Automatic bumping applies to every planned package, including workspace closure dependencies. Shared SDK foundation libraries are therefore released with the same train before their dependents whenever their local source has advanced, preventing consumers from resolving a stale published dependency. `--bump patch|minor|major` likewise applies one explicit increment to every plan package.
 - `--bump none` (alias `--no-bump`) restores skip-if-published behavior for exact-version releases. Other registries keep skip-if-published behavior under `auto` unless an explicit increment is requested.
 - With `--bump auto`, a registry probe failure MUST fail closed because the correct next immutable version cannot be chosen. A successful publication records the selected version and MUST leave it visible in the package manifest; no post-publish local-only bump is performed.
 - Version bumps happen before build, pack, validation, and publication. The publish report and registry evidence record the released version.
@@ -187,8 +206,9 @@ Failures are isolated per package; the process exits non-zero when any package f
 | `--list` | Print the discovered plan (classes, versions, paths) |
 | `--dry-run` | Discovery + dependency ordering + version probe only |
 | `--allow-pre-release` | Permit `0.x` and `-rc`/`-beta` versions |
-| `--skip-build`, `--skip-standard-check` | Skip build / SDK standard gate |
+| `--skip-build`, `--skip-standard-check`, `--skip-facade-contract` | Skip build / SDK standard gate / facade export contract gate |
 | `--verify-install` | Fresh `npm install` smoke test after publish |
+| `--defer-verification` | Upload the batch first, then verify registry visibility and installs concurrently |
 | `--bump <auto\|none\|patch\|minor\|major>`, `--no-bump` | Automatic unpublished version selection (default), skip existing versions, or one explicit increment per package |
 | `--tag`, `--access`, `--report <path>` | Dist-tag, scoped access, JSON release evidence |
 
@@ -201,6 +221,12 @@ Re-verification: `node sdkwork-specs/tools/reverify-publish-report.mjs <report.j
 ```bash
 # Plan for the whole workspace (no network side effects)
 node bin/publish-all-packages.mjs --list
+
+# Verify local development and npm-consumer projections without publishing
+node sdkwork-specs/tools/check-sdk-dual-mode.mjs --workspace .
+node sdkwork-specs/tools/check-sdk-facade-contract.mjs --workspace .
+node sdkwork-specs/tools/check-sdk-docs-standard.mjs --workspace .
+node sdkwork-specs/tools/check-sdk-standard.mjs --workspace .
 
 # Validate the plan for SDKs / React components only
 node bin/publish-all-packages.mjs --scope component --dry-run
@@ -221,6 +247,10 @@ Rules:
 - A source-first composed SDK MUST pass the composed release build and produce a tarball with built JavaScript entrypoints before publication.
 - Real publication requires the report file and `--verify-install` evidence for any package that another repository consumes.
 
+### npm staged-version residue
+
+The npm registry can accept a normal `npm publish` request and leave that version in an invisible **staged** state: the public package manifest and `npm stage list` do not show it, yet a retry fails with `E409 Conflict — Cannot publish over previously staged version`. This is a registry-side processing defect, not a successful concurrent publish. The TypeScript publisher therefore fails that package immediately with an explicit message instead of reporting it as already published. Recovery is to increase the occupied version's patch level and publish the next patch; never treat a staged version as proof of a public release and never block the train on npm-side cleanup. The release report must list the staged version as failed and the replacement version as its own successful item.
+
 ## 10. Package Author Checklist
 
 - [ ] Repository-root `pnpm-workspace.yaml` declares workspace members, catalog entries, and `allowBuilds`; lockfile at repository root.
@@ -228,7 +258,8 @@ Rules:
 - [ ] Runtime `@sdkwork/*` dependencies are either published or publishable (non-private) and resolvable after `pnpm pack`.
 - [ ] React libraries declare `react` / `react-dom` in `peerDependencies` only.
 - [ ] `exports` / `main` / `types` point at files present in the packed tarball (build before publish).
-- [ ] SDK documentation is current (`check-sdk-docs-standard.mjs`) and the SDK standard gate passes before publishing.
+- [ ] Local workspace entrypoints exist and resolve through the repository toolchain without a registry install; npm tarballs do not require workspace membership or sibling checkouts.
+- [ ] SDK documentation is current (`check-sdk-docs-standard.mjs`), the SDK standard gate passes, and every facade import/re-export from a generated transport resolves to a real generated export (`check-sdk-facade-contract.mjs`) before publishing.
 - [ ] Source-first composed SDKs ship built `dist` files; no `src/*.ts` entrypoint appears in the tarball.
 - [ ] `private: true` on every package that must not be published.
 - [ ] `publishConfig.access = public` for scoped public packages.

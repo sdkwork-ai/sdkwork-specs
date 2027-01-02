@@ -7,7 +7,7 @@ import path from 'node:path';
 import { listWorkspaceRepos } from './app-sdk-consumer-import-patterns.mjs';
 import { parsePnpmWorkspacePackages } from './workspace-registry.mjs';
 import { discoverAllSdkFamiliesIncludingApps, listTransportRootsInFamily } from './sdk-family-discovery.mjs';
-import { materializeMissingComposedFacades, facadeBodyForConsumer } from './materialize-composed-sdk-facades.mjs';
+import { detectGeneratedContract, materializeMissingComposedFacades, facadeBodyForConsumer } from './materialize-composed-sdk-facades.mjs';
 import {
   collectParallelSdkRegistryViolations,
   inferManifestOwnership,
@@ -336,7 +336,8 @@ function ensureComposedFacade(family) {
   const target = family.composedFacadePath;
   if (fs.existsSync(target)) return null;
   fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.writeFileSync(target, facadeBodyForConsumer(family.consumerPackageName), 'utf8');
+  const generated = detectGeneratedContract(path.dirname(target));
+  fs.writeFileSync(target, facadeBodyForConsumer(family.consumerPackageName, generated), 'utf8');
   return target;
 }
 

@@ -1,65 +1,90 @@
 /**
  * Materialize missing composed SDK facades for @sdkwork/* TypeScript SDK families.
+ *
+ * The generated transport is the source of truth for client and config class
+ * names (e.g. SdkworkCustomClient, SdkworkLlmAppClient,
+ * SdkworkDezhouBackendClient). A facade must alias those actual names to the
+ * stable consumer names instead of hard-coding a name the generator may not
+ * emit. Hard-coding produced facades that re-exported non-existent runtime
+ * names and broke ESM imports from published packages.
  */
 import fs from 'node:fs';
 import path from 'node:path';
 
 import { listWorkspaceRepos } from './app-sdk-consumer-import-patterns.mjs';
 
-const APP_FACADE = `import {
-  createClient as createGeneratedAppClient,
-  SdkworkAppClient,
-} from '../generated/server-openapi/src/index';
-import type { SdkworkAppConfig } from '../generated/server-openapi/src/types/common';
-
-export { SdkworkAppClient, createGeneratedAppClient };
-export type { SdkworkAppConfig };
-export * from '../generated/server-openapi/src/types';
-export * from '../generated/server-openapi/src/api';
-export * from '../generated/server-openapi/src/http';
-export * from '../generated/server-openapi/src/auth';
-
-export function createClient(config: SdkworkAppConfig): SdkworkAppClient {
-  return createGeneratedAppClient(config);
-}
-`;
-
-const BACKEND_FACADE = `import {
-  createClient as createGeneratedBackendClient,
-  SdkworkBackendClient,
-} from '../generated/server-openapi/src/index';
-import type { SdkworkBackendConfig } from '../generated/server-openapi/src/types/common';
-
-export { SdkworkBackendClient, createGeneratedBackendClient };
-export type { SdkworkBackendConfig };
-export * from '../generated/server-openapi/src/types';
-export * from '../generated/server-openapi/src/api';
-export * from '../generated/server-openapi/src/http';
-export * from '../generated/server-openapi/src/auth';
-
-export function createClient(config: SdkworkBackendConfig): SdkworkBackendClient {
-  return createGeneratedBackendClient(config);
-}
-`;
-
-const OPEN_FACADE = `export {
-  createClient,
-  SdkworkOpenClient,
-} from '../generated/server-openapi/src/index';
-export type { SdkworkOpenConfig } from '../generated/server-openapi/src/types/common';
-export * from '../generated/server-openapi/src/types';
-export * from '../generated/server-openapi/src/api';
-export * from '../generated/server-openapi/src/http';
-export * from '../generated/server-openapi/src/auth';
-`;
-
-export function facadeBodyForConsumer(packageName) {
-  if (packageName.endsWith('-backend-sdk')) return BACKEND_FACADE;
-  if (packageName.endsWith('-internal-sdk')) return BACKEND_FACADE.replace(/Backend/gu, 'Internal').replace(/SdkworkInternalConfig/gu, 'SdkworkBackendConfig').replace(/SdkworkInternalClient/gu, 'SdkworkBackendClient');
-  if (packageName.endsWith('-sdk') && !packageName.endsWith('-app-sdk') && !packageName.endsWith('-backend-sdk')) {
-    return OPEN_FACADE.replace(/SdkworkOpenClient/gu, 'SdkworkClient').replace(/SdkworkOpenConfig/gu, 'SdkworkConfig');
+/**
+ * Read the generated transport's exported client and config names.
+ * @param {string} typescriptRoot
+ * @returns {{ clientName: string | null, configName: string | null }}
+ */
+export function detectGeneratedContract(typescriptRoot) {
+  const roots = [
+    path.join(typescriptRoot, 'generated', 'server-openapi'),
+    path.join(typescriptRoot, '..', 'generated', 'server-openapi'),
+  ];
+  let clientName = null;
+  let configName = null;
+  for (const root of roots) {
+    if (!clientName) {
+      for (const rel of ['src/index.ts', 'dist/index.d.ts']) {
+        const file = path.join(root, ...rel.split('/'));
+        let text;
+        try { text = fs.readFileSync(file, 'utf8'); } catch { continue; }
+        const block = /export\s*\{([^}]+)\}\s*from\s*['"]\.\/sdk(?:\.js)?['"]/u.exec(text);
+        if (!block) continue;
+        const names = block[1].split(',').map((entry) => entry.trim().replace(/^type\s+/u, '').split(/\s+as\s+/u).pop().trim()).filter(Boolean);
+        clientName = names.find((name) => name.endsWith('Client') && name !== 'createClient') ?? null;
+        if (clientName) break;
+      }
+    }
+    if (!configName) {
+      for (const rel of ['src/types/common.ts', 'dist/types/common.d.ts']) {
+        const file = path.join(root, ...rel.split('/'));
+        let text;
+        try { text = fs.readFileSync(file, 'utf8'); } catch { continue; }
+        const match = /export\s+(?:interface|type)\s+([A-Za-z0-9_]*Config)\b/u.exec(text);
+        if (match) { configName = match[1]; break; }
+      }
+    }
   }
-  return APP_FACADE;
+  return { clientName, configName };
+}
+
+function stableNames(packageName) {
+  if (packageName.endsWith('-internal-sdk') || packageName.endsWith('-backend-sdk')) return { client: 'SdkworkBackendClient', config: 'SdkworkBackendConfig' };
+  if (packageName.endsWith('-app-sdk')) return { client: 'SdkworkAppClient', config: 'SdkworkAppConfig' };
+  return { client: 'SdkworkClient', config: 'SdkworkConfig' };
+}
+
+/**
+ * @param {string} packageName
+ * @param {{ clientName?: string | null, configName?: string | null }} [generated]
+ * @returns {string}
+ */
+export function facadeBodyForConsumer(packageName, generated = {}) {
+  const stable = stableNames(packageName);
+  const client = generated?.clientName || stable.client;
+  const config = generated?.configName || stable.config;
+  const clientImport = client === stable.client ? stable.client : `${client} as ${stable.client}`;
+  const configImport = config === stable.config ? stable.config : `${config} as ${stable.config}`;
+  return `import {
+  createClient as createGeneratedClient,
+  ${clientImport},
+} from '../generated/server-openapi/src/index';
+import type { ${configImport} } from '../generated/server-openapi/src/types/common';
+
+export { ${stable.client}, createGeneratedClient };
+export type { ${stable.config} };
+export * from '../generated/server-openapi/src/types';
+export * from '../generated/server-openapi/src/api';
+export * from '../generated/server-openapi/src/http';
+export * from '../generated/server-openapi/src/auth';
+
+export function createClient(config: ${stable.config}): ${stable.client} {
+  return createGeneratedClient(config);
+}
+`;
 }
 
 function ensurePackageExports(packageJsonPath) {
@@ -112,7 +137,8 @@ export function materializeMissingComposedFacades(workspaceRoot) {
         const pkg = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
         if (!String(pkg.name ?? '').startsWith('@sdkwork/')) continue;
         fs.mkdirSync(path.dirname(facadePath), { recursive: true });
-        fs.writeFileSync(facadePath, facadeBodyForConsumer(String(pkg.name)), 'utf8');
+        const generated = detectGeneratedContract(typescriptRoot);
+        fs.writeFileSync(facadePath, facadeBodyForConsumer(String(pkg.name), generated), 'utf8');
         ensurePackageExports(packageJsonPath);
         created.push(facadePath);
       }

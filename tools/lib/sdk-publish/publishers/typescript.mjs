@@ -326,7 +326,7 @@ export async function validateArtifact({ tarballPath, packageName, version, plan
  * @param {string} pkgPath
  * @param {{ tag?: string, access?: string, version?: string, env?: object, tarballPath?: string }} options
  */
-export function publish(pkgPath, { tag = 'latest', access = 'public', env = {}, tarballPath } = {}) {
+export function publish(pkgPath, { tag = 'latest', access = 'public', env = {}, tarballPath, version } = {}) {
   const target = tarballPath ?? pkgPath;
   const token = env.NPM_TOKEN || env.NODE_AUTH_TOKEN || process.env.NPM_TOKEN || process.env.NODE_AUTH_TOKEN;
 
@@ -360,12 +360,24 @@ export function publish(pkgPath, { tag = 'latest', access = 'public', env = {}, 
     const r = runCommand('npm', args, { cwd: tmpDir ?? os.tmpdir(), env: childEnv, stdio: 'pipe' });
     if (r.error || r.status !== 0) {
       const output = `${r.stdout ?? ''}\n${r.stderr ?? ''}`;
+      // npm can leave a version in an invisible staged state after accepting a
+      // normal publish (registry-side processing bug). A retry then fails with
+      // E409 "Cannot publish over previously staged version" even though the
+      // public registry still has no such version. That is NOT a successful
+      // concurrent publish: fail loudly so the release selects a new patch.
+      if (/previously staged version/i.test(output)) {
+        return {
+          ok: false,
+          detail: `npm holds version ${version ?? 'unknown'} in a staged (not publicly visible) state; increase the version and publish again`,
+          output,
+        };
+      }
       // npm rejects re-publishing an existing version with E403. Another
       // publisher (parallel run / previous attempt that timed out during
       // verification) may have already shipped the exact same version; that
       // is not a failure for the release goal.
       if (/cannot publish over|EPUBLISHCONFLICT|previously published versions/i.test(output)) {
-        return { ok: true, detail: `version ${version} already present on npm (concurrent publish)`, output };
+        return { ok: true, detail: `version ${version ?? 'unknown'} already present on npm (concurrent publish)`, output };
       }
       let detail = `npm publish exit ${r.status ?? 'null'}`;
       if (/Two-factor authentication|bypass 2fa/i.test(output)) {
