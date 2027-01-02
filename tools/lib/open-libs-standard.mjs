@@ -35,6 +35,7 @@ export const PROVIDER_HOSTS = Object.freeze([
   'www.facebook.com',
   'facebook.com',
   'oauth2.googleapis.com',
+  'texttospeech.googleapis.com',
   'accounts.google.com',
   'openidconnect.googleapis.com',
   'appleid.apple.com',
@@ -73,6 +74,7 @@ export const PROVIDER_HOSTS = Object.freeze([
   'agora.io',
   'livekit.cloud',
   'volces.com',
+  'openspeech.bytedance.com',
 ]);
 
 // Provider SDK / protocol dependencies that must live only in sdkwork-open-libs.
