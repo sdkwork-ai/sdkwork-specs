@@ -251,7 +251,7 @@ node sdkwork-specs/tools/sync-sdk-docs.mjs --repo <repo-root> --apply
 node sdkwork-specs/tools/check-sdk-docs-standard.mjs --workspace <workspace-root>
 
 # pack/publish preflight: the publisher runs this gate automatically, refreshes stale docs once, and then revalidates
-node sdkwork-specs/tools/publish-all-sdks.mjs --scope sdk --language typescript --allow-pre-release
+node bin/publish-all-sdks.mjs --scope sdk --language typescript --allow-pre-release
 
 # validate one repository
 node sdkwork-specs/tools/check-sdk-docs-standard.mjs --repo <repo-root>

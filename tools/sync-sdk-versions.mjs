@@ -70,7 +70,7 @@ function parseArgs(argv) {
   return options;
 }
 
-export function syncSdkVersions(options) {
+export async function syncSdkVersions(options) {
   const publisher = getPublisher('typescript');
   if (!publisher || typeof publisher.bumpPackageVersion !== 'function') {
     throw new Error('TypeScript publisher with bump support is required');

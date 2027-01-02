@@ -37,7 +37,7 @@ Tools live in `sdkwork-specs/tools/lib/sdk-publish/`:
 | `publishers/typescript.mjs` | pack → validate → publish → verify |
 | `registry.mjs` / `semver.mjs` | Registry probes and range checks |
 | `tar.mjs` | Tarball inspection |
-| `tools/sync-sdk-versions.mjs` | Generation-side consumer version synchronization |
+| `sdkwork-specs/tools/sync-sdk-versions.mjs` | Generation-side consumer version synchronization |
 
 ## 2. Dynamic Discovery (New And Deleted Modules)
 
