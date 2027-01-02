@@ -13,6 +13,12 @@ import path from 'node:path';
 export const PROVIDER_HOSTS = Object.freeze([
   'api.weixin.qq.com',
   'api.mch.weixin.qq.com',
+  'api.storekit.itunes.apple.com',
+  'api.storekit-sandbox.itunes.apple.com',
+  'apple-pay-gateway.apple.com',
+  'api-v4.mysubmail.com',
+  'smssh1.253.com',
+  'fcm.googleapis.com',
   'api.twilio.com',
   'api-m.sandbox.paypal.com',
   'api.stripe.com',
