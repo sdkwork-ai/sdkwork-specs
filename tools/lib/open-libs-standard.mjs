@@ -94,7 +94,6 @@ export const PROVIDER_HOSTS = Object.freeze([
   'aliyuncs.com',
   'alibabacloud.com',
   'myqcloud.com',
-  'api.cloudflare.com',
   'dnsapi.cn',
   'tencentcloudapi.com',
   'amazonaws.com',
