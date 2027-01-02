@@ -143,6 +143,11 @@ export const PROVIDER_DEPENDENCIES = Object.freeze([
   'trtc-sdk-v5',
   'livekit-server-sdk',
   'opendal',
+  'lettre',
+  'aws-config',
+  'aws-credential-types',
+  'aws-sigv4',
+  'aws-types',
 ]);
 
 const SOURCE_EXTENSIONS = new Set([
