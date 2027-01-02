@@ -12,6 +12,7 @@ import path from 'node:path';
 // provider is added there.
 export const PROVIDER_HOSTS = Object.freeze([
   'api.weixin.qq.com',
+  'api.mch.weixin.qq.com',
   'api.twilio.com',
   'api-m.sandbox.paypal.com',
   'api.stripe.com',
@@ -36,6 +37,7 @@ export const PROVIDER_HOSTS = Object.freeze([
   'facebook.com',
   'oauth2.googleapis.com',
   'generativelanguage.googleapis.com',
+  'www.googleapis.com',
   'api.deepseek.com',
   'api.moonshot.cn',
   'open.bigmodel.cn',
@@ -54,6 +56,7 @@ export const PROVIDER_HOSTS = Object.freeze([
   'open.douyin.com',
   'open.tiktokapis.com',
   'api.github.com',
+  'raw.githubusercontent.com',
   'github.com/login',
   'login.microsoftonline.com',
   'graph.microsoft.com',
