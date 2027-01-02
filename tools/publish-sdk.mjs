@@ -48,6 +48,7 @@ import { resolveAutomaticVersion } from './lib/sdk-publish/auto-version.mjs';
 import { ReportBuilder } from './lib/sdk-publish/report.mjs';
 import { normalizeDtsSpecifiersInTarball } from './lib/sdk-publish/dts-normalize.mjs';
 import { isPreRelease, toDisplayPath } from './lib/sdk-publish/util.mjs';
+import { syncComponentDocs } from './lib/component-docs.mjs';
 
 const SPECS_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DEFAULT_WORKSPACE = path.resolve(SPECS_ROOT, '..');
@@ -57,12 +58,13 @@ export const PUBLISH_SCOPES = ['all', 'sdk', 'component'];
 /**
  * @param {string[]} argv
  */
-function parseCli(argv) {
+export function parseCli(argv) {
   /** @type {{
    *   workspace: string,
    *   repos: string[],
    *   filter: string | null,
-   *   family: string | null,
+   *   families: string[],
+   *   packages: string[],
    *   language: string,
    *   scope: string,
    *   dryRun: boolean,
@@ -75,6 +77,7 @@ function parseCli(argv) {
    *   skipFacadeContract: boolean,
    *   verifyInstall: boolean,
    *   deferVerification: boolean,
+   *   bumpDependencies: boolean,
    *   bump: string | null,
    *   report: string | null,
    *   help: boolean,
@@ -83,7 +86,8 @@ function parseCli(argv) {
     workspace: DEFAULT_WORKSPACE,
     repos: [],
     filter: null,
-    family: null,
+    families: [],
+    packages: [],
     language: 'all',
     scope: 'all',
     dryRun: false,
@@ -96,6 +100,7 @@ function parseCli(argv) {
     skipFacadeContract: false,
     verifyInstall: false,
     deferVerification: false,
+    bumpDependencies: false,
     bump: 'auto',
     report: null,
     help: false,
@@ -143,6 +148,10 @@ function parseCli(argv) {
       options.deferVerification = true;
       continue;
     }
+    if (arg === '--bump-dependencies') {
+      options.bumpDependencies = true;
+      continue;
+    }
     if (arg === '--workspace') {
       options.workspace = path.resolve(argv[index + 1] ?? DEFAULT_WORKSPACE);
       index += 1;
@@ -160,7 +169,14 @@ function parseCli(argv) {
       continue;
     }
     if (arg === '--family') {
-      options.family = argv[index + 1] ?? null;
+      const value = argv[index + 1] ?? '';
+      options.families.push(...value.split(',').map((entry) => entry.trim()).filter(Boolean));
+      index += 1;
+      continue;
+    }
+    if (arg === '--package' || arg === '--packages') {
+      const value = argv[index + 1] ?? '';
+      options.packages.push(...value.split(',').map((entry) => entry.trim()).filter(Boolean));
       index += 1;
       continue;
     }
@@ -210,8 +226,9 @@ function printHelp() {
 
 Usage:
   node tools/publish-sdk.mjs [options] [repo...]
-  node bin/publish-all-sdks.mjs [options] [repo...]
-  pnpm release:sdk:publish -- [options]
+  node bin/publish-all-packages.mjs [options] [repo...]
+  node bin/publish-all-sdks.mjs [options] [repo...]      # defaults to --scope sdk
+  pnpm release:package:publish -- [options]              # all SDKs + React components
 
 Options:
   --workspace <path>            workspace root (default: parent of sdkwork-specs)
@@ -221,7 +238,12 @@ Options:
                                   component = React component libraries only
   --repo <name[,name...]>       limit to one or more repositories
   --filter <prefix>             limit to repositories whose name starts with <prefix>
-  --family <stem|pkg>           limit to one family (SDK stem or component package/dir name)
+  --family <stem|pkg>[,...]     limit to SDK families or component packages; repeatable,
+                                  comma-separated values form a union (one or many)
+  --package <name[,name...]>    publish exact npm package name(s); repeatable and
+                                  comma-separated (alias: --packages). Intersects with
+                                  repo/family/scope filters, so one package can be
+                                  selected across every repository.
   --language <lang|all>         one of: ${SUPPORTED_LANGUAGES.join(', ')}, or all (default)
   --list                        list discovered packages (SDKs + components + closure) and exit
   --dry-run, -n                 discover + version-check, skip build/publish
@@ -234,13 +256,17 @@ Options:
   --verify-install              after publish, run a fresh npm install smoke test
   --defer-verification          upload all packages first, then verify registry visibility and
                                   fresh installs concurrently after the batch finishes
+  --bump-dependencies           apply --bump to closure dependencies too; without it closure
+                                  dependencies keep their local version and publish only if
+                                  that version is not already on the registry
   --bump <mode>                 version policy before publishing:
-                                  auto (default): for npm TypeScript SDKs, keep an
+                                  auto (default): for selected npm TypeScript SDK/component
+                                  packages, keep an
                                   unpublished local version when it is newer than the
                                   registry, otherwise bump patch until the version is
                                   unpublished; closure dependencies keep their version
-                                  unless they are not yet published
-                                  patch|minor|major: bump every plan package once
+                                  unless they are not yet published (or --bump-dependencies)
+                                  patch|minor|major: bump every selected SDK/component once
                                   none: never bump; skip versions already on the registry
   --no-bump                     alias for --bump none
   --report <path>               write JSON report to this path
@@ -261,21 +287,27 @@ Credentials (env):
   GITHUB_TOKEN                  Go (GitHub Release, optional)
 
 Examples:
-  node bin/publish-all-sdks.mjs --list
-  node bin/publish-all-sdks.mjs --scope all --allow-pre-release --verify-install
+  node bin/publish-all-packages.mjs --language typescript --list
+  node bin/publish-all-packages.mjs --language typescript --allow-pre-release --verify-install
   node bin/publish-all-sdks.mjs --scope component --repo sdkwork-ui --dry-run
-  node bin/publish-all-sdks.mjs --scope sdk --repo sdkwork-order --dry-run
+  node bin/publish-all-packages.mjs --language typescript --package @sdkwork/ui-pc-react --dry-run
+  node bin/publish-all-packages.mjs --language typescript --package @sdkwork/core-pc-react,@sdkwork/ui-pc-react --dry-run
+  node bin/publish-all-sdks.mjs --scope sdk --family sdkwork-iam-app-sdk,sdkwork-news-sdk --dry-run
+  node bin/publish-all-packages.mjs --language typescript --bump-dependencies --allow-pre-release
 `);
 }
 
 /**
  * @param {string} workspace
+ * @param {string[]} [repos]
  * @returns {boolean}
  */
-function runStandardCheck(workspace) {
+function runStandardCheck(workspace, repos = []) {
   console.log('Running check-sdk-standard...');
   const script = path.join(SPECS_ROOT, 'tools', 'check-sdk-standard.mjs');
-  const result = spawnSync(process.execPath, [script, '--workspace', workspace], {
+  const args = [script, '--workspace', workspace];
+  for (const repo of repos) args.push('--repo', repo);
+  const result = spawnSync(process.execPath, args, {
     stdio: 'inherit',
     env: process.env,
   });
@@ -330,6 +362,50 @@ function runDocsGate(workspace) {
 }
 
 /**
+ * React component libraries have human-facing README guides plus generated
+ * release metadata. A stale README block or stale component.spec.json version
+ * must not ship in a published tarball, so check, auto-sync, and re-check before
+ * any component build.
+ *
+ * @param {string} workspace
+ * @returns {boolean}
+ */
+function runComponentDocsGate(workspace) {
+  const checkScript = path.join(SPECS_ROOT, 'tools', 'check-component-docs-standard.mjs');
+  const syncScript = path.join(SPECS_ROOT, 'tools', 'sync-component-docs.mjs');
+  const check = () => spawnSync(process.execPath, [checkScript, '--workspace', workspace], {
+    stdio: 'inherit',
+    env: process.env,
+  });
+
+  console.log('Checking React component documentation...');
+  let result = check();
+  if (result.error) {
+    console.error(`React component documentation check failed to start: ${result.error.message}`);
+    return false;
+  }
+  if (result.status === 0) return true;
+
+  console.log('React component documentation is stale or incomplete; syncing before publish...');
+  const sync = spawnSync(process.execPath, [syncScript, '--workspace', workspace, '--apply'], {
+    stdio: 'inherit',
+    env: process.env,
+  });
+  if (sync.error || sync.status !== 0) {
+    console.error(`React component documentation sync failed${sync.error ? `: ${sync.error.message}` : ''}.`);
+    return false;
+  }
+
+  console.log('Re-checking React component documentation...');
+  result = check();
+  if (result.error) {
+    console.error(`React component documentation re-check failed to start: ${result.error.message}`);
+    return false;
+  }
+  return result.status === 0;
+}
+
+/**
  * Verify that local development entrypoints and the release dist-entrypoint
  * projection both describe an installable package. This catches packages that
  * only work through workspace aliases or only work after a partial build.
@@ -375,22 +451,119 @@ function runFacadeContractGate(workspace) {
 }
 
 /**
+ * Resolve the package name a publishable item registers in its package registry.
+ * SDK items use their family stem for selection; the published package name is
+ * the consumer package declared by the SDK publisher (for example
+ * @sdkwork/iam-app-sdk rather than the family stem sdkwork-iam-app-sdk).
+ *
  * @param {object} item
+ * @returns {string}
+ */
+export function itemPackageName(item) {
+  if (!item) return '';
+  if (item.kind === 'component' || item.kind === 'dependency') return item.sdkFamily ?? '';
+  const resolved = resolveItemPackage(item);
+  if (resolved?.pkg?.name) return resolved.pkg.name;
+  const publisher = getPublisher(item.language);
+  if (publisher && typeof publisher.detect === 'function') {
+    try {
+      const detected = publisher.detect(item.familyRoot, item.manifest);
+      if (detected?.packageName) return detected.packageName;
+    } catch { /* fall back to the family stem */ }
+  }
+  return item.sdkFamily ?? '';
+}
+
+/**
+ * A family selector may name an SDK stem, a package name, a component package,
+ * or a component directory stem. Multiple families combine as a union.
+ *
+ * @param {object} item
+ * @param {string[]} families
+ * @returns {boolean}
+ */
+export function matchesFamilySelection(item, families) {
+  if (!families || families.length === 0) return true;
+  const names = new Set([item.sdkFamily, item.familyStem, itemPackageName(item)].filter(Boolean));
+  return families.some((family) => names.has(family) || names.has(`@sdkwork/${family}`));
+}
+
+/**
+ * @param {object} item
+ * @param {string[]} packages
+ * @returns {boolean}
+ */
+export function matchesPackageSelection(item, packages) {
+  if (!packages || packages.length === 0) return true;
+  return packages.includes(itemPackageName(item));
+}
+
+/**
+ * Auto/explicit bump policy applies to selected SDK/component targets only
+ * unless the caller explicitly opts into releasing closure dependencies too.
+ * @param {string} kind
  * @param {object} opts
  * @returns {boolean}
  */
-function matchesComponentSelection(item, opts) {
+export function bumpAppliesToItem(kind, opts) {
+  return kind !== 'dependency' || Boolean(opts.bumpDependencies);
+}
+
+function baseMatchesComponent(item, opts) {
   if (!matchesRepoSelection(item.repoName, opts.repos, opts.filter)) return false;
-  if (opts.family) {
-    const wanted = String(opts.family);
-    const matches =
-      item.sdkFamily === wanted ||
-      item.familyStem === wanted ||
-      item.sdkFamily === `@sdkwork/${wanted}`;
-    if (!matches) return false;
-  }
   if (opts.language !== 'all' && opts.language !== 'typescript') return false;
   return true;
+}
+
+/**
+ * Resolve scope, repository, family and exact-package selectors for a publish
+ * run. Selectors are a union inside their category and an intersection across
+ * categories: `--repo sdkwork-ui --package @sdkwork/ui-pc-react` selects that
+ * one package, while repeated `--package` flags select every named package.
+ *
+ * @param {string} workspace
+ * @param {object} [options]
+ */
+export function selectPublishTargets(workspace, options = {}) {
+  const opts = {
+    scope: 'all',
+    language: 'all',
+    repos: [],
+    filter: null,
+    families: [],
+    packages: [],
+    ...options,
+  };
+  const allSdks = discoverPublishableSdks(workspace);
+  const allComponents = opts.scope === 'sdk' ? [] : discoverPublishableComponents(workspace);
+  const baseSdks = opts.scope === 'component'
+    ? []
+    : filterPublishable(allSdks, { repos: opts.repos, filter: opts.filter, language: opts.language });
+  const baseComponents = allComponents.filter((item) => baseMatchesComponent(item, opts));
+  const candidates = [...baseSdks, ...baseComponents];
+  const families = opts.families ?? [];
+  const packages = opts.packages ?? [];
+  const matchedFamilies = new Set();
+  for (const item of candidates) {
+    for (const family of families) {
+      if (matchesFamilySelection(item, [family])) matchedFamilies.add(family);
+    }
+  }
+  const familyMatched = candidates.filter((item) => matchesFamilySelection(item, families));
+  const availablePackages = new Set(familyMatched.map((item) => itemPackageName(item)).filter(Boolean));
+  const matchedPackages = new Set(packages.filter((name) => availablePackages.has(name)));
+  const unmatchedPackages = packages.filter((name) => !matchedPackages.has(name));
+  const unmatchedFamilies = families.filter((family) => !matchedFamilies.has(family));
+  const selected = familyMatched.filter((item) => packages.length === 0 || matchedPackages.has(itemPackageName(item)));
+  return {
+    allSdks,
+    allComponents,
+    sdkTargets: selected.filter((item) => (item.kind ?? 'sdk') === 'sdk'),
+    componentTargets: selected.filter((item) => item.kind === 'component'),
+    targets: selected,
+    unmatchedFamilies,
+    unmatchedPackages,
+  };
 }
 
 export async function main(argv = process.argv.slice(2)) {
@@ -420,36 +593,30 @@ export async function main(argv = process.argv.slice(2)) {
   const startedAt = new Date().toISOString();
   const report = new ReportBuilder({ mode, workspace, startedAt });
   const hasExplicitRepoSelection = opts.repos.length > 0 || opts.filter !== null;
-  const hasExplicitSelection = hasExplicitRepoSelection || Boolean(opts.family);
+  const hasExplicitSelection = hasExplicitRepoSelection || opts.families.length > 0 || opts.packages.length > 0;
   /** @type {Array<{ item: object, packageName: string, version: string, publisher: object, pubResult: object, pubMs: number }>} */
   const pendingVerifications = [];
 
   console.log(`sdkwork publish (${mode})`);
   console.log(`  workspace: ${toDisplayPath(workspace)}`);
   const repoLabel = opts.repos.length > 0 ? opts.repos.join(',') : (opts.filter ?? '*');
-  console.log(`  filters:   scope=${opts.scope} repo=${repoLabel} family=${opts.family ?? '*'} language=${opts.language}`);
+  console.log(`  filters:   scope=${opts.scope} repo=${repoLabel} family=${opts.families.length ? opts.families.join(',') : '*'} package=${opts.packages.length ? opts.packages.join(',') : '*'} language=${opts.language}`);
 
-  const allSdks = discoverPublishableSdks(workspace);
-  const allComponents = opts.scope === 'sdk' ? [] : discoverPublishableComponents(workspace);
-  const sdkTargets = opts.scope === 'component'
-    ? []
-    : filterPublishable(allSdks, {
-      repos: opts.repos,
-      filter: opts.filter,
-      family: opts.family ?? undefined,
-      language: opts.language,
-    });
-  const componentTargets = allComponents.filter((item) => matchesComponentSelection(item, opts));
-
-  let targets;
-  if (opts.family) {
-    // A family selector is allowed to name an SDK stem OR a component package.
-    targets = [...sdkTargets, ...componentTargets];
-  } else {
-    targets = [...sdkTargets, ...componentTargets];
-  }
+  const selection = selectPublishTargets(workspace, opts);
+  const { allSdks, allComponents } = selection;
+  let targets = selection.targets;
 
   console.log(`  discovered: ${allSdks.length} sdk package(s), ${allComponents.length} react component package(s), ${targets.length} after filters`);
+
+  if (selection.unmatchedFamilies.length > 0) {
+    console.error(`No publishable packages matched families: ${selection.unmatchedFamilies.join(', ')}`);
+    process.exit(1);
+  }
+
+  if (selection.unmatchedPackages.length > 0) {
+    console.error(`No publishable packages matched packages: ${selection.unmatchedPackages.join(', ')}`);
+    process.exit(1);
+  }
 
   if (hasExplicitRepoSelection && targets.length === 0) {
     const repoHasSdks = filterPublishable(allSdks, { repos: opts.repos, filter: opts.filter }).length > 0;
@@ -459,11 +626,6 @@ export async function main(argv = process.argv.slice(2)) {
       process.exit(1);
     }
     console.error('Matched repositories declare no publishable packages for the current filters.');
-    process.exit(1);
-  }
-
-  if (opts.family && targets.length === 0) {
-    console.error(`No publishable packages matched family ${opts.family}.`);
     process.exit(1);
   }
 
@@ -518,6 +680,11 @@ export async function main(argv = process.argv.slice(2)) {
     process.exit(1);
   }
 
+  if (!opts.dryRun && !runComponentDocsGate(workspace)) {
+    console.error('Aborting publish: React component documentation is incomplete or stale.');
+    process.exit(1);
+  }
+
   if (!opts.dryRun && !runDualModeGate(workspace)) {
     console.error('Aborting publish: SDK dual-mode packaging contract failed.');
     process.exit(1);
@@ -529,7 +696,10 @@ export async function main(argv = process.argv.slice(2)) {
   }
 
   if (!opts.skipStandardCheck && !opts.dryRun) {
-    if (!runStandardCheck(workspace)) {
+    const standardRepos = hasExplicitSelection
+      ? [...new Set(targets.map((item) => item.repoName).filter(Boolean))]
+      : [];
+    if (!runStandardCheck(workspace, standardRepos)) {
       console.error('Aborting publish: check-sdk-standard failed.');
       process.exit(1);
     }
@@ -592,6 +762,7 @@ async function processOne(item, opts, report, plannedVersions, pendingVerificati
   let version = detectedVersion;
   let remoteProbe = null;
   const supportsBump = typeof publisher.bumpPackageVersion === 'function';
+  const bumpApplies = bumpAppliesToItem(kind, opts);
 
   // Validate credentials before changing any manifest. A failed or unauthenticated
   // run must not leave a version bump behind without a published package.
@@ -605,7 +776,7 @@ async function processOne(item, opts, report, plannedVersions, pendingVerificati
     // Automatic bumping applies to the npm TypeScript publisher. Other registries
     // keep the idempotent "skip an existing version" behavior unless the caller
     // selects an explicit bump level.
-    if (item.language === 'typescript' && supportsBump) {
+    if (item.language === 'typescript' && supportsBump && bumpApplies) {
       let remoteInfo;
       try {
         remoteInfo = await publishedVersionInfo(packageName);
@@ -647,7 +818,7 @@ async function processOne(item, opts, report, plannedVersions, pendingVerificati
       // The resolver selected a version that is not present in the registry.
       remoteProbe = { exists: false };
     }
-  } else if (['patch', 'minor', 'major'].includes(opts.bump)) {
+  } else if (['patch', 'minor', 'major'].includes(opts.bump) && bumpApplies) {
     if (!supportsBump) {
       report.add(makeItem(item, packageName, version, 'failed', `publisher does not support --bump (${item.language})`, 0));
       console.log(`  failed: --bump not supported for ${item.language}`);
@@ -661,6 +832,21 @@ async function processOne(item, opts, report, plannedVersions, pendingVerificati
     }
     version = bumpResult.version;
     console.log(`  bumped:  ${detectedVersion} → ${version}`);
+  }
+
+  if (kind === 'dependency' && !bumpApplies && ['auto', 'patch', 'minor', 'major'].includes(opts.bump)) {
+    console.log('  version: closure dependency keeps its local version (use --bump-dependencies to bump it)');
+  }
+
+  if (kind === 'component' && version !== detectedVersion && !opts.dryRun) {
+    const synced = syncComponentDocs(opts.workspace, { apply: true, packageNames: [packageName] });
+    if (!synced.ok) {
+      const reason = `component documentation sync failed: ${synced.errors.join('; ')}`;
+      report.add(makeItem(item, packageName, version, 'failed', reason, 0));
+      console.log(`  failed: ${reason}`);
+      return;
+    }
+    console.log('  docs:    refreshed component README metadata and component.spec.json');
   }
 
   // Later packages in the same plan resolve workspace dependencies against this
@@ -765,8 +951,8 @@ async function processOne(item, opts, report, plannedVersions, pendingVerificati
       }
 
       if (opts.verifyInstall && typeof publisher.verifyInstall === 'function') {
-        console.log('  verify:  running fresh npm install smoke test...');
-        const install = await publisher.verifyInstall(packageName, version);
+        console.log('  verify:  running fresh npm install + consumer verification...');
+        const install = await publisher.verifyInstall(packageName, version, { typecheck: kind === 'component' });
         if (!install.ok) {
           const reason = `published but install verification failed: ${install.detail}`;
           report.add(makeItem(item, packageName, version, 'failed', reason, pubMs, publisher.registry));
@@ -835,7 +1021,7 @@ async function verifyPendingPackages(pending, opts, report) {
           }
         }
         if (opts.verifyInstall && typeof publisher.verifyInstall === 'function') {
-          const install = await publisher.verifyInstall(packageName, version);
+          const install = await publisher.verifyInstall(packageName, version, { typecheck: item.kind === 'component' });
           if (!install.ok) {
             const reason = `published but install verification failed: ${install.detail}`;
             report.add(makeItem(item, packageName, version, 'failed', reason, pubMs, publisher.registry));

@@ -1,8 +1,9 @@
 # UI Iconography Standard
 
-- Version: 1.1
+- Version: 1.2
 - Scope: in-product UI icons on every SDKWork client surface, including mobile bottom tab bars, PC/pad/admin sidebars, navigation rails, drawers, toolbars, icon-only actions, stateful toggles, and status glyphs, plus icon family, sizing, theme, accessibility, asset delivery, and verification contracts; excludes application launcher/store icons
 - Related: `APP_ASSETS_SPEC.md`, `APP_MANIFEST_SPEC.md`, `THEME_DARKMODE_SPEC.md`, `FRONTEND_SPEC.md`, `FRONTEND_CODE_SPEC.md`, `UI_ARCHITECTURE_SPEC.md`, `APP_CLIENT_ARCHITECTURE_ALIGNMENT_SPEC.md`, `APP_PC_ARCHITECTURE_SPEC.md`, `APP_PC_REACT_UI_SPEC.md`, `APP_MOBILE_REACT_UI_SPEC.md`, `APP_FLUTTER_UI_SPEC.md`, `APP_MINI_PROGRAM_UI_SPEC.md`, `APP_ANDROID_NATIVE_UI_SPEC.md`, `APP_IOS_NATIVE_UI_SPEC.md`, `APP_HARMONY_NATIVE_UI_SPEC.md`, `APP_PAD_ARCHITECTURE_SPEC.md`, `BACKEND_UI_SPEC.md`, `UNIAPP_APP_ARCHITECTURE_SPEC.md`, `TEST_SPEC.md`, `GOVERNANCE_SPEC.md`
+- Changelog v1.2: clarify section 3.2 and the Flutter mapping in section 4 for custom bottom tab bars — every destination declares an outline/filled glyph pair, the selected destination renders the filled glyph, and custom bars must not substitute color, opacity, stroke width, or scale for the pair.
 - Changelog v1.1: cross-reference the mobile bottom-navigation destination budget (`APP_CLIENT_ARCHITECTURE_ALIGNMENT_SPEC.md` section 7.1) from section 3.2, so a tab bar that exceeds five destinations is rejected as a navigation failure before its icon pair is reviewed.
 - Changelog v1.0: initial standard; extracts the mobile tab-bar selected-filled/unselected-outline rule from the three mobile UI specs into one cross-architecture authority, extends the same rule to PC/pad/admin sidebars and navigation rails, and adds icon family, metadata, sizing, theme, accessibility, delivery, and verification rules.
 
@@ -61,9 +62,11 @@ Every mobile application surface that renders a bottom tab bar `MUST` apply sect
 Rules:
 
 - A bottom tab bar `MUST NOT` ship an icon set with only one variant. A single-variant tab bar is a review failure.
+- Every bottom tab destination `MUST` declare its outline and filled glyphs as one pair (section 5). The selected destination renders the filled glyph and every unselected destination renders the outline glyph of the same glyph; the pair is the primary non-color selection signal.
 - Tab labels `MUST` remain visible and localized. The filled icon reinforces selection; it `MUST NOT` replace the label.
 - The platform's native selected-icon slot `MUST` be used when one exists (section 4).
-- A custom tab bar that replaces a native one `MUST` preserve the same pair, label, selected semantics, and touch target.
+- A custom tab bar that replaces a native one `MUST` preserve the same pair, label, selected semantics, and touch target. It `MUST` render the filled asset for the selected destination and the outline asset for every unselected destination; swapping one glyph's color, opacity, stroke width, shadow, or scale is not a fill pair and is a review failure.
+- A custom tab bar `MUST NOT` animate the glyph scale, stroke, or label layout when selection changes. An outline/filled crossfade over 120-200 ms is permitted and `MUST` collapse to an instant swap when reduced motion is enabled (section 9).
 - Light and dark themes `MUST` both render a legible pair. A native tab bar that cannot theme separate raster assets `MUST` use theme-neutral monochrome assets that remain legible on both surfaces, or a custom tab bar with theme-aware assets.
 - Tab-bar visibility remains a shell/composition concern owned by the root UI standard; this standard owns only the icon state pair.
 - The destination count is a navigation budget, not an icon concern: a bottom tab bar `MUST` render at most five destinations including the account destination, and a sixth or overflow destination is a review failure under `APP_CLIENT_ARCHITECTURE_ALIGNMENT_SPEC.md` section 7.1 even when every rendered icon correctly pairs filled and outline variants.
@@ -94,7 +97,7 @@ Rules:
 | Surface | Native selected slot or mechanism | Required implementation |
 | --- | --- | --- |
 | H5 / PC / pad / admin React | shared shell icon component with an explicit selected prop | Render the pair from one component (`<NavIcon outline={...} filled={...} selected={...} />` or equivalent). Inline SVG with `currentColor`; no CSS filter, font ligature, or opacity trick to fake the filled state. |
-| Flutter | `NavigationDestination(icon:, selectedIcon:)` and `NavigationRailDestination(icon:, selectedIcon:)` | Pass the outline icon to `icon` and the filled icon to `selectedIcon`. Do not render one icon and rely on a color or opacity branch for selection. |
+| Flutter | `NavigationDestination(icon:, selectedIcon:)`, `NavigationRailDestination(icon:, selectedIcon:)`, or a custom shell bar consuming a declared icon pair | Pass the outline icon to `icon` and the filled icon to `selectedIcon`. A custom bar (for example a glass bottom tab strip) `MUST` declare the outline/filled pair per destination and render the filled `IconData` when selected and the outline `IconData` when unselected. Do not render one icon and rely on a color, opacity, stroke, or scale branch for selection. |
 | Mini program | `tabBar.list[].iconPath` and `selectedIconPath`, or a custom tab bar | Declare both paths for every tab. Native tab icons use the platform's required square PNG size (for example 81 x 81 on WeChat) within the platform size limit; a custom tab bar consumes the same pair. |
 | Native Android | Material 3 `NavigationBarItem` / `NavigationRailItem` icon slot | Render `Icons.Filled.*` when selected and `Icons.Outlined.*` otherwise. Legacy Views use a state-list drawable whose selected state is the filled vector. |
 | Native iOS | `UITabBarItem(title:image:selectedImage:)`, `UITabBarAppearance`, or SwiftUI symbol variant | Use `selectedImage` where available; with SwiftUI use `Image(systemName:)` plus `.symbolVariant(selected ? .fill : .none)` in a selected-aware tab item, or a custom tab bar that renders the pair. SF Symbols pairs such as `house` / `house.fill`. |

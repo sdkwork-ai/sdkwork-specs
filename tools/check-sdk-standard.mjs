@@ -12,23 +12,34 @@ import { discoverAllSdkFamiliesIncludingApps } from './lib/sdk-family-discovery.
 
 const SPECS_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-function runConsumerImportCheck(workspace, fix) {
-  const args = [
-    path.join(SPECS_ROOT, 'tools', 'check-app-sdk-consumer-imports.mjs'),
-    '--workspace',
-    workspace,
-  ];
-  if (fix) {
-    args.push('--materialize-facades', '--align-alias-paths');
+function runConsumerImportCheck(workspace, fix, repos = []) {
+  // The app-SDK consumer-import scan is the expensive half of this gate. A
+  // targeted publish narrows it to the repositories actually being released,
+  // while naming/layout validation above remains workspace-wide.
+  const targets = repos.length > 0 ? repos : [null];
+  let status = 0;
+  for (const repo of targets) {
+    const args = [
+      path.join(SPECS_ROOT, 'tools', 'check-app-sdk-consumer-imports.mjs'),
+      '--workspace',
+      workspace,
+    ];
+    if (repo) args.push('--repo', repo);
+    if (fix) {
+      args.push('--materialize-facades', '--align-alias-paths');
+    }
+    const result = spawnSync(process.execPath, args, { stdio: 'inherit' });
+    const code = result.status ?? 1;
+    if (code !== 0) status = code;
   }
-  const result = spawnSync(process.execPath, args, { stdio: 'inherit' });
-  return result.status ?? 1;
+  return status;
 }
 
 function main() {
   const { values } = parseArgs({
     options: {
       workspace: { type: 'string', default: path.resolve(SPECS_ROOT, '..') },
+      repo: { type: 'string', multiple: true, default: [] },
       fix: { type: 'boolean', default: false },
     },
   });
@@ -63,7 +74,7 @@ function main() {
   }
 
   console.log('SDK package naming and layout checks passed');
-  const consumerStatus = runConsumerImportCheck(workspace, values.fix);
+  const consumerStatus = runConsumerImportCheck(workspace, values.fix, values.repo ?? []);
   process.exit(consumerStatus);
 }
 

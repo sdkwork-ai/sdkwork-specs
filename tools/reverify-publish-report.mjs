@@ -6,7 +6,7 @@
  * A `failed` entry whose reason starts with `published but` means `npm publish`
  * exited 0; only the registry/install probe timed out on a stale replica. This
  * tool re-checks those entries against the live registry (and optionally a fresh
- * `npm install`) and updates the report as release evidence.
+ * `npm install`, subpath imports, and component declaration type-checks) and updates the report as release evidence.
  *
  * Usage:
  *   node sdkwork-specs/tools/reverify-publish-report.mjs <report.json>
@@ -55,7 +55,11 @@ for (const item of candidates) {
   let installOk = true;
   let installDetail = '';
   if (!registryOnly) {
-    const install = await verifyInstall(item.packageName, item.version, { attempts: 6, delayMs: 5000 });
+    const install = await verifyInstall(item.packageName, item.version, {
+      attempts: 6,
+      delayMs: 5000,
+      typecheck: item.kind === 'component',
+    });
     installOk = install.ok;
     installDetail = install.detail;
   }

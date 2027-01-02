@@ -16,6 +16,9 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 
 import { bumpVersion, readJson, runCommand, toDisplayPath } from '../util.mjs';
 import {
@@ -31,6 +34,28 @@ import {
   prepareComposedReleasePackageJson,
   requiresComposedReleaseBuild,
 } from '../composed-release.mjs';
+
+const SDKWORK_SPECS_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
+const SDKWORK_WORKSPACE_ROOT = path.resolve(SDKWORK_SPECS_ROOT, '..');
+const requireFromHere = createRequire(import.meta.url);
+let cachedTypeScript = null;
+let cachedTypeScriptBin = null;
+
+function loadTypeScript() {
+  if (cachedTypeScript) return cachedTypeScript;
+  const candidates = [
+    path.join(SDKWORK_WORKSPACE_ROOT, 'sdkwork-sdk-generator', 'node_modules', 'typescript'),
+    path.join(SDKWORK_WORKSPACE_ROOT, 'node_modules', 'typescript'),
+  ];
+  for (const candidate of candidates) {
+    try {
+      cachedTypeScript = requireFromHere(candidate);
+      cachedTypeScriptBin = path.join(candidate, 'bin', 'tsc');
+      return cachedTypeScript;
+    } catch { /* try the next candidate */ }
+  }
+  throw new Error('TypeScript compiler is required for consumer verification (sdkwork-sdk-generator dependencies not found)');
+}
 
 export const language = 'typescript';
 export const registry = 'npm';
@@ -441,14 +466,14 @@ export async function verifyPublishedVersion(packageName, version, { attempts = 
  * @param {string} version
  * @returns {Promise<{ ok: boolean, detail: string }>}
  */
-export async function verifyInstall(packageName, version, { attempts = 30, delayMs = 10000 } = {}) {
+export async function verifyInstall(packageName, version, { attempts = 30, delayMs = 10000, typecheck = false } = {}) {
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
-    const result = await verifyInstallOnce(packageName, version);
+    const result = await verifyInstallOnce(packageName, version, { typecheck });
     if (result.ok) return { ok: true, detail: attempt === 1 ? result.detail : `${result.detail} (after ${attempt} attempts)` };
     // npm registry replicas are eventually consistent: the packument poll above can
     // succeed on one edge while `npm install` still hits a stale replica returning 404
     // or ETARGET ("No matching version found"). Retry only propagation-shaped failures;
-    // real install errors fail immediately.
+    // real install or consumer errors fail immediately.
     if (!result.transient || attempt === attempts) {
       return {
         ok: false,
@@ -462,7 +487,7 @@ export async function verifyInstall(packageName, version, { attempts = 30, delay
   return { ok: false, detail: `npm install verification exhausted for ${packageName}@${version}` };
 }
 
-async function verifyInstallOnce(packageName, version) {
+async function verifyInstallOnce(packageName, version, { typecheck = false } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sdkwork-install-verify-'));
   const npmrc = path.join(dir, 'npmrc');
   fs.writeFileSync(npmrc, `registry=${NPM_REGISTRY_URL}\n`, 'utf8');
@@ -488,10 +513,97 @@ async function verifyInstallOnce(packageName, version) {
     if (!installed || installed.version !== version) {
       return { ok: false, transient: false, detail: `installed package version mismatch: expected ${version}, got ${installed?.version ?? 'missing'}` };
     }
-    return { ok: true, transient: false, detail: 'fresh npm install succeeded' };
+    const consumer = verifyInstalledConsumer(dir, packageName, { typecheck });
+    if (!consumer.ok) {
+      return { ok: false, transient: false, detail: `consumer verification failed: ${consumer.detail}` };
+    }
+    return { ok: true, transient: false, detail: `fresh npm install succeeded; ${consumer.detail}` };
   } finally {
     try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ }
   }
+}
+
+function verifyInstalledConsumer(dir, packageName, { typecheck = false } = {}) {
+  const imports = runConsumerImportCheck(dir, packageName);
+  if (!imports.ok) return imports;
+  if (!typecheck) return { ok: true, detail: imports.detail };
+  const declarations = verifyTypeScriptConsumer(dir, packageName, imports.jsSubpaths ?? []);
+  if (!declarations.ok) return { ok: false, detail: `${imports.detail}; ${declarations.detail}` };
+  return { ok: true, detail: `${imports.detail}; ${declarations.detail}` };
+}
+
+function runConsumerImportCheck(dir, packageName) {
+  const scriptSource = path.join(SDKWORK_SPECS_ROOT, 'tools', 'lib', 'sdk-publish', 'consumer-verify-script.mjs');
+  const scriptTarget = path.join(dir, 'sdkwork-consumer-verify.mjs');
+  fs.copyFileSync(scriptSource, scriptTarget);
+  const run = spawnSync(process.execPath, [scriptTarget, packageName], {
+    cwd: dir,
+    encoding: 'utf8',
+    timeout: 120000,
+  });
+  if (run.error) return { ok: false, detail: `consumer import check failed to start: ${run.error.message}` };
+  let summary = null;
+  try { summary = JSON.parse(run.stdout); } catch { /* handled below */ }
+  if (!summary) {
+    const tail = `${run.stdout ?? ''}\n${run.stderr ?? ''}`.trim().split(/\r?\n/).slice(-6).join(' | ');
+    return { ok: false, detail: `consumer import check produced no JSON (exit ${run.status}): ${tail}` };
+  }
+  if (run.status !== 0 || summary.failed > 0) {
+    const failures = (summary.failures ?? []).slice(0, 3).map((failure) => `${failure.subpath} (${failure.kind}): ${failure.error}`).join('; ');
+    return { ok: false, detail: `${summary.failed}/${summary.checked} exported subpath import(s) failed: ${failures}` };
+  }
+  return {
+    ok: true,
+    detail: `${summary.ok}/${summary.checked} exported subpath import(s) succeeded`,
+    jsSubpaths: summary.jsSubpaths ?? [],
+  };
+}
+
+function installTypeDefinitions(dir) {
+  const marker = path.join(dir, 'node_modules', '@types', 'react', 'package.json');
+  if (fs.existsSync(marker)) return { ok: true };
+  const npmrc = path.join(dir, 'npmrc');
+  const r = runCommand('npm', [
+    'install', '--no-save', '--ignore-scripts', '--no-audit', '--no-fund', '--prefer-online',
+    '--registry', NPM_REGISTRY_URL, '--userconfig', npmrc,
+    '@types/react@latest', '@types/react-dom@latest',
+  ], {
+    cwd: dir,
+    stdio: 'pipe',
+    env: { npm_config_registry: NPM_REGISTRY_URL, npm_config_userconfig: npmrc },
+  });
+  if (r.error || r.status !== 0) {
+    const tail = `${r.stdout ?? ''}\n${r.stderr ?? ''}`.trim().split(/\r?\n/).slice(-6).join(' | ');
+    return { ok: false, detail: `component type declaration install failed (exit ${r.status ?? 'null'}): ${tail}` };
+  }
+  return { ok: true };
+}
+
+function verifyTypeScriptConsumer(dir, packageName, jsSubpaths) {
+  const specs = [...new Set(jsSubpaths)];
+  if (specs.length === 0) return { ok: true, detail: 'no JS subpaths to type-check' };
+  const typesInstall = installTypeDefinitions(dir);
+  if (!typesInstall.ok) return typesInstall;
+  loadTypeScript();
+  const lines = specs.map((spec, index) => `import * as M${index} from '${spec}';`);
+  lines.push(`export const modules = [${specs.map((_, index) => `M${index}`).join(', ')}];`);
+  const smokeFile = path.join(dir, 'sdkwork-consumer-smoke.ts');
+  fs.writeFileSync(smokeFile, `${lines.join('\n')}\n`, 'utf8');
+  for (const [label, moduleArgs] of [
+    ['NodeNext', ['--module', 'NodeNext', '--moduleResolution', 'NodeNext']],
+    ['Bundler', ['--module', 'ESNext', '--moduleResolution', 'Bundler']],
+  ]) {
+    const r = spawnSync(process.execPath, [cachedTypeScriptBin, '--noEmit', '--skipLibCheck', '--target', 'ES2022', ...moduleArgs, smokeFile], {
+      cwd: dir,
+      encoding: 'utf8',
+      timeout: 300000,
+    });
+    if (r.error || r.status !== 0) {
+      const tail = `${r.stdout ?? ''}\n${r.stderr ?? ''}`.trim().split(/\r?\n/).slice(-8).join(' | ');
+      return { ok: false, detail: `consumer declarations did not type-check under ${label} (exit ${r.status ?? 'null'}): ${tail}` };
+    }
+  }
+  return { ok: true, detail: `${specs.length} subpath declaration import(s) resolved (NodeNext + Bundler)` };
 }
 
 export function credentialName() {

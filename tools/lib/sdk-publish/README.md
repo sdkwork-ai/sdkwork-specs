@@ -15,8 +15,15 @@ From `sdkwork-specs/`:
 # Dry-run across the whole workspace (safe, no credentials needed)
 pnpm release:sdk:publish:dry-run
 
-# Publish all TypeScript SDKs (requires NPM_TOKEN)
+# Publish all TypeScript SDKs (requires NPM_TOKEN; this script defaults to --scope sdk)
 NPM_TOKEN=xxxx pnpm release:sdk:publish -- --language typescript --allow-pre-release
+
+# Publish all TypeScript SDKs + React components + closure dependencies
+NPM_TOKEN=xxxx pnpm release:package:publish -- --language typescript --bump-dependencies --allow-pre-release
+
+# Publish one exact package, or several exact packages
+pnpm release:package:publish -- --language typescript --package @sdkwork/ui-pc-react --dry-run
+pnpm release:package:publish -- --language typescript --package @sdkwork/iam-app-sdk,@sdkwork/ui-pc-react --dry-run
 
 # Publish one family, one language
 pnpm release:sdk:publish -- --family sdkwork-iam-app-sdk --language typescript
@@ -29,16 +36,17 @@ pnpm release:sdk:publish -- --repo sdkwork-iam --language all
 
 1. **Discovers** every `sdks/<family>/sdk-manifest.json` across `sdkwork-space/*`
    and `sdkwork-space/*/apps/*/sdks/*`.
-2. **Filters** by `--repo`, `--filter`, `--family`, `--language`.
-3. Unless `--skip-standard-check` is set, runs `check-sdk-standard` once for the workspace.
+2. **Filters** by `--scope`, `--repo`, `--filter`, repeatable `--family`, exact `--package`/`--packages`, and `--language`.
+3. Checks SDK documentation and React component documentation. Stale docs are synchronized with the matching sync tool, rechecked, and remaining errors abort the run. Unless explicitly skipped, it also runs `check-sdk-dual-mode`, `check-sdk-facade-contract`, and `check-sdk-standard` once for the workspace.
 4. For each package:
    - Reads `packageName` + `version` from the language manifest.
    - Skips pre-release versions unless `--allow-pre-release` is set.
-   - Skips when the registry already has that version.
+   - Selects the next unpublished version for SDK/component targets under `--bump auto`; closure dependencies keep their local version and publish only when missing unless `--bump-dependencies` is set.
    - Skips when the required credential is missing (publish mode only).
    - Builds the package.
    - Publishes to the registry.
-4. Emits a JSON report (`--report <path>`) as release evidence.
+   - With `--verify-install`, installs from the registry in a clean directory, imports the root and every exported JS subpath, and type-checks component declarations under NodeNext and Bundler.
+5. Emits a JSON report (`--report <path>`) as release evidence.
 
 ## Hard rules
 

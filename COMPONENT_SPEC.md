@@ -41,7 +41,7 @@ Every authored module `MUST` contain:
 Rules:
 
 - `component.spec.json` is the machine-readable contract used by validators and `MUST` exist.
-- `README.md` is the optional human index for the module spec system. It `MUST NOT` duplicate global spec bodies or replace `component.spec.json`.
+- `README.md` is the optional human index for the module spec system. It `MUST NOT` duplicate global spec bodies or replace `component.spec.json`. For a publishable React component library, `README.md` is mandatory and MUST follow `COMPONENT_DOCUMENTATION_SPEC.md`, including the generated metadata block and the required `SDKWork Documentation Contract` headings; `component.spec.json` `component.name` and `component.version` MUST mirror `package.json` and are checked before release.
 - `skills/` is optional. When a module ships agent workflows it declares them in `skills/README.md`
   citing `AGENT_SKILLS_SPEC.md`, and the directory follows that standard's sections 2 through 6. A
   `skills/` directory used as product data — a builtin skill catalog, preset pack, or marketplace
